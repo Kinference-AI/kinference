@@ -111,7 +111,9 @@ a method whose typed result the next step consumes.
    usage, so a Messages body and a token-count body get only the
    resolved model. For a chat completion, the service takes the
    chat-template inputs from the serialized body.
-3. Score the groups. For the first pool that serves the model,
+3. Score the groups. When the request names a pool that the policy
+   snapshot holds, this step scores nothing, and the policy scores in
+   step 4. Otherwise, for a pool that serves the model,
    `service::scoring::score_workers` takes the ready workers and tokenizes
    the prompt through the pool's tokenize mode: in process, through vLLM's
    `/render`, or both, compared. A Messages request always goes to
@@ -124,17 +126,29 @@ a method whose typed result the next step consumes.
    worker's blocks at the block size that most of its peers have, with no
    block matched. When no worker of the pool has a block size, scoring
    counts no blocks. The
-   last scrape sample gives each worker's load. If tokenizing fails
-   everywhere, scoring falls back to load alone rather than failing the
-   pick. The service scores any further pools that serve the model with
-   the same tokens. A token-count request never reaches the model, so
+   last scrape sample gives each worker's load. A render tries up to three
+   workers. If all of them fail, scoring falls back to load alone rather
+   than failing the pick. The service scores any further pools that serve
+   the model with the same tokens, or on load alone after a failed render.
+   A token-count request never reaches the model, so
    scoring tokenizes nothing for it and scores each worker on load alone.
 4. Select. With no `InferencePool` named, or with policy disabled,
    `best_group` ranks the scored pools, and the winner's group goes on to
    the commit. With a pool named, `service::policy_driver::policy_select`
    runs the compiled `InferencePolicy` over a snapshot of pools, worker
-   sets and providers. It flattens the candidates per endpoint, applies
-   the exclusions, and ranks the rest. A provider is a candidate only
+   sets and providers. It first starts one render call for each upstream
+   model that a reachable route could use, all at once, with the body
+   naming that model. A route is reachable when its rule could match once
+   the prompt's token count is known, and no earlier rule is sure to match
+   without falling through. The policy then waits only for the renders
+   that it needs. When a rule tests `inputTokens`, the count comes from
+   the first render to finish. Each rule waits for its own models when the
+   policy reaches that rule. Renders that the pick never needed are
+   cancelled. The policy flattens the candidates per endpoint, fits each
+   local candidate against its endpoint's context window using that
+   model's own token count, applies the exclusions, and ranks the rest. A
+   candidate whose render failed is taken to fit, and the fit never
+   applies to a provider. A provider is a candidate only
    when its `api` matches the API call: an `Anthropic` provider for a
    Messages request or a token-count request, and an `OpenAI` provider
    for a chat completion. The policy gets no input token count for a
