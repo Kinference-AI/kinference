@@ -216,6 +216,7 @@ pub(crate) fn request<'a>(
         api_call: kinference_policy::ApiCall::ChatCompletions,
         render_base_url: None,
         workers,
+        workerset: "test-ws",
         model,
         input,
         raw_body: None,

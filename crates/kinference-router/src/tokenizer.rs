@@ -96,6 +96,8 @@ pub(crate) struct TokenizeRequest<'a> {
     /// Base URL of a render service; `None` rotates across `workers`.
     pub render_base_url: Option<&'a str>,
     pub workers: &'a [(u64, WorkerEntry)],
+    /// The worker set's name, as the label of the failure counter.
+    pub workerset: &'a str,
     pub model: &'a str,
     pub input: TokenizeInput,
     /// The client's body, forwarded verbatim to `/render` when present;
@@ -156,6 +158,7 @@ impl Tokenizer for ByMode {
             if matches!(outcome, TokenizeOutcome::Unavailable { .. }) {
                 // Successful paths are counted where they succeed.
                 self.prom.record_tokenize_path(req.api_call, "unavailable");
+                self.prom.record_tokenize_failed(req.workerset);
             }
             outcome
         })

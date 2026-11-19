@@ -184,6 +184,7 @@ impl Scoring {
                     api_call,
                     render_base_url: pool.render_base_url.as_deref(),
                     workers: &workers,
+                    workerset: &pool.name,
                     model,
                     input: tok_input,
                     raw_body: raw_body.as_deref(),
