@@ -272,7 +272,7 @@ impl KinferenceService {
 
         // A token-count pick makes no render call, so nothing reads the body.
         let raw_body = (req.api_call != ApiCall::MessagesCountTokens).then(|| RawBody {
-            bytes: body.bytes(req.body).to_vec(),
+            bytes: bytes::Bytes::copy_from_slice(body.bytes(req.body)),
             model: model.clone(),
         });
         // Only `/render` reads a Messages body, so no chat input is taken.
@@ -284,7 +284,7 @@ impl KinferenceService {
                 body,
                 facts,
                 inputs: ScoreInput {
-                    input: Input::Messages(Vec::new()),
+                    input: Input::Messages(Arc::default()),
                     chat_extras: ChatExtras::default(),
                     raw_body,
                 },
@@ -311,12 +311,12 @@ impl KinferenceService {
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(true);
         let chat_extras = ChatExtras {
-            tools,
+            tools: Arc::new(tools),
             tool_choice,
             add_generation_prompt,
         };
         let inputs = ScoreInput {
-            input: Input::Messages(messages),
+            input: Input::Messages(Arc::new(messages)),
             chat_extras,
             raw_body,
         };

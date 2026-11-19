@@ -116,13 +116,14 @@ async fn compare_mode_returns_render() {
     assert_eq!(out, TokenizeOutcome::Ok(vec![5]));
 }
 
-const MESSAGES_BODY: &[u8] = br#"{"model":"m","max_tokens":8,"messages":[]}"#;
+static MESSAGES_BODY: bytes::Bytes =
+    bytes::Bytes::from_static(br#"{"model":"m","max_tokens":8,"messages":[]}"#);
 
 /// A Messages request for model `m` with `MESSAGES_BODY` as the raw body.
 fn messages_request(workers: &[(u64, WorkerEntry)]) -> TokenizeRequest<'_> {
     let mut req = request(workers, "m", raw());
     req.api_call = ApiCall::Messages;
-    req.raw_body = Some(MESSAGES_BODY);
+    req.raw_body = Some(&MESSAGES_BODY);
     req
 }
 
