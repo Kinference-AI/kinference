@@ -27,61 +27,75 @@
 
 🎈 Welcome to [K]inference! 👋
 
-Kinference ("kay-inference", optionally written as [K]inference) is an inference
-_control plane_ for Kubernetes and [vLLM](http://vllm.ai).
+Kinference ("kay-inference") is an inference _control plane_ for Kubernetes and
+[vLLM](http://vllm.ai). At its core, it provides a single OpenAI- and
+Anthropic-compatible endpoint that you expose to your users. Kinference maps
+traffic to that endpoint to any number of vLLM instances on local GPUs _and_ to
+any number of external providers (including via proxies like
+[LiteLLM](https://litellm.ai/)), allowing you to provide a scalable, unified
+inference platform for any model to any inference consumer in your environment.
 
-Kinference is designed to to help build scalable, reliable _inference platforms_
-on Kubernetes. At its core, it provides a single OpenAI- and
-Anthropic-compatible endpoint that you can expose to your users. Behind the
-scenes, it handles inference-specific routing, load balancing, prompt
-classification, and declaractive inference policies, giving you full control and
-visibility into everything happening in your inference platform.
+Kinference is written from the ground up to handle the unique nature of LLM
+inference requests. Inference requests are extremely different from "regular"
+HTTP or gRPC requests for ordinary Kubernetes services. Kinference has
+inference-specific logic for routing, load balancing, rate limiting, admission
+control, and policy decisions.
 
-Kinference is model agnostic and GPU agnostic--it supports whatever vLLM
-supports.
+Kinference is designed to to help build a scalable, reliable _inference
+platform_ on Kubernetes. It has tenant identity and quality of service classes
+built into every request. It is model agnostic and GPU agnostic.  It can scale
+to very large fleets and very large volumes of traffic. It provides a full suite
+of Prometheus-compatible metrics, including per-tenant metrics, so you can
+monitor and alert on all inference usage in your platform..
 
 Kinference is brought to you by [Buoyant](https://buoyant.io/). We've been
 building production-grade Kubernetes infrastructure like
 [Linkerd](https://linkerd.io/) for over a decade. Kinference applies that same
-rigour and expertise to the world of LLM inference serving.
+rigour and expertise to the brave new world of LLM inference serving.
 
 ## What you can do with [K]inference
 
-- **Get more out of your GPUs.** Kinference does inference request load
-  balancing based on KV cache data, which minimizes latency and improves
-  utilization--often dramatically. (See benchmarks below.)
-- **Get full platform metrics.** Kinference publishes time-to-first-token
-  (TTFT), inter-token latency (ITL), and total latency for every request, by
-  model, tenant, and quality-of-service (QoS) class, and ships with a Grafana
-  dashboard.
-- **Burst to the cloud.** Kinference allows you to send requests to providers if
-  your GPU pool is saturated.
-- **Run coding agents on your own hardware.** Point them at Kinference's
-  endpoint and the rest is taken care of.
-- **Route by prompt, tenant, or anything else.** Kinference's declarative
-  policies let you describe exactly how inference requests get handled in your
-  system.
+- **Get more out of your GPUs.** Kinference's KV-cache-aware load balancing
+  minimizes latency and improves utilization--often dramatically. (See
+  benchmarks below.)
+- **Get full platform metrics at the token level.** Kinference publishes
+  time-to-first-token (TTFT), inter-token latency (ITL), and total latency for
+  every request, by model, tenant, and quality-of-service (QoS) class, and ships
+  with a Grafana dashboard.
+- **Route by prompt, tenant, current GPU capacity, or anything else.**
+  Kinference's declarative policies let you describe exactly how inference
+  requests get handled in your system.
+- **Burst excess capacity to cloud providers.** Kinference allows you to send
+  requests to providers if your GPU pool is saturated.
 
 ## Feature status
 
 | Capability | Description | Status |
 |------------|--------------|--------|
-| KV-cache-aware load balancing | Sends each request to the worker with the lowest predicted TTFT, based on what each worker has cached and how busy it is. | Available |
-| Inference policies | `InferencePolicy` rules match requests by model, tenant, QoS class, and token counts, then narrow and rank the endpoints. | Available |
-| Model aliases / Virtual models | User-facing names for models or groups of models, e.g. `coding`. | Available |
-| External providers | Fall back from local workers to a provider outside the cluster. | Available |
-| OpenAI and Anthropic APIs | Chat completions and Messages requests both work. | Available |
+| KV-cache-aware load balancing | Optimize latency by sending requests to the worker with the lowest predicted TTFT, based on KV cache data, queue size, etc. | Available |
+| Inference policies | Build declarative policies that match requests by model, tenant, QoS class, and token counts, and route or reject matching requests. | Available |
+| Model aliases / Virtual models | Provide user-facing names for models or groups of models, e.g. `coding` or `deepseek`. | Available |
+| External provider support | Send traffic to providers outside the cluster. | Available |
+| OpenAI and Anthropic APIs | /v1/chat/completions and /v1/messages | Available |
 | Inference metrics | Prometheus metrics for TTFT, ITL, request duration, and token counts, by model, tenant, and QoS class. | Available |
-| Offline policy checks | `kinfctl check` catches policy mistakes without a cluster. | Available |
+| Agentic policy creation | Agents can run `kinfctl check` to lint policies before applying them to the cluster. | Available |
+| Admission control | Reject requests that would push performance beyond acceptable thresholds | In development |
 | Token rate limiting | Per-tenant token limits. | In development |
-| Semantic classifiers | Tags that a policy can match, like prompt complexity or personally identifiable information (PII). | In development |
-| Multiple replicas | More than 1 Kinference replica behind the gateway. | In development |
+| Semantic classification | Apply tags to requests, e.g. prompt complexity or PII, which can be used by policies | In development |
+| In-process dashboard | A fancy dashboard | In development |
 
 ## Benchmarks
 
-Through intelligent load balancing, Kinference can provide dramatically better
+Kinference's KV-cache-awre load balancing can provide dramatically better
 inference performance vs a Kubernetes Service. For example, our recent
-benchmarks showed:
+benchmarks showed a 65-95% lower median TTFT depending on workload type.
+
+<p align="center">
+  <picture>
+    <img src="docs/assets/ttft_summary.png" width="1080">
+  </picture>
+</p>
+
 
 | Result | Workload | Kubernetes Service | Kinference |
 |--------|----------|--------------------|------------|
@@ -92,7 +106,8 @@ benchmarks showed:
 | **No added latency** at the median | No shared prefix, light load | 6.92 s | 6.83 s |
 
 See the full [Kinference benchmark
-write-up](https://www.buoyant.io/blog/distributed-inference-benchmarks-kinference-vs-plain-kubernetes).
+write-up](https://www.buoyant.io/blog/distributed-inference-benchmarks-kinference-vs-plain-kubernetes)
+for more.
 
 ## Architecture
 
@@ -100,15 +115,18 @@ write-up](https://www.buoyant.io/blog/distributed-inference-benchmarks-kinferenc
   <img alt="Kinference architecture" src="docs/assets/kinference-overview.svg" width="100%">
 </p>
 
-Kinference currently uses NVIDIA's
-[dynamo-kv-router](https://github.com/ai-dynamo/dynamo) crate to handle cache
-events. [ARCHITECTURE.md](ARCHITECTURE.md) is the map of the code, and
-[docs/request-flow.md](docs/request-flow.md) follows one request step by step.
+Kinference uses NVIDIA's [dynamo-kv-router](https://github.com/ai-dynamo/dynamo)
+crate to handle cache events. See [ARCHITECTURE.md](ARCHITECTURE.md) and
+[docs/request-flow.md](docs/request-flow.md) for more.
 
-## Example policy
+## Inference policy
 
-This `InferencePolicy` keeps requests on your local GPU pool while it has
-capacity, then bursts to a provider.
+Kinference provides an expressive policy language that allows you to control
+exactly how requests are handled, based on model, tenant, QoS class, token
+counts, state of the GPU pool, and more.
+
+For example, this `InferencePolicy` keeps requests on your local GPU pool while
+it has capacity, then bursts to a remote provider:
 
 ```yaml
 apiVersion: kinference.buoyant.io/v1alpha1
@@ -128,12 +146,13 @@ spec:
       - { type: Provider, order: [bedrock, databricks] }
 ```
 
-See the [Kinference policy doc](https://kinference.ai/docs/reference/policy/)
-for more.
+The `kinfctl` CLI can be used to assist in agentic policy creation by allowing
+agents to lint policies before applying them to the cluster.  See the
+[Kinference policy docs](https://kinference.ai/docs/reference/policy/) for more.
 
 ## Quick start
 
-You'll need a Kubernetes cluster, `kubectl`, and Helm.
+To install Kinference, you'll need a Kubernetes cluster, `kubectl`, and Helm.
 
 ```sh
 GWAPI_VERSION=1.5.1
@@ -154,7 +173,7 @@ guide](https://kinference.ai/docs/getting-started/) for more.
 ## CRDs
 
 Kinference is primarily configured through CRDs. See the [CRD reference
-docs](https://kinference.ai/docs/reference/crds/) describe each one.
+docs](https://kinference.ai/docs/reference/crds/) for more.
 
 | CRD | Description |
 |-----|-------------|
