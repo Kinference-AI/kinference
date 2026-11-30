@@ -20,7 +20,9 @@
 # A pull request names its issue in the Development section or in the
 # Issues part of its description. A draft skips the four shape rules.
 # A pull request from Dependabot skips the issue rules, the title
-# rule and the description rule.
+# rule and the description rule. A pull request that carries the
+# no-issue-needed label skips the issue rules. GitHub lets only an
+# account with the triage role or higher apply a label.
 # A pull request that the bot closed opens again once every rule
 # passes. A pull request that a person closed is left alone.
 #
@@ -40,6 +42,7 @@ fetch_pr() {
         pullRequest(number: $number) {
           state isDraft title body headRefOid
           author { login }
+          labels(first: 30) { nodes { name } }
           closingIssuesReferences(first: 1) { nodes { number } }
         }
       }
@@ -62,6 +65,7 @@ fetch_issue() {
 
 # GraphQL reports Dependabot's login without the [bot] suffix.
 DEPENDABOT=dependabot
+EXEMPT_LABEL=no-issue-needed
 PARTS='Problem|Solution|Operator-visible changes|Compatibility and rollout|Validation|Issues'
 ISSUE_REF='(closes|fixes|resolves|part of) #[0-9]+'
 
@@ -107,6 +111,8 @@ issue_rules() {
 
 is_dependabot() { [[ $(jq -r .author.login <<< "$1") == "$DEPENDABOT" ]]; }
 
+is_exempt() { jq -e --arg l "$EXEMPT_LABEL" '[.labels.nodes[].name] | index($l) != null' <<< "$1" > /dev/null; }
+
 # The commit subjects fit and the branch holds no merge commit. The
 # title fits and the description holds the template's six parts in
 # order, unless Dependabot opened the pull request. Dependabot writes
@@ -136,7 +142,7 @@ check_pr() {
   [[ $state == OPEN ]] || closed_by_bot "$number" || return 0
 
   shape=$(jq -e .isDraft <<< "$pr" > /dev/null || shape_rules "$number" "$pr")
-  gate=$(is_dependabot "$pr" || issue_rules "$pr")
+  gate=$(is_dependabot "$pr" || is_exempt "$pr" || issue_rules "$pr")
   reasons=$(printf '%s\n' "$shape" "$gate" | sed '/^$/d')
   echo "#$number: ${reasons:-passes}"
 

@@ -106,6 +106,10 @@ own sub-issue. That merge closes the parent.
   six-part description. Dependabot writes the title, so the title may
   be longer than 72 characters. The commits still follow
   CONTRIBUTING.md.
+- A maintainer exempts a pull request from the issue rule by applying
+  the `no-issue-needed` label to the pull request. The exemption suits
+  a change that is too small for an issue, such as a README edit. The
+  description and the commits still follow CONTRIBUTING.md.
 
 ## Enforcement
 
@@ -113,11 +117,13 @@ The `Pull request policy` check runs on every pull request. The check
 reads the linked issue's labels and assignee. A pull request that
 names no issue, whose issue carries neither `accepted` nor
 `needs-design`, or whose issue is assigned to someone else gets one
-comment that names the rule. When
+comment that names the rule. A pull request that carries
+`no-issue-needed` skips those three checks. When
 the repository variable `POLICY_ENFORCE` is `true`, the check also
 closes that pull request. A description or a commit that strays from
-CONTRIBUTING.md only fails the check. An edit, a push, or a label or
-an assignment on the issue runs the check again. A pull request that
+CONTRIBUTING.md only fails the check. An edit, a push, a label on the
+pull request, or a label or an assignment on the issue runs the check
+again. A pull request that
 the check closed opens again once the pull request passes.
 
 An issue check does the same for the issue forms. An issue without
@@ -151,3 +157,6 @@ form opens the issue again. The same variable turns the closing on.
   When the design merges, a maintainer replaces `needs-design` with
   `accepted`.
 - `wontfix`: a maintainer declined the issue.
+- `no-issue-needed`: a maintainer exempted the pull request from the
+  issue rule. Only a maintainer applies the label, and only to a pull
+  request.
