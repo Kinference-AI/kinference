@@ -380,8 +380,30 @@ therefore gets one replica's share of its limit.
 
 ### Metrics and logs
 
-The `token_rate_limit` module defines its own label types and two
-metric families:
+An extension class declares its own metric families, and gatewayd
+registers them. `ExtensionClass` gains a `metrics` method that returns
+the class's families. gatewayd calls the method once, when it
+registers the class, and adds each family to its one registry. The
+host builds each family's full name from the registry's `gateway`
+prefix, the class name and the family's own name. One class therefore
+can't take the name of another class's family or of a core family.
+`gateway-extension` re-exports the `prometheus-client` types that a
+class needs to declare a family and its labels.
+
+A class gets a handle from a family by passing the `Extension`
+object's key and the class's own labels. The host adds an `extension`
+label that holds the object's namespace and name. Every family of
+every class then spells that label the same way. The series of a
+deleted `Extension` object stay until gatewayd restarts, as the
+limiter itself does.
+
+Every label value must come from config, as the gateway's metric rule
+requires. A label's type can't enforce the rule, so the contract of
+`metrics` states it. A label set from config is finite, so a class can
+create every handle in `configure`. A hook then increments a handle
+without a lookup in the family.
+
+The limiter declares two families:
 
 - `gateway_token_rate_limit_tokens_total`, the weighted tokens that
   the limiter charged. A `source` label says whether the charge came
@@ -389,13 +411,11 @@ metric families:
 - `gateway_token_rate_limit_rejected_total`, the requests that the
   limiter rejected. A `reason` label holds `balance` or `concurrency`.
 
-Both families carry an `extension` label that holds the `Extension`
-object's namespace and name. Both carry a `tenant` label too. The
-`tenant` label holds the tenant's name when the object's `tenants` map
-names the tenant, and `default` otherwise. Every label value comes from
-config, as the gateway's metric rule requires. `gatewayd` registers
-the families into its one registry and hands them to the class.
-`gateway-extension-impls` gains a dependency on `prometheus-client`.
+Both families carry a `tenant` label besides the `extension` label.
+The `tenant` label holds the tenant's name when the object's `tenants`
+map names the tenant, and `default` otherwise. In `configure`, the
+limiter creates one handle for each named tenant and for `default`,
+for each `source` or `reason`.
 
 The extension logs each rejection at DEBUG. The class logs one INFO
 line when it creates a limiter or when a limiter's limits change.
@@ -415,19 +435,20 @@ The gateway's invariants:
   slot and changes no response.
 - A new capability is a field on `Declarations`, not a trait method.
   The limiter needs no new capability. The new parameter of
-  `ExtensionClass::configure` changes a class method, not the
-  `Extension` trait.
+  `ExtensionClass::configure` and the new `ExtensionClass::metrics`
+  method change the class, not the `Extension` trait.
 - `Cx` is filled by the host. This rule changes, as Counts on `Cx`
   describes. The replica count stays a host-filled field.
 - Every metric family lives in the schema in `metrics.rs`. This rule
-  changes: an extension may define its own families with
-  config-derived labels, and gatewayd registers them. The gateway's
-  `ARCHITECTURE.md` Metrics section changes to say so.
+  changes: an extension class may declare its own families with
+  config-derived labels, and gatewayd registers them under the class's
+  name. The gateway's `ARCHITECTURE.md` Metrics section changes to say
+  so.
 - Metric labels are config-derived names. The rule holds through the
   `tenant` label's fallback to `default`.
-- The import direction holds. gatewayd passes the metric families into
-  the class, and `gateway-extension-impls` still imports only
-  `gateway-config` and `gateway-extension`.
+- The import direction holds. `gateway-extension` gains a dependency
+  on `prometheus-client`. `gateway-extension-impls` still imports only
+  `gateway-config` and `gateway-extension` from the workspace.
 
 ## Alternatives considered
 
@@ -488,11 +509,14 @@ hold the replica count. Either one breaks when the `dp-replicas`
 annotation changes. A chart value also can't fit two Gateways with
 different counts.
 
-The limiter's metric families could live in `metrics.rs`, with their
-label types in `gateway-extension`. The extension API crate would then
-depend on a metrics library. A trait that the runtime implements would
-avoid the dependency, but the trait would have only one
-implementation.
+gatewayd could build the limiter's metric families and pass them to
+the class. That approach serves only one class. Every later class with
+metrics would change gatewayd again.
+
+`gateway-extension` could wrap metrics in its own types instead of
+re-exporting `prometheus-client`. The wrapper would let the gateway
+swap its metrics library later. The wrapper would also have to
+re-create each kind of metric that a class needs.
 
 ## Prior art
 
@@ -679,6 +703,10 @@ a rollback. A gatewayd restart refills every bucket.
   `BuoyantIO/gateway`. Done: the selector reports the same counts in
   `ReportFinalToken` as before, and a test extension on the same route
   reads those counts from `Cx`.
+- Let an extension class declare its own metric families, in
+  `BuoyantIO/gateway`. Done: a test class declares a counter family,
+  and gatewayd's metrics endpoint shows the family under
+  `gateway_<class>_` with an `extension` label.
 - Add the `token_rate_limit` extension, in `BuoyantIO/gateway`, after
   the maintainers confirm the filter-order change. Done: a tenant over
   its limit gets 429 with `Retry-After` until its bucket refills. On a
