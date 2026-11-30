@@ -54,6 +54,18 @@ for you (or your agents) to validate policies before sending them to the server.
 See [the Kinference kinfctl reference](https://kinference.ai/docs/reference/kinfctl/)
 for more.
 
+Each [release](https://github.com/Kinference-AI/kinference/releases) attaches
+`kinfctl` binaries for macOS on Apple Silicon and for Linux on x86_64 and arm64.
+The installer picks the binary for your machine from the newest release, checks
+its checksum and puts it in `~/.kinference/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Kinference-AI/kinference/main/install.sh | sh
+```
+
+Set `KINFCTL_VERSION` to install a given release, and `KINFCTL_INSTALL_DIR` to
+install somewhere else.
+
 To build the CLI from source, run `just install-cli`.
 
 ## Known limitations
