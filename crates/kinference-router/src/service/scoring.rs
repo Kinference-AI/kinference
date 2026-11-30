@@ -100,6 +100,16 @@ impl Scoring {
         ScoreResponse { scores }
     }
 
+    /// Score one pool's workers for one model on load alone, for a model
+    /// whose render already failed in this pick.
+    pub(crate) fn score_load_only(&self, pool: &Pool, model: &str) -> ScoreOutcome {
+        let workers = ready_workers(pool, model);
+        if workers.is_empty() {
+            return ScoreOutcome::NoWorkers;
+        }
+        ScoreOutcome::Unavailable(self.load_only_response(&workers, 0), Degraded::Tokenize)
+    }
+
     /// Score one pool's workers for one model.
     ///
     /// `tokenizer` is passed in, since it is the service's own part.
@@ -118,14 +128,9 @@ impl Scoring {
             hashes_by_block_size: HashMap::new(),
         };
 
-        // 1. Ready workers serving this model (see `WorkerEntry::is_ready`).
-        //    None means `NoWorkers`, typically during cold start.
-        let workers: Vec<_> = pool
-            .registry
-            .workers_for_model(model)
-            .into_iter()
-            .filter(|(_, w)| w.is_ready())
-            .collect();
+        // 1. Ready workers serving this model. None means `NoWorkers`,
+        //    typically during cold start.
+        let workers = ready_workers(pool, model);
         if workers.is_empty() {
             return (ScoreOutcome::NoWorkers, side);
         }
@@ -140,6 +145,7 @@ impl Scoring {
             chat_extras,
             raw_body,
         } = input;
+        let raw_body = raw_body.map(|b| b.naming(model));
         let ChatExtras {
             tools,
             tool_choice,
@@ -152,7 +158,7 @@ impl Scoring {
             Input::Tokens(t) => TokenSource::Direct(t),
             Input::Raw(s) => TokenSource::NeedsTokenize(TokenizeInput::Raw(s)),
             Input::Chat(s) => TokenSource::NeedsTokenize(TokenizeInput::Chat {
-                messages: vec![serde_json::json!({ "role": "user", "content": s })],
+                messages: Arc::new(vec![serde_json::json!({ "role": "user", "content": s })]),
                 kwargs: chat_kwargs,
                 tools,
                 tool_choice,
@@ -178,9 +184,10 @@ impl Scoring {
                     api_call,
                     render_base_url: pool.render_base_url.as_deref(),
                     workers: &workers,
+                    workerset: &pool.name,
                     model,
                     input: tok_input,
-                    raw_body: raw_body.as_deref(),
+                    raw_body: raw_body.as_ref(),
                 };
                 match tokenizer.tokenize(tok_req).await {
                     crate::tokenizer::TokenizeOutcome::Ok(tokens) => {
@@ -307,4 +314,14 @@ impl Scoring {
         let scores: Vec<WorkerScore> = out.into_values().collect();
         (ScoreOutcome::Ok(ScoreResponse { scores }), side)
     }
+}
+
+/// `pool`'s workers that serve `model` and are ready; see
+/// `WorkerEntry::is_ready`.
+fn ready_workers(pool: &Pool, model: &str) -> Vec<(u64, WorkerEntry)> {
+    pool.registry
+        .workers_for_model(model)
+        .into_iter()
+        .filter(|(_, w)| w.is_ready())
+        .collect()
 }

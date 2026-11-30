@@ -136,9 +136,9 @@ async fn a_raw_body_is_forwarded_verbatim() {
     let fake = FakeRender::start(Render::Tokens(vec![1])).await;
     let scrape = Arc::new(MetricsRegistry::new());
     let workers = [(1, at(&fake, "10.0.0.1:8000"))];
-    let body = br#"{"model":"m","messages":[],"x":1}"#;
+    let body = bytes::Bytes::from_static(br#"{"model":"m","messages":[],"x":1}"#);
     let mut req = request(&workers, "m", raw());
-    req.raw_body = Some(body);
+    req.raw_body = Some(&body);
 
     let out = backend(&scrape).render(&req).await;
     assert_eq!(out, TokenizeOutcome::Ok(vec![1]));
@@ -156,10 +156,10 @@ async fn a_render_base_url_gets_the_chat_render_path() {
     let scrape = Arc::new(MetricsRegistry::new());
     let workers = [(1, at(&worker, "10.0.0.1:8000"))];
     let base = format!("{}/", service.base());
-    let body = br#"{"model":"m","messages":[]}"#;
+    let body = bytes::Bytes::from_static(br#"{"model":"m","messages":[]}"#);
     let mut req = request(&workers, "m", raw());
     req.render_base_url = Some(&base);
-    req.raw_body = Some(body);
+    req.raw_body = Some(&body);
 
     let out = backend(&scrape).render(&req).await;
     assert_eq!(out, TokenizeOutcome::Ok(vec![7]));

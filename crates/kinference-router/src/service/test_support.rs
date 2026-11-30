@@ -342,6 +342,11 @@ impl TestService {
     pub(crate) fn render_calls(&self) -> usize {
         self.render.as_ref().map_or(0, FakeRender::calls)
     }
+
+    /// The most requests that a `Render::Delayed` fake held at once.
+    pub(crate) fn render_peak_concurrency(&self) -> usize {
+        self.render.as_ref().map_or(0, FakeRender::peak_concurrency)
+    }
 }
 
 fn cr<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> Arc<T> {
