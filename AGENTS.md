@@ -18,8 +18,10 @@ you push. `just` with no argument lists every recipe.
 The end-to-end suite lives in a separate repository and reports as the
 `e2e` check on a pull request. A push to a branch in this repository
 starts the suite. A pull request from a fork starts it when a maintainer
-comments `/e2e`. `docs/local-development.md` shows how to iterate against
-the kind cluster and how to read the observation events.
+comments `/e2e`. A pull request that changes only documentation skips the
+suite and the lint, unit and smoke jobs. `docs/local-development.md`
+shows how to iterate against the kind cluster and how to read the
+observation events.
 
 ## Architecture
 

@@ -1,0 +1,54 @@
+name: changes
+
+# Tells a caller whether a pull request changes anything that the build,
+# the charts or the tests read. `ci` and `e2e` skip their heavy jobs when
+# it does not.
+on:
+  workflow_call:
+    inputs:
+      pr:
+        description: Pull request number. Empty means that there is no pull request.
+        type: string
+        required: false
+    outputs:
+      code:
+        description: "'false' when every changed file matches DOCS_ONLY, otherwise 'true'."
+        value: ${{ jobs.classify.outputs.code }}
+
+permissions: {}
+
+env:
+  # Paths that neither the image, the binaries, the charts nor a test
+  # reads. Markdown counts only at the repository root, because a crate
+  # or a chart may ship its own.
+  DOCS_ONLY: >-
+    ^(docs|design|\.agents|\.claude)(/|$)|^\.github/(ISSUE_TEMPLATE|policy|ai-review)/|^\.github/(pull_request_template\.md|dependabot\.yml)$|^[^/]+\.md$|^LICENSE$
+
+jobs:
+  classify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      # A rename lists both paths, so moving a source file under docs/
+      # still counts as code. A failed listing counts as code too.
+      - id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: |
+          code=true
+          if [[ -n $PR ]]; then
+            if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+                 --jq '.[] | .filename, (.previous_filename // empty)'); then
+              if [[ -n $files ]] && ! grep -qvE "$DOCS_ONLY" <<<"$files"; then
+                code=false
+              fi
+            else
+              echo "::warning::could not list the files of pull request $PR"
+            fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
