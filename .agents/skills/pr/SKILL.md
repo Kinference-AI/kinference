@@ -92,7 +92,7 @@ nothing is left."
 
 | Thought | Why it is wrong |
 |---|---|
-| "The change is tiny, so it needs no issue." | The page has no exemption. A pull request without an accepted issue gets closed. |
+| "The change is tiny, so it needs no issue." | Only a maintainer exempts a pull request, with the `no-issue-needed` label. A pull request without an accepted issue gets closed until then. |
 | "The maintainer said yes in a comment." | Only the label counts. |
 | "I will fold the fixups now to save a round trip." | Once a reviewer has commented, the history stays until the review is done and the user asks. |
 | "The user is a maintainer, so I can skip the gate." | The gate is the same for everyone. The maintainer applies the label first. |
