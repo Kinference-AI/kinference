@@ -9,6 +9,9 @@ name: e2e
 # push. A pull request from a fork gets no secrets on `pull_request`, so
 # it is dispatched when a maintainer comments `/e2e` on it. Both paths
 # check nothing out and call the API as the App that owns the check run.
+#
+# A pull request that changes no code is not dispatched. The check run
+# passes at once instead.
 on:
   pull_request:
   issue_comment:
@@ -19,13 +22,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  dispatch:
+  # `dispatch` needs this job, so the condition here gates both.
+  changes:
     if: >-
       (github.event_name == 'pull_request'
         && github.event.pull_request.head.repo.full_name == github.repository)
       || (github.event_name == 'issue_comment'
         && github.event.issue.pull_request != null
         && startsWith(github.event.comment.body, '/e2e'))
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      pull-requests: read
+    with:
+      pr: ${{ github.event.pull_request.number || github.event.issue.number }}
+
+  dispatch:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # The comment path reads the pull request and reacts to the comment.
@@ -35,6 +47,7 @@ jobs:
       issues: write
     env:
       PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+      CODE: ${{ needs.changes.outputs.code }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       # Only write access may send a fork's code to the suite.
@@ -83,18 +96,29 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-checks: write
       # Queued until the suite adopts it, so the PR shows the check at once.
+      # Without code changes the check run is created complete, and `id`
+      # stays empty so that the last step leaves it alone.
       - name: Create the check run
         id: check
         env:
           GH_TOKEN: ${{ steps.checks-token.outputs.token }}
           SHA: ${{ steps.head.outputs.sha }}
         run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/check-runs" \
-            -f name=e2e -f head_sha="$SHA" -f status=queued \
-            -f details_url="$RUN_URL" --jq .id)
-          echo "id=$id" >> "$GITHUB_OUTPUT"
+          if [[ $CODE != false ]]; then
+            id=$(gh api "repos/$GITHUB_REPOSITORY/check-runs" \
+              -f name=e2e -f head_sha="$SHA" -f status=queued \
+              -f details_url="$RUN_URL" --jq .id)
+            echo "id=$id" >> "$GITHUB_OUTPUT"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/check-runs" \
+              -f name=e2e -f head_sha="$SHA" -f status=completed -f conclusion=success \
+              -f details_url="$RUN_URL" \
+              -f 'output[title]=skipped: no code changed' \
+              -f "output[summary]=[Run]($RUN_URL) found no change that the suite tests." > /dev/null
+          fi
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         id: dispatch-token
+        if: env.CODE != 'false'
         with:
           client-id: ${{ secrets.E2E_APP_CLIENT_ID }}
           private-key: ${{ secrets.E2E_APP_PRIVATE_KEY }}
@@ -102,6 +126,7 @@ jobs:
           permission-contents: write
       - name: Dispatch the suite
         id: dispatch
+        if: env.CODE != 'false'
         env:
           GH_TOKEN: ${{ steps.dispatch-token.outputs.token }}
           E2E_REPO: ${{ vars.E2E_REPO }}

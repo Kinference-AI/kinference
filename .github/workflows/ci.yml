@@ -16,7 +16,16 @@ env:
   RUSTUP_MAX_RETRIES: "10"
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      pull-requests: read
+    with:
+      pr: ${{ github.event.pull_request.number }}
+
   lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     # A cold cache compiles every dependency.
     timeout-minutes: 30
@@ -36,6 +45,8 @@ jobs:
   # discovery, KV ingest and CRD status. The image build is cold here (the
   # BuildKit cache mounts don't persist), hence the wide timeout.
   test-smoke:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -73,6 +84,8 @@ jobs:
           retention-days: 3
 
   test-unit:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -96,14 +109,24 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3
       - run: just test-ai-review
 
+  # The ruleset requires this job. It runs after a failure too, because
+  # the ruleset accepts a skipped job as a pass. A skipped need is fine:
+  # `changes` found nothing for that job to check.
   ready-for-merge:
     name: Ready for merge
+    if: always()
     needs:
+      - changes
       - lint
       - test-smoke
       - test-unit
       - test-ai-review
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Ready for merge
-        run: echo Ready for merge
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [[ ! $RESULTS =~ failure|cancelled ]]

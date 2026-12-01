@@ -158,6 +158,11 @@ repository starts the suite on every push. A pull request from a fork
 starts the suite when a maintainer comments `/e2e` on it. Each new push
 to a fork needs a new `/e2e` comment.
 
+A pull request that changes only documentation skips the suite, and the
+`e2e` check passes at once. Such a pull request also skips the lint,
+unit and smoke jobs of `ci`. `.github/workflows/changes.yml` lists the
+paths that count as documentation.
+
 ## Policy on Generative AI & LLM-Assisted Contributions ##
 
 ### Ultimate Human Accountability ###
