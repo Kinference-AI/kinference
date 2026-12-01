@@ -1,5 +1,5 @@
 ---
-status: draft
+status: accepted
 date: 2026-11-24
 author: Alejandro Pedraza
 issue: 198
