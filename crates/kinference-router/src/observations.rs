@@ -646,6 +646,8 @@ fn log_observation(
         overlap_blocks = w.matched_blocks,
         total_blocks = w.total_blocks,
         kv_blocks = record.kv_blocks,
+        offloaded_host_blocks = w.offloaded_blocks.host,
+        offloaded_disk_blocks = w.offloaded_blocks.disk,
         input_tokens = w.input_tokens,
         overlap_tokens = w.tokens_in(w.matched_blocks),
         kv_tokens = w.tokens_in(record.kv_blocks),

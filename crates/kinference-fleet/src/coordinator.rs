@@ -245,6 +245,7 @@ impl Coordinator {
             registry.set_initial_sync_complete(w.worker_id_num);
         }
 
+        let offload = pool.offload.for_worker(w.worker_id_num);
         let ctx = WorkerContext {
             cfg: w,
             endpoint_key,
@@ -252,6 +253,7 @@ impl Coordinator {
             pool_name: pool.name.clone(),
             registry: registry.clone(),
             indexer: pool.indexer.clone(),
+            offload,
             inflight_prefixes: pool.inflight_prefixes.clone(),
             prom: self.prom.clone(),
             models: self.models.clone(),
@@ -326,6 +328,7 @@ impl Coordinator {
 
         // Per-pool state: unconditionally ours to drop.
         pool.registry.unregister(worker_id_num);
+        pool.offload.remove_worker(worker_id_num);
 
         // Fleet-wide state is keyed by `worker_id_num` alone, so only drop it
         // while this pool is the owner; blanked metrics would make the worker

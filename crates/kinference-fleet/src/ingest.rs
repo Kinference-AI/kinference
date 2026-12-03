@@ -24,7 +24,9 @@ use std::sync::atomic::AtomicU32;
 use std::time::{Duration, Instant};
 
 use dynamo_kv_router::indexer::KvIndexerInterface;
-use dynamo_kv_router::protocols::{KvCacheEvent, KvCacheEventData, RouterEvent, WorkerWithDpRank};
+use dynamo_kv_router::protocols::{
+    KvCacheEvent, KvCacheEventData, RouterEvent, StorageTier, WorkerWithDpRank,
+};
 use dynamo_kv_router::recovery::{CursorObservation, CursorState};
 use dynamo_kv_router::zmq_wire::{
     KvCacheSpecKind, KvEventBatch, RawKvEvent, ZmqEventFilterReason, ZmqEventNormalizer,
@@ -138,6 +140,8 @@ struct WorkerMemory {
     /// Whether the tree holds a stored block of this worker. Until then
     /// the tree holds nothing that a `BlockRemoved` event could remove.
     stored_indexed: bool,
+    /// Whether an offload index holds a stored block of this worker.
+    stored_offloaded: bool,
     /// The one group whose events ingest indexes, for every data parallel
     /// rank of the worker.
     indexed: Option<IndexedGroup>,
@@ -154,6 +158,7 @@ impl Default for WorkerMemory {
     fn default() -> Self {
         Self {
             stored_indexed: false,
+            stored_offloaded: false,
             indexed: None,
             normalizer: ZmqEventNormalizer::new(0),
             convert_warnings: Arc::default(),
@@ -643,8 +648,9 @@ fn parse_seq_payload(msg: &[Vec<u8>]) -> Option<(u64, &[u8])> {
 
 // --- Bookkeeping ------------------------------------------------------
 
-/// Decode one ZMQ payload and apply each event to the radix tree,
-/// [`InflightPrefixes::on_stored`] and the ingest metrics. An event that
+/// Decode one ZMQ payload and apply each event to the index for its storage
+/// tier (the radix tree for GPU memory, an offload index for any other
+/// tier), [`InflightPrefixes::on_stored`] and the ingest metrics. An event that
 /// ingest can't index is counted and skipped; no event stops the listener.
 async fn apply_frame(ctx: &WorkerContext, state: &mut ListenerState<'_>, seq: u64, payload: &[u8]) {
     let worker_id_str = &ctx.cfg.worker_id_str;
@@ -701,7 +707,19 @@ async fn apply_batch(
                 continue;
             }
         };
+        // The normalizer has dropped every event that names a medium it
+        // doesn't know, so an unknown medium can't reach the radix tree.
+        let offloaded = raw_event
+            .medium()
+            .and_then(StorageTier::from_kv_medium)
+            .is_some_and(|tier| !tier.is_gpu());
         let skip = match &raw_event {
+            // Without `self_describing_kv_events`, vLLM announces an
+            // offloaded block with no tokens and a block size of 0. The
+            // event can't be indexed, and it isn't a sign of trouble.
+            RawKvEvent::BlockStored { block_size: 0, .. } if offloaded => {
+                Some(SKIP_OFFLOAD_PLACEHOLDER)
+            }
             RawKvEvent::BlockStored {
                 block_size,
                 group_idx,
@@ -721,7 +739,8 @@ async fn apply_batch(
             }
             RawKvEvent::BlockRemoved { group_idx, .. } => match state.memory.indexed {
                 Some(g) if g.group_idx != group_idx.unwrap_or(0) => Some(SKIP_UNINDEXED_GROUP),
-                _ if !state.memory.stored_indexed => Some(SKIP_NOTHING_STORED),
+                _ if offloaded && !state.memory.stored_offloaded => Some(SKIP_NOTHING_STORED),
+                _ if !offloaded && !state.memory.stored_indexed => Some(SKIP_NOTHING_STORED),
                 _ => None,
             },
             _ => None,
@@ -751,6 +770,10 @@ async fn apply_batch(
             continue;
         };
         log_event(worker_id_str, seq, &router_event);
+        if !router_event.storage_tier.is_gpu() {
+            apply_offload_event(ctx, state.memory, router_event).await;
+            continue;
+        }
         let (ev_kind, n_blocks) = match &router_event.event.data {
             KvCacheEventData::Stored(d) => {
                 // Notify the pending-prefix tracker before the indexer.
@@ -769,12 +792,52 @@ async fn apply_batch(
                 (IngestEvent::Stored, d.blocks.len() as u64)
             }
             KvCacheEventData::Removed(d) => (IngestEvent::Removed, d.block_hashes.len() as u64),
-            KvCacheEventData::Cleared => (IngestEvent::Cleared, 0),
+            KvCacheEventData::Cleared => {
+                // vLLM sends `AllBlocksCleared` when it resets its prefix
+                // cache, and names no medium. The reset empties the offload
+                // too.
+                clear_offload_blocks(ctx, state.memory).await;
+                (IngestEvent::Cleared, 0)
+            }
         };
         ctx.prom.record_index_event(ev_kind, n_blocks);
         ctx.indexer.apply_event(router_event).await;
     }
 }
+
+/// Apply one event for a storage tier outside GPU memory to that tier's
+/// offload index. The radix tree doesn't see the event: a block that the
+/// worker evicts from its offload may still be in GPU memory, and a block
+/// that the worker offloads stays in the tree until its own `BlockRemoved`
+/// event.
+///
+/// The pending-prefix tracker doesn't see the event either. A worker
+/// offloads a block only after the block is in GPU memory, so the tracker
+/// has seen the block's GPU event already.
+async fn apply_offload_event(ctx: &WorkerContext, memory: &mut WorkerMemory, event: RouterEvent) {
+    match &event.event.data {
+        KvCacheEventData::Stored(d) => {
+            memory.stored_offloaded |= !d.blocks.is_empty();
+            ctx.prom
+                .record_offload_event(IngestEvent::Stored, d.blocks.len() as u64);
+        }
+        KvCacheEventData::Removed(d) => {
+            ctx.prom
+                .record_offload_event(IngestEvent::Removed, d.block_hashes.len() as u64);
+        }
+        // `convert_event` gives an `AllBlocksCleared` event no tier but
+        // GPU memory.
+        KvCacheEventData::Cleared => return,
+    }
+    ctx.offload
+        .get_or_create(event.storage_tier)
+        .apply_event(event)
+        .await;
+}
+
+/// The `reason` label for a `BlockStored` event that announces an offloaded
+/// block without its tokens.
+const SKIP_OFFLOAD_PLACEHOLDER: &str = "offload_placeholder";
 
 /// The `reason` label for a `BlockStored` event of the worker's indexed
 /// group at a smaller block size than the worker's. vLLM publishes one when
@@ -863,6 +926,7 @@ async fn select_group(
     if memory.indexed.is_some() {
         clear_worker_blocks(ctx, seq).await;
         memory.stored_indexed = false;
+        clear_offload_blocks(ctx, memory).await;
     }
     let group = IndexedGroup {
         group_idx,
@@ -895,6 +959,15 @@ async fn clear_worker_blocks(ctx: &WorkerContext, seq: u64) {
     ctx.indexer
         .apply_event(RouterEvent::new(ctx.cfg.worker_id_num, cleared))
         .await;
+}
+
+/// Remove every block of the worker, at every data parallel rank, from
+/// each of its offload indexes.
+async fn clear_offload_blocks(ctx: &WorkerContext, memory: &mut WorkerMemory) {
+    memory.stored_offloaded = false;
+    for offload in ctx.offload.all() {
+        offload.remove_worker(ctx.cfg.worker_id_num).await;
+    }
 }
 
 fn attention_kind(kind: KvCacheSpecKind) -> Option<AttentionKind> {

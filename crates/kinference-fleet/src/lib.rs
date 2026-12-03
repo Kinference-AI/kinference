@@ -22,6 +22,8 @@
 //! - [`metrics`][]: `FleetMetrics`, and the helpers every crate registers its
 //!   families with.
 //! - [`models`][]: `ModelIndex`, which pools serve each model.
+//! - [`offload`][]: the blocks that each worker has offloaded from GPU
+//!   memory, by storage tier.
 //! - [`pool`][]: `Pool`, `WorkerContext`, `PoolRegistry` and `PoolManager`.
 //! - [`profile`][]: the tuning a pool carries, as data only.
 //! - [`scrape`][]: the scrape of worker `/metrics` and `/v1/models`, and the
@@ -40,6 +42,7 @@ pub mod inflight;
 pub mod ingest;
 pub mod metrics;
 pub mod models;
+pub mod offload;
 pub mod pool;
 pub mod profile;
 pub mod scrape;
