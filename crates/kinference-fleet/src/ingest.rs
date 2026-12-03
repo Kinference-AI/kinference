@@ -720,6 +720,23 @@ async fn apply_batch(
             RawKvEvent::BlockStored { block_size: 0, .. } if offloaded => {
                 Some(SKIP_OFFLOAD_PLACEHOLDER)
             }
+            // Only GPU memory's events choose the indexed group and block
+            // size. An offload may use larger blocks than GPU memory, and
+            // letting one choose would clear the worker's blocks from the
+            // radix tree.
+            RawKvEvent::BlockStored {
+                block_size,
+                group_idx,
+                ..
+            } if offloaded => match state.memory.indexed {
+                Some(g)
+                    if g.group_idx == group_idx.unwrap_or(0)
+                        && g.block_size as usize == *block_size =>
+                {
+                    None
+                }
+                _ => Some(SKIP_OFFLOAD_UNINDEXED),
+            },
             RawKvEvent::BlockStored {
                 block_size,
                 group_idx,
@@ -838,6 +855,11 @@ async fn apply_offload_event(ctx: &WorkerContext, memory: &mut WorkerMemory, eve
 /// The `reason` label for a `BlockStored` event that announces an offloaded
 /// block without its tokens.
 const SKIP_OFFLOAD_PLACEHOLDER: &str = "offload_placeholder";
+
+/// The `reason` label for an offloaded block outside the worker's indexed
+/// group or at another block size, or before the worker has stored a block
+/// in GPU memory.
+const SKIP_OFFLOAD_UNINDEXED: &str = "offload_unindexed";
 
 /// The `reason` label for a `BlockStored` event of the worker's indexed
 /// group at a smaller block size than the worker's. vLLM publishes one when

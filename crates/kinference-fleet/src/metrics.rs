@@ -149,7 +149,10 @@ impl FleetMetrics {
              index for the worker. implausible_block_size means a block size that no engine uses \
              for attention blocks. offload_placeholder means that a worker \
              announced an offloaded block without its tokens, as vLLM does \
-             without self_describing_kv_events. nothing_stored means a \
+             without self_describing_kv_events. offload_unindexed means an \
+             offloaded block outside the worker's indexed group or block \
+             size, or one that comes before any block in GPU memory. \
+             nothing_stored means a \
              removal from a worker that has no indexed block. unknown_kind and \
              unlearned_group_idx mean an event whose attention group \
              ingest could not classify. Events of non-main attention \

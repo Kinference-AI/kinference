@@ -641,7 +641,17 @@ async fn a_cleared_event_empties_the_offload_index() {
     let (ctx, _registry, _evictions) = context();
     let mut memory = WorkerMemory::default();
 
-    apply(&ctx, &mut memory, vec![on(CPU, stored_range(0, 2, 16))]).await;
+    apply(
+        &ctx,
+        &mut memory,
+        vec![
+            stored_range(0, 2, 16),
+            on(CPU, stored_range(0, 2, 16)),
+            removed(101),
+            removed(100),
+        ],
+    )
+    .await;
     assert_eq!(held(&ctx, 16).await, (0, 2));
 
     apply(
@@ -659,12 +669,47 @@ async fn a_larger_block_size_clears_the_offload_index() {
     let (ctx, _registry, _evictions) = context();
     let mut memory = WorkerMemory::default();
 
-    apply(&ctx, &mut memory, vec![on(CPU, stored_range(0, 2, 16))]).await;
+    apply(
+        &ctx,
+        &mut memory,
+        vec![
+            stored_range(0, 2, 16),
+            on(CPU, stored_range(0, 2, 16)),
+            removed(101),
+            removed(100),
+        ],
+    )
+    .await;
     assert_eq!(held(&ctx, 16).await, (0, 2));
 
     apply(&ctx, &mut memory, vec![stored_range(0, 1, 32)]).await;
     assert_eq!(held(&ctx, 16).await, (0, 0));
     assert_eq!(held(&ctx, 32).await, (1, 0));
+}
+
+/// Only GPU memory's events choose the worker's block size. An offloaded
+/// block at another block size, or before any block in GPU memory, is
+/// skipped and leaves the radix tree alone.
+#[tokio::test]
+async fn an_offloaded_block_never_chooses_the_block_size() {
+    let (ctx, registry, _evictions) = context();
+    let mut memory = WorkerMemory::default();
+
+    apply(&ctx, &mut memory, vec![on(CPU, stored_range(0, 1, 16))]).await;
+    assert!(memory.indexed.is_none());
+
+    apply(
+        &ctx,
+        &mut memory,
+        vec![stored_range(0, 2, 16), on(CPU, stored_range(0, 1, 64))],
+    )
+    .await;
+    assert_eq!(memory.indexed.map(|g| g.block_size), Some(16));
+    assert_eq!(held(&ctx, 16).await, (2, 0));
+    assert!(has_line(
+        &registry,
+        "kinference_kv_events_skipped_total{reason=\"offload_unindexed\",workerset=\"set-a\"} 2"
+    ));
 }
 
 #[test]
