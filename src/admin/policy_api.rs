@@ -1085,6 +1085,8 @@ fn predict(
         name: o.backend_name.clone(),
         endpoint: o.endpoint.clone().unwrap_or_default(),
         matched_blocks: matched,
+        // The fleet view reports the radix tree's match alone.
+        offloaded_blocks: Default::default(),
         completion_rate_per_sec: 0.0,
         // The predictor takes an instantaneous depth, so round the mean.
         queue_waiting: o.queued_prompts.unwrap_or(0.0).max(0.0).round() as u32,

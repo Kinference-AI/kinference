@@ -16,6 +16,12 @@ pub struct WorkerScore {
     pub name: String,
     pub endpoint: String,
     pub matched_blocks: u32,
+    /// The blocks of the prompt that the worker has offloaded from GPU
+    /// memory, counted from where the radix tree's match ends. The worker
+    /// reloads these blocks instead of prefilling their tokens. Scoring
+    /// keeps the count apart from `matched_blocks`; the pick path adds it
+    /// in at the predictor's credit for each tier.
+    pub offloaded_blocks: OffloadedBlocks,
     pub completion_rate_per_sec: f32,
     pub queue_waiting: u32,
     pub queue_running: u32,
@@ -42,6 +48,32 @@ impl WorkerScore {
     pub fn uncached_tokens(&self) -> u32 {
         self.input_tokens - self.tokens_in(self.matched_blocks)
     }
+}
+
+/// The blocks of a prompt that a worker has offloaded from GPU memory, by
+/// storage tier. The disk count includes external storage.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OffloadedBlocks {
+    pub host: u32,
+    pub disk: u32,
+}
+
+impl OffloadedBlocks {
+    pub fn total(self) -> u32 {
+        self.host.saturating_add(self.disk)
+    }
+}
+
+/// The blocks of the prompt that the predictor counts as held by a worker
+/// before any in-flight credit: the radix tree's match, plus the offloaded
+/// blocks that continue it, each at the predictor's credit for its tier,
+/// clamped to 0..=1. The worker reloads an offloaded block instead of
+/// prefilling the block's tokens, and the credit stands for the reload's
+/// cost.
+pub fn held_blocks(kv_match: u32, offloaded: OffloadedBlocks, predictor: &PredictorConfig) -> f32 {
+    kv_match as f32
+        + predictor.host_block_credit.clamp(0.0, 1.0) * offloaded.host as f32
+        + predictor.disk_block_credit.clamp(0.0, 1.0) * offloaded.disk as f32
 }
 
 /// Per-term breakdown of the predicted wait, in milliseconds. Kept

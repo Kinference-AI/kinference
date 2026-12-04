@@ -119,6 +119,11 @@ config:
         forward_pass_ms: 5
         # A KV eviction rate; tracks GPU SKU and TP degree.
         expected_overlap_alpha: 1.0
+        # How much of a block that a worker has offloaded from GPU memory
+        # counts as cached, from 0 to 1: one credit for host memory, one
+        # for disk and external storage.
+        host_block_credit: 0.75
+        disk_block_credit: 0.25
       picker:
         top_k_min: 1
         top_k_fraction: 0.0

@@ -2,6 +2,7 @@ use super::*;
 use crate::service::test_support::{Render, ServiceBuilder, TestService};
 use std::time::Duration;
 
+use dynamo_kv_router::indexer::KvIndexerInterface;
 use kinference_fleet::pool::{PoolRegistry, test_pool};
 
 fn score(endpoint: &str, queue_waiting: u32) -> WorkerScore {
@@ -9,6 +10,7 @@ fn score(endpoint: &str, queue_waiting: u32) -> WorkerScore {
         name: endpoint.to_string(),
         endpoint: endpoint.to_string(),
         matched_blocks: 0,
+        offloaded_blocks: Default::default(),
         completion_rate_per_sec: 10.0,
         queue_waiting,
         queue_running: 0,
@@ -367,7 +369,7 @@ fn worker_score_maps_each_input_to_its_own_field() {
         ..Default::default()
     };
 
-    let s = worker_score(&entry, &sample, Some(16), 44, 55, 66);
+    let s = worker_score(&entry, &sample, Some(16), 44, Default::default(), 55, 66);
 
     assert_eq!(s.name, "w-7");
     assert_eq!(s.endpoint, "10.0.0.7:8000");
@@ -427,6 +429,171 @@ async fn store_prefix(pool: &Pool, worker: u64, tokens: &[u32], block_size: u32,
             block_size,
         },
     );
+}
+
+/// Store the blocks `from..to` of `tokens`, cut at `block_size`, for
+/// `worker` in the worker's offload index for `medium`, as ingest does
+/// for a vLLM worker with `self_describing_kv_events`. The engine hashes
+/// follow `store_prefix`: a block keeps one hash in both tiers, and each
+/// worker names the block differently.
+async fn store_offloaded(
+    pool: &Pool,
+    worker: u64,
+    tokens: &[u32],
+    block_size: u32,
+    blocks: std::ops::Range<u64>,
+    medium: &str,
+) {
+    use dynamo_kv_router::protocols::WorkerWithDpRank;
+    use dynamo_kv_router::zmq_wire::{BlockHashValue, RawKvEvent, convert_event};
+
+    let hash = |i: u64| BlockHashValue::Unsigned(worker * 1000 + i);
+    let token_range =
+        (blocks.start * block_size as u64) as usize..(blocks.end * block_size as u64) as usize;
+    let raw = RawKvEvent::BlockStored {
+        block_hashes: blocks.clone().map(hash).collect(),
+        parent_block_hash: blocks.start.checked_sub(1).map(hash),
+        token_ids: tokens[token_range].to_vec(),
+        block_size: block_size as usize,
+        medium: Some(medium.to_string()),
+        lora_name: None,
+        block_mm_infos: None,
+        is_eagle: None,
+        group_idx: None,
+        kv_cache_spec_kind: None,
+        kv_cache_spec_sliding_window: None,
+        cache_namespace: None,
+        locality: None,
+        ownership: None,
+        session_id: None,
+    };
+    let event = convert_event(
+        raw,
+        0,
+        block_size,
+        WorkerWithDpRank::new(worker, 0),
+        &Default::default(),
+        None,
+        None,
+    )
+    .and_then(|e| e.into_router_event())
+    .expect("a stored event");
+    let offload = pool
+        .offload
+        .for_worker(worker)
+        .get_or_create(event.storage_tier);
+    offload.apply_event(event).await;
+    offload.flush().await;
+}
+
+/// Scoring counts the blocks that a worker has offloaded from GPU memory
+/// apart from the blocks in the radix tree, and only where they continue
+/// the radix tree's match.
+#[tokio::test]
+async fn scoring_counts_offloaded_blocks_that_continue_the_match() {
+    let t = ServiceBuilder::new()
+        .pool(
+            "qwen-ws",
+            "qwen",
+            &["10.0.0.1:8000", "10.0.0.2:8000", "10.0.0.3:8000"],
+        )
+        .build()
+        .await;
+    let pool = &t.pools[0];
+
+    let tokens: Vec<u32> = (1..=128).collect();
+    // Worker 1 holds blocks 0 and 1 in GPU memory, and has offloaded all
+    // eight.
+    store_prefix(pool, 1, &tokens[..32], 16, 2).await;
+    store_offloaded(pool, 1, &tokens, 16, 0..8, "CPU").await;
+    // Worker 2 holds nothing in GPU memory, and has offloaded blocks 0 to 2.
+    store_prefix(pool, 2, &[], 16, 0).await;
+    store_offloaded(pool, 2, &tokens, 16, 0..3, "CPU").await;
+    // Worker 3 holds block 0 in GPU memory. Its offloaded blocks 4 to 7
+    // don't continue that match, so the worker has to prefill blocks 1 to 3
+    // and vLLM can't reuse what follows.
+    store_prefix(pool, 3, &tokens[..16], 16, 1).await;
+    store_offloaded(pool, 3, &tokens, 16, 4..8, "CPU").await;
+    pool.indexer.flush().await;
+
+    let (outcome, _side) = t
+        .svc
+        .scoring
+        .score_workers(
+            &*t.svc.tokenizer,
+            pool,
+            "qwen",
+            ApiCall::ChatCompletions,
+            ScoreInput::tokens(tokens),
+            HashMap::new(),
+        )
+        .await;
+    let ScoreOutcome::Ok(response) = outcome else {
+        panic!("scoring degraded");
+    };
+    let blocks = |endpoint: &str| {
+        let s = response
+            .scores
+            .iter()
+            .find(|s| s.endpoint == endpoint)
+            .unwrap();
+        (s.matched_blocks, s.offloaded_blocks.total(), s.total_blocks)
+    };
+    assert_eq!(blocks("10.0.0.1:8000"), (2, 6, 8));
+    assert_eq!(blocks("10.0.0.2:8000"), (0, 3, 8));
+    assert_eq!(blocks("10.0.0.3:8000"), (1, 0, 8));
+}
+
+/// Scoring counts a worker's blocks on disk from where its match in host
+/// memory ends, and keeps the two counts apart.
+#[tokio::test]
+async fn scoring_counts_disk_blocks_after_host_memorys() {
+    let t = ServiceBuilder::new()
+        .pool("qwen-ws", "qwen", &["10.0.0.1:8000", "10.0.0.2:8000"])
+        .build()
+        .await;
+    let pool = &t.pools[0];
+
+    let tokens: Vec<u32> = (1..=128).collect();
+    // Worker 1 holds blocks 0 and 1 in GPU memory, blocks 0 to 4 in host
+    // memory and all eight on disk.
+    store_prefix(pool, 1, &tokens[..32], 16, 2).await;
+    store_offloaded(pool, 1, &tokens, 16, 0..5, "CPU").await;
+    store_offloaded(pool, 1, &tokens, 16, 0..8, "DISK").await;
+    // Worker 2 holds blocks 0 to 3 on disk only.
+    store_prefix(pool, 2, &[], 16, 0).await;
+    store_offloaded(pool, 2, &tokens, 16, 0..4, "DISK").await;
+    pool.indexer.flush().await;
+
+    let (outcome, _side) = t
+        .svc
+        .scoring
+        .score_workers(
+            &*t.svc.tokenizer,
+            pool,
+            "qwen",
+            ApiCall::ChatCompletions,
+            ScoreInput::tokens(tokens),
+            HashMap::new(),
+        )
+        .await;
+    let ScoreOutcome::Ok(response) = outcome else {
+        panic!("scoring degraded");
+    };
+    let blocks = |endpoint: &str| {
+        let s = response
+            .scores
+            .iter()
+            .find(|s| s.endpoint == endpoint)
+            .unwrap();
+        (
+            s.matched_blocks,
+            s.offloaded_blocks.host,
+            s.offloaded_blocks.disk,
+        )
+    };
+    assert_eq!(blocks("10.0.0.1:8000"), (2, 3, 3));
+    assert_eq!(blocks("10.0.0.2:8000"), (0, 0, 4));
 }
 
 /// Scoring predicts reuse for two workers of one worker set that publish
@@ -566,6 +733,52 @@ async fn a_pick_without_a_block_size_charges_the_next_pick_its_prefill() {
     );
 }
 
+/// A pick counts each offloaded block at the predictor's credit for the
+/// block's tier: the worker reloads those blocks, and the predictor charges
+/// the pick the prefill of the remainder.
+#[tokio::test]
+async fn a_pick_counts_offloaded_blocks_at_their_tiers_credit() {
+    let tokens: Vec<u32> = (1..=8000).collect();
+    let t = ServiceBuilder::new()
+        .pool("qwen-ws", "qwen", &["10.0.0.1:8000"])
+        .render(Render::Tokens(tokens.clone()))
+        .build()
+        .await;
+    let pool = &t.pools[0];
+    // The worker holds no block in GPU memory. It has offloaded the
+    // prompt's 500 blocks: the first 300 to host memory, the rest to disk.
+    store_prefix(pool, 1, &[], 16, 0).await;
+    store_offloaded(pool, 1, &tokens, 16, 0..300, "CPU").await;
+    store_offloaded(pool, 1, &tokens, 16, 300..500, "DISK").await;
+    pool.indexer.flush().await;
+
+    let out = t.pick(BODY, 1, Qos::Interactive, None).await;
+    assert!(matches!(out, PickAndRecordOutcome::Ok { .. }), "{out:?}");
+
+    let pick = t.svc.observations.pending.take(1).expect("the pick");
+    assert_eq!(
+        (
+            pool.predictor.host_block_credit,
+            pool.predictor.disk_block_credit
+        ),
+        (0.75, 0.25)
+    );
+    assert_eq!(pick.kv_blocks, 0);
+    assert_eq!(
+        pick.chosen_worker.offloaded_blocks,
+        crate::picker::OffloadedBlocks {
+            host: 300,
+            disk: 200
+        }
+    );
+    // 300 * 0.75 + 200 * 0.25 blocks, which leaves 8000 - 275 * 16 tokens.
+    assert_eq!(pick.chosen_worker.matched_blocks, 275);
+    assert_eq!(
+        pick.prediction.prefill_ms,
+        crate::picker::prefill_ms_for(&pool.predictor, 3600, 8000)
+    );
+}
+
 // --- policy_select, end to end ----------------------------------------------
 //
 // Through the real service with live pools; the builder's fake `/render`
@@ -583,6 +796,7 @@ fn primary(pool: &Arc<Pool>, model: &str, workers: &[(&str, u32)]) -> ScoredGrou
                 name: addr.to_string(),
                 endpoint: addr.to_string(),
                 matched_blocks: 0,
+                offloaded_blocks: Default::default(),
                 completion_rate_per_sec: 0.0,
                 queue_waiting: *queued,
                 queue_running: 0,

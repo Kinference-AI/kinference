@@ -11,7 +11,7 @@ use std::error::Error as StdError;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use dynamo_kv_router::indexer::KvIndexerInterface;
+use dynamo_kv_router::indexer::{LowerTierQueryOptions, query_lower_tiers_with_options};
 use dynamo_kv_router::protocols::{BlockHashOptions, compute_block_hash_for_seq};
 use kinference_policy::{AUTO_MODEL, ApiCall};
 
@@ -600,6 +600,7 @@ fn worker_score(
     sample: &kinference_fleet::scrape::MetricsSample,
     block_size: Option<u32>,
     matched_blocks: u32,
+    offloaded_blocks: crate::picker::OffloadedBlocks,
     total_blocks: u32,
     input_tokens: u32,
 ) -> WorkerScore {
@@ -607,6 +608,7 @@ fn worker_score(
         name: entry.worker_id_str.clone(),
         endpoint: entry.score_addr.clone(),
         matched_blocks,
+        offloaded_blocks,
         completion_rate_per_sec: sample.completion_rate_per_sec,
         queue_waiting: sample.waiting,
         queue_running: sample.running,

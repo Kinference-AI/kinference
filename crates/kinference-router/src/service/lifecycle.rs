@@ -745,11 +745,15 @@ impl KinferenceService {
                     &per_worker_dispatch_overlap[i],
                     &per_worker_dispatch_progress[i],
                 );
-                let layered = crate::picker::compute_layered_overlap(
-                    &scaled,
-                    kv_blocks_per_worker[i] as f32,
-                    expected_overlap_alpha,
+                // The worker reloads its offloaded blocks instead of
+                // prefilling them, at a cost that the credit stands for.
+                let held = crate::picker::held_blocks(
+                    kv_blocks_per_worker[i],
+                    s.offloaded_blocks,
+                    &pool.predictor,
                 );
+                let layered =
+                    crate::picker::compute_layered_overlap(&scaled, held, expected_overlap_alpha);
                 s.matched_blocks = layered.round() as u32;
             }
             let inputs = crate::picker::PickInputs {

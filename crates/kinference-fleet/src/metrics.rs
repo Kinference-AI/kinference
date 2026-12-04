@@ -108,6 +108,10 @@ pub struct FleetMetrics {
     /// `kinference_index_blocks_stored_total` / `_removed_total`: block churn.
     index_blocks_stored: IntCounter,
     index_blocks_removed: IntCounter,
+    /// `kinference_offload_blocks_stored_total` / `_removed_total`: the
+    /// same churn for the blocks that workers hold outside GPU memory.
+    offload_blocks_stored: IntCounter,
+    offload_blocks_removed: IntCounter,
 }
 
 impl FleetMetrics {
@@ -130,7 +134,8 @@ impl FleetMetrics {
             registry,
             "kinference_index_events_total",
             "KV-cache events applied to the radix tree, by kind (stored, \
-             removed, cleared)",
+             removed, cleared). Events for blocks outside GPU memory are \
+             not counted here",
             &["kind"],
         );
         let kv_events_skipped = int_counter_vec(
@@ -142,8 +147,13 @@ impl FleetMetrics {
              worker's, such as a partial entry. unindexed_attention_group \
              means an event of a main attention group that ingest doesn't \
              index for the worker. implausible_block_size means a block size that no engine uses \
-             for attention blocks. nothing_stored means a removal from a \
-             worker that has no indexed block. unknown_kind and \
+             for attention blocks. offload_placeholder means that a worker \
+             announced an offloaded block without its tokens, as vLLM does \
+             without self_describing_kv_events. offload_unindexed means an \
+             offloaded block outside the worker's indexed group or block \
+             size, or one that comes before any block in GPU memory. \
+             nothing_stored means a \
+             removal from a worker that has no indexed block. unknown_kind and \
              unlearned_group_idx mean an event whose attention group \
              ingest could not classify. Events of non-main attention \
              groups are not counted",
@@ -159,6 +169,16 @@ impl FleetMetrics {
             "kinference_index_blocks_removed_total",
             "Blocks evicted from the radix tree",
         );
+        let offload_blocks_stored = int_counter(
+            registry,
+            "kinference_offload_blocks_stored_total",
+            "Blocks added to an offload index: blocks that a worker holds outside GPU memory",
+        );
+        let offload_blocks_removed = int_counter(
+            registry,
+            "kinference_offload_blocks_removed_total",
+            "Blocks that a worker evicted from its offload storage",
+        );
         for reason in EVICTION_REASONS {
             worker_evictions.with_label_values(&[reason]);
         }
@@ -171,6 +191,8 @@ impl FleetMetrics {
             kv_events_skipped,
             index_blocks_stored,
             index_blocks_removed,
+            offload_blocks_stored,
+            offload_blocks_removed,
         }
     }
 
@@ -198,6 +220,16 @@ impl FleetMetrics {
         match kind {
             IngestEvent::Stored => self.index_blocks_stored.inc_by(blocks),
             IngestEvent::Removed => self.index_blocks_removed.inc_by(blocks),
+            IngestEvent::Cleared => {}
+        }
+    }
+
+    /// One KV-cache event for a storage tier outside GPU memory, with the
+    /// blocks it carried.
+    pub fn record_offload_event(&self, kind: IngestEvent, blocks: u64) {
+        match kind {
+            IngestEvent::Stored => self.offload_blocks_stored.inc_by(blocks),
+            IngestEvent::Removed => self.offload_blocks_removed.inc_by(blocks),
             IngestEvent::Cleared => {}
         }
     }

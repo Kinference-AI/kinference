@@ -270,6 +270,25 @@ retires a dispatched prefix block by block, as the engine's stored events
 land. A gap in the sequence numbers makes the task request a replay; it
 applies the replayed events in order, and then the live frame.
 
+A worker with KV cache offloading also reports the blocks that it holds
+outside GPU memory, and names the storage tier in each event's `medium`.
+The radix tree holds only the blocks in GPU memory. The task applies an
+event for any other tier to the worker's offload index for that tier.
+Only the events for GPU memory choose the worker's indexed group and
+block size. The task skips an offloaded block of another group or block
+size, or one that comes before any block in GPU memory, under the reason
+`offload_unindexed`.
+Scoring counts the offloaded blocks that continue a worker's match in the
+radix tree: first in host memory, then on disk. The predictor counts each
+of them as a fraction of a cached block. The fraction is the profile's
+`host_block_credit` for a block in host memory, which defaults to 0.75.
+For a block on disk or in external storage, the fraction is
+`disk_block_credit`, which defaults to 0.25. A vLLM worker must
+set `self_describing_kv_events` in its `kv_connector_extra_config`.
+Without that setting, vLLM announces each offloaded block without its
+tokens, and the task skips the event under the reason
+`offload_placeholder`.
+
 ### Metrics
 
 For each worker, the poller fetches `/metrics` on the configured interval

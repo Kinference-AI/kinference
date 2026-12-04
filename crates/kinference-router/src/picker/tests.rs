@@ -12,6 +12,7 @@ fn make_worker(
         name: endpoint.to_string(),
         endpoint: endpoint.to_string(),
         matched_blocks: matched,
+        offloaded_blocks: Default::default(),
         total_blocks: total,
         queue_waiting: q_wait,
         queue_running: 0,
@@ -1126,6 +1127,8 @@ fn replication_cfg() -> (PredictorConfig, PickerConfig) {
         // No decode contention either.
         forward_pass_ms: 0.0,
         expected_overlap_alpha: 1.0,
+        host_block_credit: 0.75,
+        disk_block_credit: 0.25,
     };
     let picker = PickerConfig {
         top_k_min: 1,
@@ -1450,4 +1453,24 @@ fn matched_blocks_count_as_tokens_at_the_workers_block_size() {
         ..w
     };
     assert_eq!(unlearned.uncached_tokens(), 200);
+}
+
+/// An offloaded block counts as a fraction of a block in GPU memory, at
+/// its tier's credit, and a credit outside 0..=1 is clamped.
+#[test]
+fn offloaded_blocks_count_at_their_tiers_credit() {
+    let credits = |host_block_credit, disk_block_credit| PredictorConfig {
+        host_block_credit,
+        disk_block_credit,
+        ..PredictorConfig::default()
+    };
+    let blocks = |host, disk| OffloadedBlocks { host, disk };
+    assert_eq!(held_blocks(10, blocks(0, 0), &credits(0.75, 0.25)), 10.0);
+    assert_eq!(held_blocks(10, blocks(8, 0), &credits(0.75, 0.25)), 16.0);
+    assert_eq!(held_blocks(10, blocks(0, 8), &credits(0.75, 0.25)), 12.0);
+    assert_eq!(held_blocks(10, blocks(8, 8), &credits(0.75, 0.25)), 18.0);
+    assert_eq!(held_blocks(0, blocks(8, 8), &credits(0.0, 0.0)), 0.0);
+    assert_eq!(held_blocks(2, blocks(8, 4), &credits(1.0, 1.0)), 14.0);
+    assert_eq!(held_blocks(2, blocks(8, 4), &credits(3.0, 3.0)), 14.0);
+    assert_eq!(held_blocks(2, blocks(8, 4), &credits(-1.0, -1.0)), 2.0);
 }
