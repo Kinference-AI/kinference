@@ -6,6 +6,15 @@ members = [
     "crates/kinference-router",
     "crates/kinference-controller",
     "crates/kinfctl",
+    "crates/gateway-config",
+    "crates/gateway-cp-client",
+    "crates/gateway-cp-proto",
+    "crates/gateway-drain",
+    "crates/gateway-extension",
+    "crates/gateway-extension-impls",
+    "crates/gateway-runtime",
+    "crates/gateway-state",
+    "crates/gatewayd",
 ]
 default-members = [
     ".",
@@ -14,6 +23,15 @@ default-members = [
     "crates/kinference-router",
     "crates/kinference-controller",
     "crates/kinfctl",
+    "crates/gateway-config",
+    "crates/gateway-cp-client",
+    "crates/gateway-cp-proto",
+    "crates/gateway-drain",
+    "crates/gateway-extension",
+    "crates/gateway-extension-impls",
+    "crates/gateway-runtime",
+    "crates/gateway-state",
+    "crates/gatewayd",
 ]
 resolver = "3"
 
@@ -23,12 +41,21 @@ edition = "2024"
 # kube 5.1's MSRV.
 rust-version = "1.95"
 license = "Apache-2.0"
+publish = false
 
 [workspace.dependencies]
 kinference-policy = { path = "crates/kinference-policy" }
 kinference-fleet = { path = "crates/kinference-fleet" }
 kinference-router = { path = "crates/kinference-router" }
 kinference-controller = { path = "crates/kinference-controller" }
+gateway-config = { path = "crates/gateway-config" }
+gateway-cp-client = { path = "crates/gateway-cp-client" }
+gateway-cp-proto = { path = "crates/gateway-cp-proto" }
+gateway-drain = { path = "crates/gateway-drain" }
+gateway-extension = { path = "crates/gateway-extension" }
+gateway-extension-impls = { path = "crates/gateway-extension-impls" }
+gateway-runtime = { path = "crates/gateway-runtime" }
+gateway-state = { path = "crates/gateway-state" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
@@ -52,6 +79,27 @@ tempfile = "3"
 # Same major version as kube-client's, so it adds no crate to the build.
 serde-saphyr = "2"
 tracing-subscriber = "0.3"
+anyhow = "1"
+async-trait = "0.1"
+bytes = "1"
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+hyper = "1"
+hyper-util = "0.1"
+parking_lot = "0.13"
+prometheus-client = "0.26"
+prost = "0.14"
+protoc-bin-vendored = "3"
+rand = "0.10"
+regex = "1"
+rustls = { version = "0.23", default-features = false }
+serde_yaml = "0.9"
+thiserror = "2"
+tokio-rustls = { version = "0.26", default-features = false }
+tokio-stream = "0.1"
+tonic-prost = "0.14"
+tonic-prost-build = "0.14"
 
 [workspace.lints.clippy]
 # Service functions return `tonic::Status`, which is large, by contract.
