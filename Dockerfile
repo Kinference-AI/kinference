@@ -50,6 +50,10 @@ RUN --mount=type=cache,id=cargo-$TARGETARCH,target=/usr/local/cargo/registry \
 
 FROM debian:trixie-slim
 
+# The base image tag can lag behind Debian's security archive.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder /out/kinference         /usr/local/bin/kinference
 #   docker run --rm -i --entrypoint kinfctl <image> check - < policy.yaml
