@@ -1,0 +1,18 @@
+[package]
+name = "gateway-extension"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+gateway-config.workspace = true
+gateway-state.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+thiserror.workspace = true
