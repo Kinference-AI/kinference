@@ -1,5 +1,5 @@
 ---
-status: draft
+status: accepted
 date: 2026-12-07
 author: Zahari Dichev
 issue: 297
