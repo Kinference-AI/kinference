@@ -136,12 +136,24 @@ The operator surface: the config and its validation, the wiring in
 policy API, the Prometheus exposition and the version string.
 
 **Invariant.** It is the only crate that reads the environment, and it
-reads the environment only at startup. It is also the only crate that uses
-`anyhow`.
+reads the environment only at startup. Among the Kinference crates, it is
+also the only one that uses `anyhow`.
 
 ### `kinfctl`, in `crates/kinfctl`
 
 The CLI. It imports `kinference-policy` and nothing else of ours.
+
+### The gateway data plane, in `crates/gateway-*` and `crates/gatewayd`
+
+The proxy that sits in front of the workers: `gatewayd` is its binary,
+`gateway-runtime` serves the traffic, `gateway-state` and `gateway-config`
+hold the routing state and its types, `gateway-extension` and
+`gateway-extension-impls` hook extensions into a request (one of them is
+the Kinference picker client), `gateway-cp-client` and `gateway-cp-proto`
+receive the config stream, and `gateway-drain` coordinates shutdown.
+
+**Invariants.** No Kinference crate depends on these crates, and none of
+them depends on a Kinference crate. They do not depend on `kube`.
 
 ### Import direction
 
