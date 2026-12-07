@@ -60,6 +60,18 @@ what it is and where its design decisions are written down.
 - Gateway API, `kubernetes-sigs/gateway-api`. The route and backend
   model that the gateway implements. GEPs in `geps/`. Bears on the
   CRDs and on how a route names a pool.
+- Envoy Gateway, `envoyproxy/gateway`. An Envoy-based implementation
+  of the Gateway API. Its chart under `charts/gateway-helm/` scopes
+  the controller's RBAC to watched namespaces. Bears on the config
+  stream and on access to Secrets.
+- Istio, `istio/istio`. A service mesh whose control plane, istiod,
+  pushes config and certificates to Envoy. `architecture/` and
+  `pilot/pkg/xds/` describe the push debounce and the secret
+  delivery. Bears on the config stream and on access to Secrets.
+- Linkerd control plane, `linkerd/linkerd2`. The destination and
+  policy controllers that stream endpoints and policy to the Linkerd
+  proxy, in `controller/api/destination/` and `policy-controller/`.
+  Bears on the config stream.
 - Envoy AI Gateway, `envoyproxy/ai-gateway`. An Envoy-based gateway
   that translates between LLM API formats. Each backend declares its
   schema in `api/v1alpha1/`. Bears on API formats, on the provider
