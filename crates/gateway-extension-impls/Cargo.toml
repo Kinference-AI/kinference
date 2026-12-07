@@ -33,3 +33,4 @@ tokio-stream = { workspace = true, features = ["net"] }
 
 [build-dependencies]
 tonic-prost-build.workspace = true
+protoc-bin-vendored.workspace = true

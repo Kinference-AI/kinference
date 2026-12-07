@@ -1,5 +1,7 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proto = "proto/kinference.proto";
+    let mut config = tonic_prost_build::Config::new();
+    config.protoc_executable(protoc_bin_vendored::protoc_bin_path()?);
     tonic_prost_build::configure()
         // Server code is test-only (the fake picker the tests run
         // against); codegen cannot be gated per-cfg, so it is always
@@ -10,7 +12,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // copying into a Vec.
         .bytes(".")
         .protoc_arg("--experimental_allow_proto3_optional")
-        .compile_protos(&[proto], &["proto"])?;
+        .compile_with_config(config, &[proto], &["proto"])?;
     println!("cargo:rerun-if-changed={proto}");
     Ok(())
 }

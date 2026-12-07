@@ -49,7 +49,7 @@ tracing-subscriber = { workspace = true, features = ["json"] }
 [build-dependencies]
 tonic-prost-build = "0.14"
 # Bundled `protoc`, so no system protobuf compiler is needed.
-protoc-bin-vendored = "3"
+protoc-bin-vendored.workspace = true
 
 [lints]
 workspace = true
