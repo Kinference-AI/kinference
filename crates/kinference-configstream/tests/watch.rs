@@ -9,7 +9,8 @@ use gateway_cp_proto::v1::config_stream_client::ConfigStreamClient;
 use kinference_configstream::config::GatewayConfig;
 use kinference_configstream::server::{Listener, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
-use kinference_configstream::translate::translate;
+use kinference_configstream::translate::{Workers, translate};
+use kinference_policy::resolve::PolicyIndex;
 use tokio_util::sync::CancellationToken;
 
 fn hello(client_id: &str) -> pb::ConfigRequest {
@@ -62,7 +63,8 @@ async fn hello_gets_an_empty_sync_and_cancel_ends_the_stream() {
         .expect("no panic");
 }
 
-/// The first sync holds the bind and the listener of a configured listener.
+/// The first sync holds the bind and the listener of a configured listener,
+/// and the gateway's selector extension.
 #[tokio::test]
 async fn hello_gets_the_bind_and_the_listener_of_the_config() {
     let cfg: GatewayConfig = serde_json::from_value(serde_json::json!({
@@ -80,7 +82,9 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
     .expect("parses");
     cfg.validate().expect("valid");
     let state = Arc::new(ServerState::new());
-    state.publish(&translate(&cfg).expect("translates"));
+    state.publish(
+        &translate(&cfg, &PolicyIndex::listed_empty(), &Workers::default()).expect("translates"),
+    );
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr = listener.local_addr().unwrap();
     let cancel = CancellationToken::new();
@@ -102,6 +106,7 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
     assert!(first.removes.is_empty(), "{:?}", first.removes);
     let mut binds = Vec::new();
     let mut listeners = Vec::new();
+    let mut extensions = Vec::new();
     for upsert in first.upserts {
         match upsert.body.expect("body") {
             pb::upsert::Body::Bind(bind) => binds.push((bind.name, bind.port)),
@@ -109,9 +114,14 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
                 let key = l.key.expect("key");
                 listeners.push((key.bind, key.name, l.hostname));
             }
+            pb::upsert::Body::Extension(e) => extensions.push((e.namespace, e.class)),
             other => panic!("unexpected upsert: {other:?}"),
         }
     }
+    assert_eq!(
+        extensions,
+        [("edge".to_string(), "kinference_selector".to_string())],
+    );
     assert_eq!(binds, [("edge/llm:8080".to_string(), 8080)]);
     assert_eq!(
         listeners,

@@ -15,10 +15,11 @@ use crate::admin::{self, AdminHandles};
 use crate::config::Config;
 use crate::{metrics, version};
 use kinference_configstream::server::{self as configstream, ServerState};
-use kinference_configstream::translate::translate;
+use kinference_configstream::translate::{Workers, translate};
 use kinference_controller::{self as controller, ControllerHandles};
 use kinference_fleet::Fleet;
 use kinference_policy::provider_health::ProviderHealthStore;
+use kinference_policy::resolve::PolicyIndex;
 use kinference_policy::store::PolicyStore;
 use kinference_router::grpc;
 use kinference_router::service::{KinferenceService, PolicyHandles};
@@ -60,7 +61,14 @@ pub async fn run() -> Result<()> {
         let listener = configstream::Listener::bind(addr)
             .with_context(|| format!("failed to bind the config stream listener on {addr}"))?;
         let state = Arc::new(ServerState::new());
-        state.publish(&translate(&cfg.gateway).context("translating the gateway config")?);
+        state.publish(
+            &translate(
+                &cfg.gateway,
+                &PolicyIndex::listed_empty(),
+                &Workers::default(),
+            )
+            .context("translating the gateway config")?,
+        );
         Some((listener, state))
     } else {
         None

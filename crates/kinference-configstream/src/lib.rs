@@ -10,10 +10,13 @@
 //! - [`snapshot`][]: `Snapshot`, the resources of one gateway, and `diff`
 //!   between two snapshots.
 //! - [`translate`](mod@translate): the pure function from the config
-//!   section to one snapshot for each configured gateway.
+//!   section, the policy snapshot and the registered workers to one
+//!   snapshot for each configured gateway.
 
 pub mod config;
 pub mod error;
+#[cfg(test)]
+mod fixtures;
 pub mod server;
 pub mod snapshot;
 pub mod translate;

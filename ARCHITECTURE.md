@@ -134,8 +134,9 @@ implementation and a recorded one for tests. Only the leader writes.
 
 The config stream that gatewayd takes its config from. The snapshot of one
 gateway's resources, the difference between two snapshots, the server of
-`ConfigStream.Watch`, and the `gateway` section of the config with its
-translation into snapshots.
+`ConfigStream.Watch`, and the `gateway` section of the config. `translate`
+turns the section, the policy snapshot and the registered workers into one
+snapshot for each gateway.
 
 **Invariants.** Only the server crate imports this crate. `tonic` stays in
 the `server` module.
@@ -175,8 +176,8 @@ not depend on `kube`.
 - The router imports the fleet and `kinference-policy`.
 - The controller imports the fleet and `kinference-policy`, never the
   router.
-- The config stream imports the two gateway crates that its invariant
-  names, and nothing else of ours.
+- The config stream imports `kinference-policy` and the two gateway
+  crates that its invariant names.
 - The server crate imports all of the above.
 
 `kube`, `reqwest`, `tonic`, `axum` and `zmq` stay at the edges. Decision
