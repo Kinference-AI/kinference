@@ -6,6 +6,8 @@ use anyhow::{Context, Result};
 use kinference_policy::PoolKey;
 use serde::Deserialize;
 
+use kinference_configstream::config::GatewayConfig;
+use kinference_configstream::snapshot::parse_gateway_id;
 use kinference_controller::ControllerConfig;
 use kinference_controller::leader::{self, LeaderElectionConfig};
 use kinference_controller::policy::PolicyConfig;
@@ -104,6 +106,8 @@ pub struct Config {
     pub kubernetes: KubernetesConfig,
     #[serde(default)]
     pub leader_election: LeaderElectionConfig,
+    #[serde(default)]
+    pub gateway: GatewayConfig,
     /// The ingest switches from the environment, plus the resolved
     /// `replay_timeout_ms`. Filled by [`Self::read_env`]; not a file key.
     #[serde(skip)]
@@ -188,6 +192,29 @@ impl Config {
                 le.renew_grace_secs,
                 le.lease_duration_secs
             );
+        }
+        Ok(())
+    }
+
+    /// The config stream fills its snapshots from the policy snapshot and
+    /// from CR-declared worker sets, so an enabled section needs both.
+    fn validate_gateway(&self) -> Result<()> {
+        let gw = &self.gateway;
+        if !gw.enabled {
+            return Ok(());
+        }
+        if !self.policy.enabled {
+            anyhow::bail!("gateway.enabled = true requires policy.enabled = true");
+        }
+        if !self.kubernetes.enabled {
+            anyhow::bail!("gateway.enabled = true requires kubernetes.enabled = true");
+        }
+        let mut seen = std::collections::HashSet::new();
+        for entry in &gw.gateways {
+            let id = parse_gateway_id(&entry.name).context("gateway.gateways")?;
+            if !seen.insert(id) {
+                anyhow::bail!("duplicate gateway name: {}", entry.name);
+            }
         }
         Ok(())
     }
@@ -309,6 +336,7 @@ impl Config {
             );
         }
         self.validate_leader_election()?;
+        self.validate_gateway()?;
         let mut seen_profiles = std::collections::HashSet::new();
         for p in &self.profiles {
             if p.name.trim().is_empty() {

@@ -64,9 +64,10 @@ any move. To follow one request step by step, read
 
 - `server::run`, in `src/server.rs`. The binary. It loads the config,
   makes the one metrics registry, builds the fleet, starts the router,
-  starts the fleet, starts the control plane, spawns the admin listener and
-  serves gRPC until a signal arrives. Then it cancels and waits for the
-  control plane.
+  starts the fleet, starts the control plane, spawns the admin listener
+  and, when the `gateway` section is enabled, the config stream. It serves
+  gRPC until a signal arrives. Then it cancels and waits for the config
+  stream and the control plane.
 - `Fleet::new` and `Fleet::start`, `KinferenceService::start` and
   `controller::start`. The three subsystems. The server builds each one
   once, from its settings and a struct of shared handles.
@@ -132,8 +133,9 @@ implementation and a recorded one for tests. Only the leader writes.
 ### `kinference-configstream`, in `crates/kinference-configstream`
 
 The config stream that gatewayd takes its config from. The snapshot of one
-gateway's resources, the difference between two snapshots, and the server
-of `ConfigStream.Watch`.
+gateway's resources, the difference between two snapshots, the server of
+`ConfigStream.Watch`, and the `gateway` section of the config with its
+translation into snapshots.
 
 **Invariants.** Only the server crate imports this crate. `tonic` stays in
 the `server` module.
@@ -215,8 +217,8 @@ critical section on the request path.
 ### Shutdown and leadership
 
 `server` creates one `CancellationToken` and clones it into every task.
-SIGTERM or SIGINT stops the gRPC server. Then `server` cancels the token
-and gives the control plane a bounded moment to vacate its Lease, so that
+SIGTERM or SIGINT stops the gRPC server. Then `server` cancels the token,
+which ends every config stream, and gives the control plane a bounded moment to vacate its Lease, so that
 the peer takes over at once. Leadership gates only the status and binding
 writers; routing never waits on it.
 

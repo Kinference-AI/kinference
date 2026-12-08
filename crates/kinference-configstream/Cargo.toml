@@ -10,6 +10,7 @@ license.workspace = true
 gateway-cp-proto.workspace = true
 gateway-state.workspace = true
 parking_lot.workspace = true
+serde.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 tokio-stream.workspace = true
 tokio-util.workspace = true

@@ -121,6 +121,7 @@ kinference-policy.workspace = true
 kinference-fleet.workspace = true
 kinference-router.workspace = true
 kinference-controller.workspace = true
+kinference-configstream.workspace = true
 dynamo-kv-router.workspace = true
 tonic.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
