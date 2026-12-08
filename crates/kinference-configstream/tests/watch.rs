@@ -6,8 +6,10 @@ use std::time::Duration;
 
 use gateway_cp_proto::v1 as pb;
 use gateway_cp_proto::v1::config_stream_client::ConfigStreamClient;
+use kinference_configstream::config::GatewayConfig;
 use kinference_configstream::server::{Listener, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
+use kinference_configstream::translate::translate;
 use tokio_util::sync::CancellationToken;
 
 fn hello(client_id: &str) -> pb::ConfigRequest {
@@ -58,6 +60,67 @@ async fn hello_gets_an_empty_sync_and_cancel_ends_the_stream() {
         .await
         .expect("server task ends")
         .expect("no panic");
+}
+
+/// The first sync holds the bind and the listener of a configured listener.
+#[tokio::test]
+async fn hello_gets_the_bind_and_the_listener_of_the_config() {
+    let cfg: GatewayConfig = serde_json::from_value(serde_json::json!({
+        "gateways": [{
+            "name": "edge/llm",
+            "listeners": [{
+                "name": "http",
+                "port": 8080,
+                "hostname": "llm.example.com",
+                "pool": "prod/chat",
+            }],
+        }],
+    }))
+    .expect("parses");
+    cfg.validate().expect("valid");
+    let state = Arc::new(ServerState::new());
+    state.publish(&translate(&cfg).expect("translates"));
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let cancel = CancellationToken::new();
+    let _server = spawn(listener, state, cancel.clone());
+
+    let mut client = ConfigStreamClient::connect(format!("http://{addr}"))
+        .await
+        .expect("connect");
+    let (req_tx, req_rx) = tokio::sync::mpsc::channel(1);
+    req_tx.send(hello("edge/llm")).await.unwrap();
+    let mut updates = client
+        .watch(tokio_stream::wrappers::ReceiverStream::new(req_rx))
+        .await
+        .expect("watch")
+        .into_inner();
+
+    let first = updates.message().await.expect("status").expect("update");
+    assert!(first.sync_complete);
+    assert!(first.removes.is_empty(), "{:?}", first.removes);
+    let mut binds = Vec::new();
+    let mut listeners = Vec::new();
+    for upsert in first.upserts {
+        match upsert.body.expect("body") {
+            pb::upsert::Body::Bind(bind) => binds.push((bind.name, bind.port)),
+            pb::upsert::Body::Listener(l) => {
+                let key = l.key.expect("key");
+                listeners.push((key.bind, key.name, l.hostname));
+            }
+            other => panic!("unexpected upsert: {other:?}"),
+        }
+    }
+    assert_eq!(binds, [("edge/llm:8080".to_string(), 8080)]);
+    assert_eq!(
+        listeners,
+        [(
+            "edge/llm:8080".to_string(),
+            "http".to_string(),
+            "llm.example.com".to_string(),
+        )],
+    );
+    cancel.cancel();
 }
 
 /// A `Hello` whose `client_id` is not `namespace/name` fails the call.
