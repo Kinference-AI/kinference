@@ -129,6 +129,13 @@ EndpointSlice discovery that the fleet runs.
 talks to the API server goes through `api::ApiServer`, which has a live
 implementation and a recorded one for tests. Only the leader writes.
 
+### `kinference-configstream`, in `crates/kinference-configstream`
+
+The config stream that gatewayd takes its config from. The snapshot of one
+gateway's resources and the difference between two snapshots.
+
+**Invariant.** Only the server crate imports this crate.
+
 ### `kinference`, the server crate at the top of `src`
 
 The operator surface: the config and its validation, the wiring in
@@ -152,8 +159,10 @@ hold the routing state and its types, `gateway-extension` and
 the Kinference picker client), `gateway-cp-client` and `gateway-cp-proto`
 receive the config stream, and `gateway-drain` coordinates shutdown.
 
-**Invariants.** No Kinference crate depends on these crates, and none of
-them depends on a Kinference crate. They do not depend on `kube`.
+**Invariants.** `kinference-configstream` depends on `gateway-cp-proto`
+and `gateway-state`. No other Kinference crate depends on a gateway crate,
+and no gateway crate depends on a Kinference crate. The gateway crates do
+not depend on `kube`.
 
 ### Import direction
 
@@ -162,6 +171,8 @@ them depends on a Kinference crate. They do not depend on `kube`.
 - The router imports the fleet and `kinference-policy`.
 - The controller imports the fleet and `kinference-policy`, never the
   router.
+- The config stream imports the two gateway crates that its invariant
+  names, and nothing else of ours.
 - The server crate imports all of the above.
 
 `kube`, `reqwest`, `tonic`, `axum` and `zmq` stay at the edges. Decision

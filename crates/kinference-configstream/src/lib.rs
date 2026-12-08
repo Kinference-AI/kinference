@@ -1,0 +1,11 @@
+//! The config stream: `ConfigStream.Watch`, which gatewayd takes all of its
+//! config from.
+//!
+//! The one Kinference crate that depends on a gateway crate.
+//!
+//! - [`error`][]: the crate's error type.
+//! - [`snapshot`][]: `Snapshot`, the resources of one gateway, and `diff`
+//!   between two snapshots.
+
+pub mod error;
+pub mod snapshot;

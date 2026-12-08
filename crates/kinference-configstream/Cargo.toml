@@ -1,0 +1,14 @@
+[package]
+name = "kinference-configstream"
+description = "The config stream that gatewayd takes its config from: the per-gateway snapshot, the difference between two snapshots and the Watch server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gateway-cp-proto.workspace = true
+gateway-state.workspace = true
+
+[lints]
+workspace = true

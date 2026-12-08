@@ -1992,6 +1992,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kinference-configstream"
+version = "0.1.0"
+dependencies = [
+ "gateway-cp-proto",
+ "gateway-state",
+]
+
+[[package]]
 name = "kinference-controller"
 version = "0.1.0"
 dependencies = [
