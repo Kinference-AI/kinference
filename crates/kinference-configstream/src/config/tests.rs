@@ -91,14 +91,35 @@ fn an_empty_or_a_repeated_listener_name_is_rejected() {
 }
 
 #[test]
-fn an_empty_hostname_is_rejected() {
-    assert_eq!(
-        validate(vec![gateway(
-            "edge/llm",
-            vec![listener("http", 8080, Some(""))]
-        )]),
-        Err(Error::EmptyHostname(at("http"))),
-    );
+fn a_hostname_that_is_not_a_dns_name_is_rejected() {
+    for hostname in [
+        "",
+        "llm.example.com:8080",
+        "http://llm.example.com",
+        "llm.example.com.",
+        "llm..example.com",
+        "-llm.example.com",
+        "*",
+        "llm.*.example.com",
+    ] {
+        assert_eq!(
+            validate(vec![gateway(
+                "edge/llm",
+                vec![listener("http", 8080, Some(hostname))],
+            )]),
+            Err(Error::Hostname(at("http"))),
+            "{hostname:?}",
+        );
+    }
+}
+
+#[test]
+fn a_wildcard_hostname_is_accepted() {
+    validate(vec![gateway(
+        "edge/llm",
+        vec![listener("http", 8080, Some("*.example.com"))],
+    )])
+    .unwrap();
 }
 
 #[test]
@@ -112,6 +133,20 @@ fn a_repeated_hostname_on_one_port_is_rejected() {
             Err(Error::HostnameConflict(at("b"))),
         );
     }
+}
+
+#[test]
+fn hostnames_that_differ_only_in_case_conflict() {
+    assert_eq!(
+        validate(vec![gateway(
+            "edge/llm",
+            vec![
+                listener("a", 8080, Some("LLM.example.com")),
+                listener("b", 8080, Some("llm.example.com")),
+            ],
+        )]),
+        Err(Error::HostnameConflict(at("b"))),
+    );
 }
 
 #[test]

@@ -26,7 +26,8 @@ pub enum Error {
     DuplicateGateway(String),
     /// A listener name that is empty or repeats within its gateway.
     ListenerName(ListenerRef),
-    EmptyHostname(ListenerRef),
+    /// A hostname that is not a DNS name with an optional leading `*.`.
+    Hostname(ListenerRef),
     /// Two listeners on one port with the same hostname, or both without.
     HostnameConflict(ListenerRef),
     TlsUnsupported(ListenerRef),
@@ -48,9 +49,10 @@ impl fmt::Display for Error {
             Self::ListenerName(at) => {
                 write!(f, "{at}: name must be non-empty and unique in its gateway")
             }
-            Self::EmptyHostname(at) => {
-                write!(f, "{at}: hostname must be non-empty when set")
-            }
+            Self::Hostname(at) => write!(
+                f,
+                "{at}: hostname must be a DNS name, with an optional leading '*.'"
+            ),
             Self::HostnameConflict(at) => write!(
                 f,
                 "{at}: another listener on the same port has the same hostname"

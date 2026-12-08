@@ -87,8 +87,9 @@ impl GatewayConfig {
 impl GatewayEntry {
     fn validate(&self) -> Result<(), Error> {
         let mut names = HashSet::new();
-        // `None` is the listener without a hostname.
-        let mut hostnames: HashSet<(NonZeroU16, Option<&str>)> = HashSet::new();
+        // `None` is the listener without a hostname. Lowercase, because
+        // gatewayd compares hostnames without regard to case.
+        let mut hostnames: HashSet<(NonZeroU16, Option<String>)> = HashSet::new();
         for l in &self.listeners {
             let at = || ListenerRef {
                 gateway: self.name.clone(),
@@ -97,10 +98,11 @@ impl GatewayEntry {
             if l.name.is_empty() || !names.insert(l.name.as_str()) {
                 return Err(Error::ListenerName(at()));
             }
-            if l.hostname.as_deref() == Some("") {
-                return Err(Error::EmptyHostname(at()));
+            if l.hostname.as_deref().is_some_and(|h| !is_hostname(h)) {
+                return Err(Error::Hostname(at()));
             }
-            if !hostnames.insert((l.port, l.hostname.as_deref())) {
+            let hostname = l.hostname.as_deref().map(str::to_ascii_lowercase);
+            if !hostnames.insert((l.port, hostname)) {
                 return Err(Error::HostnameConflict(at()));
             }
             if l.tls.is_some() {
@@ -115,6 +117,21 @@ impl GatewayEntry {
         }
         Ok(())
     }
+}
+
+/// A DNS name, with an optional leading `*.`. gatewayd compares the
+/// hostname with a `Host` that has no port, so no other form can match.
+fn is_hostname(s: &str) -> bool {
+    let name = s.strip_prefix("*.").unwrap_or(s);
+    name.len() <= 253
+        && name.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
 }
 
 fn default_listen() -> SocketAddr {
