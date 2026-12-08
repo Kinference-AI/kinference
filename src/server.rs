@@ -14,12 +14,10 @@ use tonic::transport::Server;
 use crate::admin::{self, AdminHandles};
 use crate::config::Config;
 use crate::{metrics, version};
-use kinference_configstream::server::{self as configstream, ServerState};
-use kinference_configstream::translate::{Workers, translate};
+use kinference_configstream::server::{self as configstream, PublisherHandles, ServerState};
 use kinference_controller::{self as controller, ControllerHandles};
 use kinference_fleet::Fleet;
 use kinference_policy::provider_health::ProviderHealthStore;
-use kinference_policy::resolve::PolicyIndex;
 use kinference_policy::store::PolicyStore;
 use kinference_router::grpc;
 use kinference_router::service::{KinferenceService, PolicyHandles};
@@ -60,16 +58,7 @@ pub async fn run() -> Result<()> {
         let addr = cfg.gateway.listen;
         let listener = configstream::Listener::bind(addr)
             .with_context(|| format!("failed to bind the config stream listener on {addr}"))?;
-        let state = Arc::new(ServerState::new());
-        state.publish(
-            &translate(
-                &cfg.gateway,
-                &PolicyIndex::listed_empty(),
-                &Workers::default(),
-            )
-            .context("translating the gateway config")?,
-        );
-        Some((listener, state))
+        Some((listener, Arc::new(ServerState::new())))
     } else {
         None
     };
@@ -126,7 +115,7 @@ pub async fn run() -> Result<()> {
             addr,
             AdminHandles {
                 pools: handles.pools.clone(),
-                policy: policy_store,
+                policy: policy_store.clone(),
                 registry: registry.clone(),
                 scrape: handles.scrape,
             },
@@ -134,10 +123,25 @@ pub async fn run() -> Result<()> {
         );
     }
 
-    let config_stream = config_stream.map(|(listener, state)| {
-        tracing::info!(listen = %cfg.gateway.listen, "config stream ready");
-        configstream::spawn(listener, state, cancel.clone())
-    });
+    // `validate` requires `policy.enabled` for an enabled section, so the
+    // store exists whenever the listener does.
+    let config_stream = config_stream
+        .zip(policy_store)
+        .map(|((listener, state), policy)| {
+            let publisher = configstream::spawn_publisher(
+                cfg.gateway.clone(),
+                PublisherHandles {
+                    policy,
+                    pools: handles.pools.clone(),
+                    membership: handles.membership.clone(),
+                },
+                state.clone(),
+                cancel.clone(),
+            );
+            tracing::info!(listen = %cfg.gateway.listen, "config stream ready");
+            let server = configstream::spawn(listener, state, cancel.clone());
+            [publisher, server]
+        });
 
     tracing::info!(
         listen = %listen_addr,
@@ -150,7 +154,7 @@ pub async fn run() -> Result<()> {
         .await;
 
     cancel.cancel();
-    if let Some(task) = config_stream {
+    for task in config_stream.into_iter().flatten() {
         let _ = task.await;
     }
     controller.shutdown().await;

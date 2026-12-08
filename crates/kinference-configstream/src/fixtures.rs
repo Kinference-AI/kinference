@@ -23,8 +23,13 @@ pub(crate) fn pool(ns: &str, name: &str, worker_sets: &[&str]) -> Arc<InferenceP
     )
 }
 
-/// An `InferenceWorkerSet` and the id of the pool that it became.
-pub(crate) fn worker_set(ns: &str, name: &str, id: PoolId) -> (Arc<InferenceWorkerSet>, PoolId) {
+/// An `InferenceWorkerSet` and the id of the pool that it became, or `None`
+/// for a worker set without a pool.
+pub(crate) fn worker_set(
+    ns: &str,
+    name: &str,
+    id: impl Into<Option<PoolId>>,
+) -> (Arc<InferenceWorkerSet>, Option<PoolId>) {
     let set = serde_json::from_value(serde_json::json!({
         "apiVersion": "kinference.buoyant.io/v1alpha1",
         "kind": "InferenceWorkerSet",
@@ -32,24 +37,24 @@ pub(crate) fn worker_set(ns: &str, name: &str, id: PoolId) -> (Arc<InferenceWork
         "spec": {"serviceRef": {"name": name}, "profile": "default"},
     }))
     .expect("a valid InferenceWorkerSet");
-    (Arc::new(set), id)
+    (Arc::new(set), id.into())
 }
 
 /// The listed snapshot of `pools` over `worker_sets`.
 pub(crate) fn index(
     pools: &[Arc<InferencePool>],
-    worker_sets: &[(Arc<InferenceWorkerSet>, PoolId)],
+    worker_sets: &[(Arc<InferenceWorkerSet>, Option<PoolId>)],
 ) -> PolicyIndex {
     let sets: Vec<Arc<InferenceWorkerSet>> = worker_sets.iter().map(|(s, _)| s.clone()).collect();
     let by_key: PoolIndex = worker_sets
         .iter()
-        .map(|(s, id)| {
+        .filter_map(|(s, id)| {
             let meta = &s.metadata;
             let key = PoolKey::namespaced(
                 meta.namespace.clone().unwrap_or_default(),
                 meta.name.clone().unwrap_or_default(),
             );
-            (key, *id)
+            Some((key, (*id)?))
         })
         .collect();
     resolve(

@@ -5,8 +5,9 @@
 //!
 //! - [`config`][]: `GatewayConfig`, the `gateway` section of the config.
 //! - [`error`][]: the crate's error type.
-//! - [`server`][]: `ServerState`, which `publish` fills, and `spawn`, which
-//!   serves `Watch`. The only module that uses `tonic`.
+//! - [`server`][]: `ServerState`, `spawn`, which serves `Watch`, and
+//!   `spawn_publisher`, which fills the state from the policy snapshot and
+//!   the fleet. The only module that uses `tonic`.
 //! - [`snapshot`][]: `Snapshot`, the resources of one gateway, and `diff`
 //!   between two snapshots.
 //! - [`translate`](mod@translate): the pure function from the config

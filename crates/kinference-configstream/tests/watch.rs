@@ -134,6 +134,44 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
     cancel.cancel();
 }
 
+/// A stream gets nothing before the first publish, and then the full sync.
+#[tokio::test]
+async fn hello_gets_nothing_before_the_first_publish() {
+    let state = Arc::new(ServerState::new());
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let cancel = CancellationToken::new();
+    let _server = spawn(listener, state.clone(), cancel.clone());
+
+    let mut client = ConfigStreamClient::connect(format!("http://{addr}"))
+        .await
+        .expect("connect");
+    let (req_tx, req_rx) = tokio::sync::mpsc::channel(1);
+    req_tx.send(hello("edge/llm")).await.unwrap();
+    // The server answers the call only after the first publish.
+    let mut watch =
+        std::pin::pin!(client.watch(tokio_stream::wrappers::ReceiverStream::new(req_rx)));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), &mut watch)
+            .await
+            .is_err(),
+        "no answer before the first publish"
+    );
+
+    state.publish(&HashMap::from([(
+        ("edge".to_string(), "llm".to_string()),
+        Snapshot::default(),
+    )]));
+    let mut updates = tokio::time::timeout(Duration::from_secs(5), watch)
+        .await
+        .expect("an answer after the first publish")
+        .expect("watch")
+        .into_inner();
+    let first = updates.message().await.expect("status").expect("update");
+    assert!(first.sync_complete);
+    cancel.cancel();
+}
+
 /// A `Hello` whose `client_id` is not `namespace/name` fails the call.
 #[tokio::test]
 async fn malformed_client_id_is_invalid_argument() {

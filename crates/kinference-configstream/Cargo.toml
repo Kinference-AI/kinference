@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 gateway-cp-proto.workspace = true
 gateway-state.workspace = true
+kinference-fleet.workspace = true
 kinference-policy.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
@@ -20,6 +21,7 @@ tonic.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+kinference-fleet = { workspace = true, features = ["test-util"] }
 kinference-policy = { workspace = true, features = ["test-util"] }
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
 

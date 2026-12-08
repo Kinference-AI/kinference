@@ -1,9 +1,14 @@
-//! The `Watch` handler and the state that it serves from.
+//! The `Watch` handler, the state that it serves from, and the publisher
+//! that fills the state.
 //!
 //! [`ServerState`] holds the last published snapshot of each gateway and one
 //! broadcast channel for each gateway. A handler subscribes to the gateway's
 //! channel before it reads the snapshot, so a concurrent `publish` arrives as
 //! a later update instead of being lost.
+//!
+//! A handler sends nothing before the first `publish`. The data plane
+//! removes every resource that its first sync omits, so the first sync must
+//! wait until the publisher has seen every source.
 
 use std::collections::{HashMap, HashSet};
 use std::error::Error as StdError;
@@ -15,7 +20,7 @@ use std::time::Duration;
 use gateway_cp_proto::v1 as pb;
 use gateway_cp_proto::v1::config_stream_server::{ConfigStream, ConfigStreamServer};
 use parking_lot::RwLock;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
@@ -25,21 +30,43 @@ use tonic::{Request, Response, Status, Streaming};
 
 use crate::snapshot::{GatewayId, Snapshot, diff, parse_gateway_id};
 
+mod publisher;
+
+pub use publisher::{PublisherHandles, spawn_publisher};
+
 const BROADCAST_CAPACITY: usize = 64;
 const CLIENT_QUEUE_CAPACITY: usize = 16;
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The snapshots that `publish` writes and the `Watch` handlers read.
-#[derive(Default)]
 pub struct ServerState {
     world: RwLock<HashMap<GatewayId, Snapshot>>,
     channels: RwLock<HashMap<GatewayId, broadcast::Sender<pb::ConfigUpdate>>>,
+    /// True from the first `publish` on.
+    synced: watch::Sender<bool>,
+}
+
+impl Default for ServerState {
+    fn default() -> Self {
+        Self {
+            world: RwLock::default(),
+            channels: RwLock::default(),
+            synced: watch::channel(false).0,
+        }
+    }
 }
 
 impl ServerState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Resolves after the first `publish`.
+    async fn wait_synced(&self) {
+        let mut synced = self.synced.subscribe();
+        // The sender lives in `self`, so the channel can't close here.
+        let _ = synced.wait_for(|synced| *synced).await;
     }
 
     /// Replaces every snapshot with `next`, and sends each gateway's
@@ -65,6 +92,7 @@ impl ServerState {
             // from `world`.
             let _ = self.channel_for(id).send(batch);
         }
+        self.synced.send_replace(true);
     }
 
     /// Call before `bootstrap`, so that no update between the two is lost.
@@ -158,6 +186,10 @@ impl ConfigStream for ConfigStreamService {
         let gateway = format!("{}/{}", gw_id.0, gw_id.1);
         tracing::info!(%gateway, "data plane connected");
 
+        tokio::select! {
+            () = self.state.wait_synced() => {}
+            () = self.cancel.cancelled() => return Err(Status::unavailable("shutting down")),
+        }
         let rx = self.state.subscribe(&gw_id);
         let bootstrap = self.state.bootstrap(&gw_id);
 
