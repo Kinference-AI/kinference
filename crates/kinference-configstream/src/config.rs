@@ -20,7 +20,19 @@ pub struct GatewayConfig {
     #[serde(default = "default_listen")]
     pub listen: SocketAddr,
     #[serde(default)]
+    pub selector: SelectorConfig,
+    #[serde(default)]
     pub gateways: Vec<GatewayEntry>,
+}
+
+/// `gateway.selector`: the settings of the `kinference_selector` extension
+/// that every route runs.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectorConfig {
+    /// The picker's gRPC target, `host:port`, as gatewayd reaches it.
+    #[serde(default)]
+    pub service: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -63,15 +75,19 @@ impl Default for GatewayConfig {
         Self {
             enabled: false,
             listen: default_listen(),
+            selector: SelectorConfig::default(),
             gateways: Vec::new(),
         }
     }
 }
 
 impl GatewayConfig {
-    /// Checks the gateways and their listeners. The caller runs it only
-    /// for an enabled section.
+    /// Checks the selector, the gateways and their listeners. The caller
+    /// runs it only for an enabled section.
     pub fn validate(&self) -> Result<(), Error> {
+        if self.selector.service.trim().is_empty() {
+            return Err(Error::SelectorService);
+        }
         let mut gateways = HashSet::new();
         for gw in &self.gateways {
             let id = parse_gateway_id(&gw.name)?;

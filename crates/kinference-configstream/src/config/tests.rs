@@ -17,12 +17,32 @@ fn gateway(name: &str, listeners: Vec<ListenerEntry>) -> GatewayEntry {
     }
 }
 
+fn selector() -> SelectorConfig {
+    SelectorConfig {
+        service: "kinference.kinference.svc:50051".to_string(),
+    }
+}
+
 fn validate(gateways: Vec<GatewayEntry>) -> Result<(), Error> {
     GatewayConfig {
+        selector: selector(),
         gateways,
         ..GatewayConfig::default()
     }
     .validate()
+}
+
+#[test]
+fn an_empty_selector_service_is_rejected() {
+    for service in ["", "  "] {
+        let cfg = GatewayConfig {
+            selector: SelectorConfig {
+                service: service.to_string(),
+            },
+            ..GatewayConfig::default()
+        };
+        assert_eq!(cfg.validate(), Err(Error::SelectorService));
+    }
 }
 
 fn at(listener: &str) -> ListenerRef {

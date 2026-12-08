@@ -21,6 +21,8 @@ impl fmt::Display for ListenerRef {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// An empty `selector.service`.
+    SelectorService,
     /// A gateway name that is not `{namespace}/{name}`.
     GatewayName(String),
     DuplicateGateway(String),
@@ -41,6 +43,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::SelectorService => write!(f, "selector.service must be set"),
             Self::GatewayName(name) => write!(
                 f,
                 "gateway name must be '{{namespace}}/{{name}}', got {name:?}"

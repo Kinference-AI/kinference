@@ -66,6 +66,7 @@ async fn hello_gets_an_empty_sync_and_cancel_ends_the_stream() {
 #[tokio::test]
 async fn hello_gets_the_bind_and_the_listener_of_the_config() {
     let cfg: GatewayConfig = serde_json::from_value(serde_json::json!({
+        "selector": {"service": "kinference.kinference.svc:50051"},
         "gateways": [{
             "name": "edge/llm",
             "listeners": [{

@@ -72,7 +72,13 @@ drops it. */ -}}
 {{- $_ := set $policy "backend_binding_extension_namespace" .Release.Namespace -}}
 {{- end -}}
 {{- if include "kinference.gatewayEnabled" . -}}
-{{- $_ := set (get $cfg "gateway") "listen" (printf "0.0.0.0:%d" (int .Values.service.gatewayPort)) -}}
+{{- $gateway := get $cfg "gateway" -}}
+{{- $_ := set $gateway "listen" (printf "0.0.0.0:%d" (int .Values.service.gatewayPort)) -}}
+{{- $selector := get $gateway "selector" | default dict -}}
+{{- $_ := set $gateway "selector" $selector -}}
+{{- if not (hasKey $selector "service") -}}
+{{- $_ := set $selector "service" (printf "%s.%s.svc:%d" (include "kinference.fullname" .) .Release.Namespace (int .Values.service.grpcPort)) -}}
+{{- end -}}
 {{- end -}}
 {{- if or .Values.tokenizers.existingClaim .Values.tokenizers.configMap -}}
 {{- $tokenize := get $cfg "tokenize" | default dict -}}
