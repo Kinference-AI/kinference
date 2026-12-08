@@ -1,0 +1,19 @@
+//! The config stream: `ConfigStream.Watch`, which gatewayd takes all of its
+//! config from.
+//!
+//! The one Kinference crate that depends on a gateway crate.
+//!
+//! - [`config`][]: `GatewayConfig`, the `gateway` section of the config.
+//! - [`error`][]: the crate's error type.
+//! - [`server`][]: `ServerState`, which `publish` fills, and `spawn`, which
+//!   serves `Watch`. The only module that uses `tonic`.
+//! - [`snapshot`][]: `Snapshot`, the resources of one gateway, and `diff`
+//!   between two snapshots.
+//! - [`translate`](mod@translate): the pure function from the config
+//!   section to one snapshot for each configured gateway.
+
+pub mod config;
+pub mod error;
+pub mod server;
+pub mod snapshot;
+pub mod translate;

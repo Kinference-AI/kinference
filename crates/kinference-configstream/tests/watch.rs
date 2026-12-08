@@ -1,0 +1,80 @@
+//! `Watch` over a real connection.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gateway_cp_proto::v1 as pb;
+use gateway_cp_proto::v1::config_stream_client::ConfigStreamClient;
+use kinference_configstream::server::{Listener, ServerState, spawn};
+use kinference_configstream::snapshot::Snapshot;
+use tokio_util::sync::CancellationToken;
+
+fn hello(client_id: &str) -> pb::ConfigRequest {
+    pb::ConfigRequest {
+        kind: Some(pb::config_request::Kind::Hello(pb::Hello {
+            client_id: client_id.into(),
+        })),
+    }
+}
+
+/// A gateway with an empty snapshot gets one empty update with
+/// `sync_complete`, and cancelling ends the stream and the server task.
+#[tokio::test]
+async fn hello_gets_an_empty_sync_and_cancel_ends_the_stream() {
+    let state = Arc::new(ServerState::new());
+    state.publish(&HashMap::from([(
+        ("edge".to_string(), "llm".to_string()),
+        Snapshot::default(),
+    )]));
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let cancel = CancellationToken::new();
+    let server = spawn(listener, state, cancel.clone());
+
+    let mut client = ConfigStreamClient::connect(format!("http://{addr}"))
+        .await
+        .expect("connect");
+    // The request stream stays open, as gatewayd's does.
+    let (req_tx, req_rx) = tokio::sync::mpsc::channel(1);
+    req_tx.send(hello("edge/llm")).await.unwrap();
+    let mut updates = client
+        .watch(tokio_stream::wrappers::ReceiverStream::new(req_rx))
+        .await
+        .expect("watch")
+        .into_inner();
+
+    let first = updates.message().await.expect("status").expect("update");
+    assert!(first.upserts.is_empty(), "{:?}", first.upserts);
+    assert!(first.removes.is_empty(), "{:?}", first.removes);
+    assert!(first.sync_complete);
+
+    cancel.cancel();
+    let end = tokio::time::timeout(Duration::from_secs(5), updates.message())
+        .await
+        .expect("stream ends");
+    assert!(matches!(end, Ok(None)), "{end:?}");
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("server task ends")
+        .expect("no panic");
+}
+
+/// A `Hello` whose `client_id` is not `namespace/name` fails the call.
+#[tokio::test]
+async fn malformed_client_id_is_invalid_argument() {
+    let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let cancel = CancellationToken::new();
+    let _server = spawn(listener, Arc::new(ServerState::new()), cancel.clone());
+
+    let mut client = ConfigStreamClient::connect(format!("http://{addr}"))
+        .await
+        .expect("connect");
+    let status = client
+        .watch(tokio_stream::once(hello("nope")))
+        .await
+        .expect_err("rejected");
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    cancel.cancel();
+}

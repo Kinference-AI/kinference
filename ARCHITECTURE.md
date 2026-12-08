@@ -64,9 +64,10 @@ any move. To follow one request step by step, read
 
 - `server::run`, in `src/server.rs`. The binary. It loads the config,
   makes the one metrics registry, builds the fleet, starts the router,
-  starts the fleet, starts the control plane, spawns the admin listener and
-  serves gRPC until a signal arrives. Then it cancels and waits for the
-  control plane.
+  starts the fleet, starts the control plane, spawns the admin listener
+  and, when the `gateway` section is enabled, the config stream. It serves
+  gRPC until a signal arrives. Then it cancels and waits for the config
+  stream and the control plane.
 - `Fleet::new` and `Fleet::start`, `KinferenceService::start` and
   `controller::start`. The three subsystems. The server builds each one
   once, from its settings and a struct of shared handles.
@@ -129,6 +130,16 @@ EndpointSlice discovery that the fleet runs.
 talks to the API server goes through `api::ApiServer`, which has a live
 implementation and a recorded one for tests. Only the leader writes.
 
+### `kinference-configstream`, in `crates/kinference-configstream`
+
+The config stream that gatewayd takes its config from. The snapshot of one
+gateway's resources, the difference between two snapshots, the server of
+`ConfigStream.Watch`, and the `gateway` section of the config with its
+translation into snapshots.
+
+**Invariants.** Only the server crate imports this crate. `tonic` stays in
+the `server` module.
+
 ### `kinference`, the server crate at the top of `src`
 
 The operator surface: the config and its validation, the wiring in
@@ -152,8 +163,10 @@ hold the routing state and its types, `gateway-extension` and
 the Kinference picker client), `gateway-cp-client` and `gateway-cp-proto`
 receive the config stream, and `gateway-drain` coordinates shutdown.
 
-**Invariants.** No Kinference crate depends on these crates, and none of
-them depends on a Kinference crate. They do not depend on `kube`.
+**Invariants.** `kinference-configstream` depends on `gateway-cp-proto`
+and `gateway-state`. No other Kinference crate depends on a gateway crate,
+and no gateway crate depends on a Kinference crate. The gateway crates do
+not depend on `kube`.
 
 ### Import direction
 
@@ -162,6 +175,8 @@ them depends on a Kinference crate. They do not depend on `kube`.
 - The router imports the fleet and `kinference-policy`.
 - The controller imports the fleet and `kinference-policy`, never the
   router.
+- The config stream imports the two gateway crates that its invariant
+  names, and nothing else of ours.
 - The server crate imports all of the above.
 
 `kube`, `reqwest`, `tonic`, `axum` and `zmq` stay at the edges. Decision
@@ -202,8 +217,8 @@ critical section on the request path.
 ### Shutdown and leadership
 
 `server` creates one `CancellationToken` and clones it into every task.
-SIGTERM or SIGINT stops the gRPC server. Then `server` cancels the token
-and gives the control plane a bounded moment to vacate its Lease, so that
+SIGTERM or SIGINT stops the gRPC server. Then `server` cancels the token,
+which ends every config stream, and gives the control plane a bounded moment to vacate its Lease, so that
 the peer takes over at once. Leadership gates only the status and binding
 writers; routing never waits on it.
 

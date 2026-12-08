@@ -156,6 +156,80 @@ fn leader_election_defaults_off_and_is_not_validated_when_off() {
         .expect("timings are inert while disabled");
 }
 
+/// Build a config with policy and CR-declared worker sets on, and the given
+/// `gateway` section.
+fn cfg_with_gateway(section: Value) -> Config {
+    parse(json!({
+        "listen": "127.0.0.1:50051",
+        "profile": [{"name": "t"}],
+        "policy": {"enabled": true},
+        "kubernetes": {"enabled": true},
+        "gateway": section,
+    }))
+    .expect("parses")
+}
+
+#[test]
+fn gateway_defaults_off_and_is_not_validated_when_off() {
+    let cfg = cfg_with_gateway(json!({}));
+    assert!(!cfg.gateway.enabled);
+    assert_eq!(cfg.gateway.listen, "0.0.0.0:8443".parse().unwrap());
+
+    cfg_with_gateway(json!({"gateways": [{"name": "no-namespace"}]}))
+        .validate()
+        .expect("gateway names are inert while disabled");
+}
+
+#[test]
+fn enabled_gateway_with_well_formed_names_is_accepted() {
+    cfg_with_gateway(json!({
+        "enabled": true,
+        "listen": "0.0.0.0:9443",
+        "gateways": [{"name": "edge/llm"}, {"name": "edge/batch"}],
+    }))
+    .validate()
+    .expect("valid");
+}
+
+#[test]
+fn enabled_gateway_requires_policy_and_kubernetes() {
+    for (off, other) in [("policy", "kubernetes"), ("kubernetes", "policy")] {
+        let mut v = json!({
+            "listen": "127.0.0.1:50051",
+            "profile": [{"name": "t"}],
+            "workerset": [workerset("p", "t", "svc")],
+            "gateway": {"enabled": true},
+        });
+        v[other] = json!({"enabled": true});
+        let err = parse(v).expect("parses").validate().unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains(&format!("{off}.enabled")), "got: {msg}");
+    }
+}
+
+#[test]
+fn malformed_and_duplicate_gateway_names_are_rejected() {
+    for gateways in [
+        json!([{"name": "llm"}]),
+        json!([{"name": "/llm"}]),
+        json!([{"name": "edge/"}]),
+        json!([{"name": "edge/llm"}, {"name": "edge/llm"}]),
+    ] {
+        cfg_with_gateway(json!({"enabled": true, "gateways": gateways}))
+            .validate()
+            .unwrap_err();
+    }
+}
+
+#[test]
+fn unknown_gateway_key_fails_parse() {
+    parse(json!({
+        "listen": "127.0.0.1:50051",
+        "gateway": {"enabled": false, "listeners": []},
+    }))
+    .expect_err("unknown key in the gateway section");
+}
+
 #[test]
 fn a_profile_that_omits_everything_gets_the_struct_defaults() {
     // A profile with no predictor / picker sections still resolves;

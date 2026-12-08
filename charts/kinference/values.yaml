@@ -46,6 +46,8 @@ service:
   type: ClusterIP
   grpcPort: 50051
   adminPort: 9001
+  # The config stream. Exposed only when `config.gateway.enabled`.
+  gatewayPort: 8443
 
 rbac:
   create: true
@@ -153,3 +155,11 @@ config:
       http_port: 8000
       zmq_port: 5557
       replay_port: 5558
+
+  # Serve the config stream to gatewayd, on `service.gatewayPort`. Needs
+  # `policy` and `kubernetes` enabled.
+  gateway:
+    enabled: false
+    # One entry per gatewayd, as `- name: <namespace>/<name>`. A gatewayd
+    # names its entry with `--client-id`.
+    gateways: []

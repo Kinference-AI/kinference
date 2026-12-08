@@ -20,3 +20,9 @@ spec:
       port: {{ .Values.service.adminPort }}
       targetPort: admin
       protocol: TCP
+    {{- if include "kinference.gatewayEnabled" . }}
+    - name: gateway
+      port: {{ .Values.service.gatewayPort }}
+      targetPort: gateway
+      protocol: TCP
+    {{- end }}

@@ -1,6 +1,6 @@
 //! The `kinference` server. `run` loads the config, builds the fleet and the
-//! router, starts the control plane and the admin listener, serves gRPC
-//! until a signal, and shuts down.
+//! router, starts the control plane, the admin listener and the config
+//! stream, serves gRPC until a signal, and shuts down.
 
 use std::error::Error as StdError;
 use std::path::PathBuf;
@@ -14,6 +14,8 @@ use tonic::transport::Server;
 use crate::admin::{self, AdminHandles};
 use crate::config::Config;
 use crate::{metrics, version};
+use kinference_configstream::server::{self as configstream, ServerState};
+use kinference_configstream::translate::translate;
 use kinference_controller::{self as controller, ControllerHandles};
 use kinference_fleet::Fleet;
 use kinference_policy::provider_health::ProviderHealthStore;
@@ -53,6 +55,16 @@ pub async fn run() -> Result<()> {
     let incoming = tonic::transport::server::TcpIncoming::bind(listen_addr)
         .map(|incoming| incoming.with_nodelay(Some(true)))
         .map_err(|e| anyhow::anyhow!("failed to bind gRPC listener on {listen_addr}: {e}"))?;
+    let config_stream = if cfg.gateway.enabled {
+        let addr = cfg.gateway.listen;
+        let listener = configstream::Listener::bind(addr)
+            .with_context(|| format!("failed to bind the config stream listener on {addr}"))?;
+        let state = Arc::new(ServerState::new());
+        state.publish(&translate(&cfg.gateway).context("translating the gateway config")?);
+        Some((listener, state))
+    } else {
+        None
+    };
 
     // One Prometheus registry; each group registers its families, and
     // the admin listener renders it on `/metrics`.
@@ -114,6 +126,11 @@ pub async fn run() -> Result<()> {
         );
     }
 
+    let config_stream = config_stream.map(|(listener, state)| {
+        tracing::info!(listen = %cfg.gateway.listen, "config stream ready");
+        configstream::spawn(listener, state, cancel.clone())
+    });
+
     tracing::info!(
         listen = %listen_addr,
         worker_sets = handles.pools.snapshot().len(),
@@ -125,6 +142,9 @@ pub async fn run() -> Result<()> {
         .await;
 
     cancel.cancel();
+    if let Some(task) = config_stream {
+        let _ = task.await;
+    }
     controller.shutdown().await;
     served?;
     tracing::info!("shutdown complete");

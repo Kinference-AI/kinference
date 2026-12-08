@@ -1973,6 +1973,7 @@ dependencies = [
  "clap",
  "dynamo-kv-router",
  "k8s-openapi",
+ "kinference-configstream",
  "kinference-controller",
  "kinference-fleet",
  "kinference-policy",
@@ -1989,6 +1990,21 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "zmq",
+]
+
+[[package]]
+name = "kinference-configstream"
+version = "0.1.0"
+dependencies = [
+ "gateway-cp-proto",
+ "gateway-state",
+ "parking_lot 0.13.0",
+ "serde",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic",
+ "tracing",
 ]
 
 [[package]]
