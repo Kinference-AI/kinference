@@ -1997,6 +1997,12 @@ version = "0.1.0"
 dependencies = [
  "gateway-cp-proto",
  "gateway-state",
+ "parking_lot 0.13.0",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic",
+ "tracing",
 ]
 
 [[package]]

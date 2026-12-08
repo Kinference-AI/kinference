@@ -132,9 +132,11 @@ implementation and a recorded one for tests. Only the leader writes.
 ### `kinference-configstream`, in `crates/kinference-configstream`
 
 The config stream that gatewayd takes its config from. The snapshot of one
-gateway's resources and the difference between two snapshots.
+gateway's resources, the difference between two snapshots, and the server
+of `ConfigStream.Watch`.
 
-**Invariant.** Only the server crate imports this crate.
+**Invariants.** Only the server crate imports this crate. `tonic` stays in
+the `server` module.
 
 ### `kinference`, the server crate at the top of `src`
 

@@ -9,6 +9,15 @@ license.workspace = true
 [dependencies]
 gateway-cp-proto.workspace = true
 gateway-state.workspace = true
+parking_lot.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
+tokio-stream.workspace = true
+tokio-util.workspace = true
+tonic.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
 
 [lints]
 workspace = true
