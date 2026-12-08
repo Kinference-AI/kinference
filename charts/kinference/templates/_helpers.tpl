@@ -71,6 +71,9 @@ drops it. */ -}}
 {{- $_ := set $policy "backend_binding_extension" .Values.extension.name -}}
 {{- $_ := set $policy "backend_binding_extension_namespace" .Release.Namespace -}}
 {{- end -}}
+{{- if include "kinference.gatewayEnabled" . -}}
+{{- $_ := set (get $cfg "gateway") "listen" (printf "0.0.0.0:%d" (int .Values.service.gatewayPort)) -}}
+{{- end -}}
 {{- if or .Values.tokenizers.existingClaim .Values.tokenizers.configMap -}}
 {{- $tokenize := get $cfg "tokenize" | default dict -}}
 {{- $_ := set $cfg "tokenize" $tokenize -}}
@@ -86,6 +89,13 @@ drops it. */ -}}
 {{/* Whether CRD-driven routing policy is on, which gates its RBAC. */}}
 {{- define "kinference.policyEnabled" -}}
 {{- if dig "policy" "enabled" false (.Values.config | default dict) -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/* Whether the config stream is on, which gates its port. */}}
+{{- define "kinference.gatewayEnabled" -}}
+{{- if dig "gateway" "enabled" false (.Values.config | default dict) -}}
 true
 {{- end -}}
 {{- end -}}
