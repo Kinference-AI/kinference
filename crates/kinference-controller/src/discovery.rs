@@ -122,6 +122,8 @@ impl<A: ApiServer> KubeDiscovery<A> {
         let mut announced: HashMap<String, (u64, String)> = HashMap::new();
         // Standing endpoint warnings, so each logs once; see `reconcile`.
         let mut warned: HashSet<String> = HashSet::new();
+        // `Listed` goes out once per task, not once per rebuild.
+        let mut listed_sent = false;
 
         // Rebuild the watcher when its stream ends, or the pool would stop
         // tracking membership.
@@ -166,6 +168,9 @@ impl<A: ApiServer> KubeDiscovery<A> {
                                     &mut warned,
                                 )
                                 .await;
+                                if !std::mem::replace(&mut listed_sent, true) {
+                                    let _ = tx.send(WorkerChange::Listed).await;
+                                }
                             }
                             Ok(Some(_)) if listed => {
                                 failing = false;

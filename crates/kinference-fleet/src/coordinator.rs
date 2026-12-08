@@ -23,7 +23,7 @@ use crate::metrics::FleetMetrics;
 use crate::models::ModelIndex;
 use crate::pool::{Pool, PoolHooks, PoolSpec, WorkerContext};
 use crate::scrape::{MetricsRegistry, spawn_metrics_poller, spawn_one_shot_warmup};
-use crate::workers::{ServedModelsVerdict, WorkerEntry};
+use crate::workers::{Membership, ServedModelsVerdict, WorkerEntry};
 
 /// Shared handles, built by `Fleet::new`.
 pub struct Handles {
@@ -35,6 +35,7 @@ pub struct Handles {
     pub metrics: Arc<MetricsRegistry>,
     pub prom: Arc<FleetMetrics>,
     pub models: Arc<ModelIndex>,
+    pub membership: Membership,
 }
 
 /// Settings for the per-worker tasks, from `Config`.
@@ -64,6 +65,7 @@ pub struct Coordinator {
     metrics: Arc<MetricsRegistry>,
     prom: Arc<FleetMetrics>,
     models: Arc<ModelIndex>,
+    membership: Membership,
     settings: WorkerTaskSettings,
     /// Each pool runs its own discovery; a per-pool forwarder tags its
     /// events with the pool and sends them here.
@@ -98,6 +100,7 @@ impl Coordinator {
             metrics: handles.metrics,
             prom: handles.prom,
             models: handles.models,
+            membership: handles.membership,
             settings,
             coord_tx,
             eviction_tx,
@@ -137,10 +140,16 @@ impl Coordinator {
                     match change {
                         WorkerChange::Added(w) => self.add_worker(&pool, w),
                         WorkerChange::Removed(num) => self.evict_worker(&pool, num, None).await,
+                        WorkerChange::Listed => self.mark_listed(&pool),
                     }
                 }
             }
         }
+    }
+
+    fn mark_listed(&self, pool: &Arc<Pool>) {
+        pool.registry.mark_listed();
+        self.membership.bump();
     }
 
     /// Handle a `WorkerChange::Added`: register the worker across all state
@@ -195,6 +204,7 @@ impl Coordinator {
             self.worker_pool.remove(&w.worker_id_num);
             return;
         }
+        self.membership.bump();
 
         let worker_token = self.cancel.child_token();
         self.task_tokens
@@ -325,7 +335,9 @@ impl Coordinator {
         }
 
         // Per-pool state: unconditionally ours to drop.
-        pool.registry.unregister(worker_id_num);
+        if pool.registry.unregister(worker_id_num) {
+            self.membership.bump();
+        }
 
         // Fleet-wide state is keyed by `worker_id_num` alone, so only drop it
         // while this pool is the owner; blanked metrics would make the worker

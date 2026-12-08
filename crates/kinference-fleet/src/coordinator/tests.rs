@@ -8,6 +8,7 @@ struct Harness {
     coordinator: Arc<Coordinator>,
     metrics: Arc<MetricsRegistry>,
     models: Arc<ModelIndex>,
+    membership: Membership,
     process: CancellationToken,
 }
 
@@ -15,6 +16,7 @@ fn harness() -> Harness {
     let metrics = Arc::new(MetricsRegistry::new());
     let models = Arc::new(ModelIndex::new());
     let process = CancellationToken::new();
+    let membership = Membership::default();
     let (coordinator, _inbox) = Coordinator::new(
         Handles {
             cancel: process.clone(),
@@ -25,6 +27,7 @@ fn harness() -> Harness {
             metrics: metrics.clone(),
             prom: Arc::new(FleetMetrics::new(&prometheus::Registry::new())),
             models: models.clone(),
+            membership: membership.clone(),
         },
         WorkerTaskSettings {
             poll_ms: 1000,
@@ -37,6 +40,7 @@ fn harness() -> Harness {
         coordinator,
         metrics,
         models,
+        membership,
         process,
     }
 }
@@ -223,4 +227,31 @@ async fn retire_stops_discovery_and_drops_every_worker() {
         assert_eq!(owner_of(&h.coordinator, num), None);
     }
     assert!(!pool.cancel.is_cancelled(), "the reaper cancels the pool");
+}
+
+/// A registration, a removal and the first list each wake a subscriber of
+/// `Membership`, and only the first list marks the registry as listed.
+#[tokio::test]
+async fn membership_changes_wake_a_subscriber() {
+    let h = harness();
+    let pool = test_pool("a");
+    let mut changed = h.membership.subscribe();
+
+    h.coordinator.add_worker(&pool, worker(1, "llama"));
+    assert!(changed.has_changed().unwrap());
+    changed.mark_unchanged();
+    assert!(!pool.registry.is_listed());
+
+    h.coordinator.mark_listed(&pool);
+    assert!(changed.has_changed().unwrap());
+    changed.mark_unchanged();
+    assert!(pool.registry.is_listed());
+
+    h.coordinator.evict_worker(&pool, 1, None).await;
+    assert!(changed.has_changed().unwrap());
+    changed.mark_unchanged();
+
+    // An unknown worker changes nothing.
+    h.coordinator.evict_worker(&pool, 1, None).await;
+    assert!(!changed.has_changed().unwrap());
 }

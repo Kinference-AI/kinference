@@ -29,6 +29,8 @@ pub enum WorkerChange {
     /// A previously-Added worker is gone. The coordinator should cancel
     /// its per-worker tasks and unregister it from every state store.
     Removed(u64),
+    /// Discovery has sent an `Added` for every worker of its first list.
+    Listed,
 }
 
 /// One pool's discovery task: sends `WorkerChange`s on `tx` until `cancel`
@@ -39,6 +41,7 @@ pub enum WorkerChange {
 ///   a previously-removed worker reappears.
 /// - Sends `Removed(worker_id_num)` exactly once per worker that leaves the
 ///   set. A duplicate `Removed` for an unknown worker is tolerated.
+/// - Sends `Listed` once, after the `Added`s of its first list.
 /// - Exits cleanly when `cancel` fires.
 /// - May drop events if the channel is full. The coordinator channel holds 64.
 pub type DiscoveryTask = Pin<Box<dyn Future<Output = ()> + Send>>;

@@ -685,6 +685,11 @@ async fn run_announces_each_ready_endpoint_of_the_named_service() {
         WorkerChange::Added(w) => assert_eq!(w.pod_ip.as_deref(), Some("10.0.0.1")),
         other => panic!("expected Added, got {other:?}"),
     }
+    let second = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("the first list is announced")
+        .expect("the task holds the sender");
+    assert!(matches!(second, WorkerChange::Listed), "{second:?}");
     assert!(
         tokio::time::timeout(Duration::from_millis(100), rx.recv())
             .await
