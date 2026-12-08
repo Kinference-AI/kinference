@@ -17,12 +17,15 @@ pub type GatewayId = (String, String);
 
 /// Parses `{namespace}/{name}`, the form of a `Hello`'s `client_id`.
 pub fn parse_gateway_id(s: &str) -> Result<GatewayId, Error> {
-    match s.split_once('/') {
-        Some((ns, name)) if !ns.is_empty() && !name.is_empty() => {
-            Ok((ns.to_string(), name.to_string()))
-        }
-        _ => Err(Error::GatewayName(s.to_string())),
-    }
+    split_namespaced(s)
+        .map(|(ns, name)| (ns.to_string(), name.to_string()))
+        .ok_or_else(|| Error::GatewayName(s.to_string()))
+}
+
+/// Splits `{namespace}/{name}`. `None` when either part is empty.
+pub(crate) fn split_namespaced(s: &str) -> Option<(&str, &str)> {
+    s.split_once('/')
+        .filter(|(ns, name)| !ns.is_empty() && !name.is_empty())
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]

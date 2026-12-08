@@ -7,7 +7,6 @@ use kinference_policy::PoolKey;
 use serde::Deserialize;
 
 use kinference_configstream::config::GatewayConfig;
-use kinference_configstream::snapshot::parse_gateway_id;
 use kinference_controller::ControllerConfig;
 use kinference_controller::leader::{self, LeaderElectionConfig};
 use kinference_controller::policy::PolicyConfig;
@@ -209,14 +208,7 @@ impl Config {
         if !self.kubernetes.enabled {
             anyhow::bail!("gateway.enabled = true requires kubernetes.enabled = true");
         }
-        let mut seen = std::collections::HashSet::new();
-        for entry in &gw.gateways {
-            let id = parse_gateway_id(&entry.name).context("gateway.gateways")?;
-            if !seen.insert(id) {
-                anyhow::bail!("duplicate gateway name: {}", entry.name);
-            }
-        }
-        Ok(())
+        gw.validate().context("gateway")
     }
 
     /// Resolve every `workerset` entry against its profile. An unknown

@@ -160,6 +160,7 @@ config:
   # `policy` and `kubernetes` enabled.
   gateway:
     enabled: false
-    # One entry per gatewayd, as `- name: <namespace>/<name>`. A gatewayd
-    # names its entry with `--client-id`.
+    # One entry per gatewayd, as `- name: <namespace>/<name>`, with its
+    # `listeners`: `name`, `port`, optional `hostname`, and `pool` as
+    # `<namespace>/<name>`. A gatewayd names its entry with `--client-id`.
     gateways: []
