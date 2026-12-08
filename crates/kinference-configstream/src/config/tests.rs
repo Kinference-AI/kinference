@@ -1,0 +1,140 @@
+use super::*;
+
+fn listener(name: &str, port: u16, hostname: Option<&str>) -> ListenerEntry {
+    ListenerEntry {
+        name: name.to_string(),
+        port: NonZeroU16::new(port).unwrap(),
+        hostname: hostname.map(str::to_string),
+        tls: None,
+        pool: "prod/chat".to_string(),
+    }
+}
+
+fn gateway(name: &str, listeners: Vec<ListenerEntry>) -> GatewayEntry {
+    GatewayEntry {
+        name: name.to_string(),
+        listeners,
+    }
+}
+
+fn validate(gateways: Vec<GatewayEntry>) -> Result<(), Error> {
+    GatewayConfig {
+        gateways,
+        ..GatewayConfig::default()
+    }
+    .validate()
+}
+
+fn at(listener: &str) -> ListenerRef {
+    ListenerRef {
+        gateway: "edge/llm".to_string(),
+        listener: listener.to_string(),
+    }
+}
+
+#[test]
+fn listeners_that_share_a_port_with_distinct_hostnames_are_accepted() {
+    validate(vec![gateway(
+        "edge/llm",
+        vec![
+            listener("a", 8080, Some("a.example.com")),
+            listener("b", 8080, Some("b.example.com")),
+            listener("any", 8080, None),
+        ],
+    )])
+    .unwrap();
+}
+
+#[test]
+fn two_gateways_may_use_the_same_port_and_hostname() {
+    validate(vec![
+        gateway("edge/llm", vec![listener("http", 8080, None)]),
+        gateway("edge/batch", vec![listener("http", 8080, None)]),
+    ])
+    .unwrap();
+}
+
+#[test]
+fn a_malformed_gateway_name_is_rejected() {
+    for name in ["llm", "/llm", "edge/"] {
+        assert_eq!(
+            validate(vec![gateway(name, vec![])]),
+            Err(Error::GatewayName(name.to_string())),
+        );
+    }
+}
+
+#[test]
+fn a_duplicate_gateway_name_is_rejected() {
+    assert_eq!(
+        validate(vec![
+            gateway("edge/llm", vec![]),
+            gateway("edge/llm", vec![])
+        ]),
+        Err(Error::DuplicateGateway("edge/llm".to_string())),
+    );
+}
+
+#[test]
+fn an_empty_or_a_repeated_listener_name_is_rejected() {
+    assert_eq!(
+        validate(vec![gateway("edge/llm", vec![listener("", 8080, None)])]),
+        Err(Error::ListenerName(at(""))),
+    );
+    assert_eq!(
+        validate(vec![gateway(
+            "edge/llm",
+            vec![listener("http", 8080, None), listener("http", 8081, None)],
+        )]),
+        Err(Error::ListenerName(at("http"))),
+    );
+}
+
+#[test]
+fn an_empty_hostname_is_rejected() {
+    assert_eq!(
+        validate(vec![gateway(
+            "edge/llm",
+            vec![listener("http", 8080, Some(""))]
+        )]),
+        Err(Error::EmptyHostname(at("http"))),
+    );
+}
+
+#[test]
+fn a_repeated_hostname_on_one_port_is_rejected() {
+    for hostname in [Some("a.example.com"), None] {
+        assert_eq!(
+            validate(vec![gateway(
+                "edge/llm",
+                vec![listener("a", 8080, hostname), listener("b", 8080, hostname)],
+            )]),
+            Err(Error::HostnameConflict(at("b"))),
+        );
+    }
+}
+
+#[test]
+fn a_listener_with_tls_is_rejected() {
+    let mut l = listener("https", 443, Some("llm.example.com"));
+    l.tls = Some(ListenerTlsEntry {
+        certificate_refs: vec!["edge/llm-cert".to_string()],
+    });
+    assert_eq!(
+        validate(vec![gateway("edge/llm", vec![l])]),
+        Err(Error::TlsUnsupported(at("https"))),
+    );
+}
+
+#[test]
+fn a_malformed_pool_is_rejected() {
+    let mut l = listener("http", 8080, None);
+    l.pool = "chat".to_string();
+    assert_eq!(
+        validate(vec![gateway("edge/llm", vec![l])]),
+        Err(Error::PoolName {
+            at: at("http"),
+            pool: "chat".to_string(),
+        }),
+    );
+}

@@ -221,6 +221,62 @@ fn malformed_and_duplicate_gateway_names_are_rejected() {
     }
 }
 
+/// The `gateway` section of the config stream design, without `tls`.
+#[test]
+fn enabled_gateway_with_listeners_is_accepted() {
+    let cfg = cfg_with_gateway(json!({
+        "enabled": true,
+        "gateways": [{
+            "name": "edge/llm",
+            "listeners": [{
+                "name": "http",
+                "port": 8080,
+                "hostname": "llm.example.com",
+                "pool": "prod/chat",
+            }],
+        }],
+    }));
+    cfg.validate().expect("valid");
+    let listener = &cfg.gateway.gateways[0].listeners[0];
+    assert_eq!(listener.port.get(), 8080);
+    assert_eq!(listener.hostname.as_deref(), Some("llm.example.com"));
+}
+
+#[test]
+fn a_listener_with_tls_fails_validate() {
+    let err = cfg_with_gateway(json!({
+        "enabled": true,
+        "gateways": [{
+            "name": "edge/llm",
+            "listeners": [{
+                "name": "https",
+                "port": 443,
+                "tls": {"certificate_refs": ["edge/llm-cert"]},
+                "pool": "prod/chat",
+            }],
+        }],
+    }))
+    .validate()
+    .unwrap_err();
+    let msg = format!("{err:#}");
+    assert!(msg.contains("tls"), "got: {msg}");
+}
+
+#[test]
+fn a_listener_with_port_zero_or_without_a_pool_fails_parse() {
+    for listener in [
+        json!({"name": "http", "port": 0, "pool": "prod/chat"}),
+        json!({"name": "http", "port": 70000, "pool": "prod/chat"}),
+        json!({"name": "http", "port": 8080}),
+    ] {
+        parse(json!({
+            "listen": "127.0.0.1:50051",
+            "gateway": {"gateways": [{"name": "edge/llm", "listeners": [listener]}]},
+        }))
+        .expect_err("rejected at parse");
+    }
+}
+
 #[test]
 fn unknown_gateway_key_fails_parse() {
     parse(json!({

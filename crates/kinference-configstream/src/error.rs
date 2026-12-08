@@ -2,10 +2,39 @@
 
 use std::fmt;
 
+/// Names one listener in an error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListenerRef {
+    pub gateway: String,
+    pub listener: String,
+}
+
+impl fmt::Display for ListenerRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "gateway {:?}, listener {:?}",
+            self.gateway, self.listener
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// A gateway name that is not `{namespace}/{name}`.
     GatewayName(String),
+    DuplicateGateway(String),
+    /// A listener name that is empty or repeats within its gateway.
+    ListenerName(ListenerRef),
+    EmptyHostname(ListenerRef),
+    /// Two listeners on one port with the same hostname, or both without.
+    HostnameConflict(ListenerRef),
+    TlsUnsupported(ListenerRef),
+    /// A pool that is not `{namespace}/{name}`.
+    PoolName {
+        at: ListenerRef,
+        pool: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -14,6 +43,22 @@ impl fmt::Display for Error {
             Self::GatewayName(name) => write!(
                 f,
                 "gateway name must be '{{namespace}}/{{name}}', got {name:?}"
+            ),
+            Self::DuplicateGateway(name) => write!(f, "duplicate gateway name: {name:?}"),
+            Self::ListenerName(at) => {
+                write!(f, "{at}: name must be non-empty and unique in its gateway")
+            }
+            Self::EmptyHostname(at) => {
+                write!(f, "{at}: hostname must be non-empty when set")
+            }
+            Self::HostnameConflict(at) => write!(
+                f,
+                "{at}: another listener on the same port has the same hostname"
+            ),
+            Self::TlsUnsupported(at) => write!(f, "{at}: tls is not supported yet"),
+            Self::PoolName { at, pool } => write!(
+                f,
+                "{at}: pool must be '{{namespace}}/{{name}}', got {pool:?}"
             ),
         }
     }

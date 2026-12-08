@@ -1,8 +1,13 @@
 //! The `gateway` section of the config.
 
+use std::collections::HashSet;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::num::NonZeroU16;
 
 use serde::Deserialize;
+
+use crate::error::{Error, ListenerRef};
+use crate::snapshot::{parse_gateway_id, split_namespaced};
 
 /// `gateway`: serve the config stream to the listed gateways.
 #[derive(Debug, Clone, Deserialize)]
@@ -24,6 +29,33 @@ pub struct GatewayEntry {
     /// `{namespace}/{name}`. A gatewayd names its gateway with
     /// `--client-id`.
     pub name: String,
+    #[serde(default)]
+    pub listeners: Vec<ListenerEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListenerEntry {
+    /// Unique within the gateway.
+    pub name: String,
+    /// Listeners of one gateway that share a port share one bind.
+    pub port: NonZeroU16,
+    /// Absent: the listener matches every hostname on its port.
+    #[serde(default)]
+    pub hostname: Option<String>,
+    /// Rejected by `validate` until the stream sends certificate Secrets.
+    #[serde(default)]
+    pub tls: Option<ListenerTlsEntry>,
+    /// `{namespace}/{name}` of the `InferencePool` that the listener serves.
+    pub pool: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListenerTlsEntry {
+    /// Each `{namespace}/{name}` of a Secret.
+    #[serde(default)]
+    pub certificate_refs: Vec<String>,
 }
 
 impl Default for GatewayConfig {
@@ -36,6 +68,58 @@ impl Default for GatewayConfig {
     }
 }
 
+impl GatewayConfig {
+    /// Checks the gateways and their listeners. The caller runs it only
+    /// for an enabled section.
+    pub fn validate(&self) -> Result<(), Error> {
+        let mut gateways = HashSet::new();
+        for gw in &self.gateways {
+            let id = parse_gateway_id(&gw.name)?;
+            if !gateways.insert(id) {
+                return Err(Error::DuplicateGateway(gw.name.clone()));
+            }
+            gw.validate()?;
+        }
+        Ok(())
+    }
+}
+
+impl GatewayEntry {
+    fn validate(&self) -> Result<(), Error> {
+        let mut names = HashSet::new();
+        // `None` is the listener without a hostname.
+        let mut hostnames: HashSet<(NonZeroU16, Option<&str>)> = HashSet::new();
+        for l in &self.listeners {
+            let at = || ListenerRef {
+                gateway: self.name.clone(),
+                listener: l.name.clone(),
+            };
+            if l.name.is_empty() || !names.insert(l.name.as_str()) {
+                return Err(Error::ListenerName(at()));
+            }
+            if l.hostname.as_deref() == Some("") {
+                return Err(Error::EmptyHostname(at()));
+            }
+            if !hostnames.insert((l.port, l.hostname.as_deref())) {
+                return Err(Error::HostnameConflict(at()));
+            }
+            if l.tls.is_some() {
+                return Err(Error::TlsUnsupported(at()));
+            }
+            if split_namespaced(&l.pool).is_none() {
+                return Err(Error::PoolName {
+                    at: at(),
+                    pool: l.pool.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 fn default_listen() -> SocketAddr {
     SocketAddr::from((Ipv4Addr::UNSPECIFIED, 8443))
 }
+
+#[cfg(test)]
+mod tests;

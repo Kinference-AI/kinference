@@ -26,6 +26,7 @@ mod tests {
                 .iter()
                 .map(|name| GatewayEntry {
                     name: (*name).to_string(),
+                    listeners: Vec::new(),
                 })
                 .collect(),
             ..GatewayConfig::default()
