@@ -105,7 +105,7 @@ pub async fn run() -> Result<()> {
             scrape: handles.scrape.clone(),
             store: policy_store.clone(),
             provider_health,
-            secrets,
+            secrets: secrets.clone(),
         },
         &registry,
         cancel.clone(),
@@ -127,16 +127,16 @@ pub async fn run() -> Result<()> {
     }
 
     // `validate` requires `policy.enabled` for an enabled section, so the
-    // store exists whenever the listener does.
-    let config_stream = config_stream
-        .zip(policy_store)
-        .map(|((listener, state), policy)| {
+    // stores exist whenever the listener does.
+    let config_stream = config_stream.zip(policy_store).zip(secrets).map(
+        |(((listener, state), policy), secrets)| {
             let publisher = configstream::spawn_publisher(
                 cfg.gateway.clone(),
                 PublisherHandles {
                     policy,
                     pools: handles.pools.clone(),
                     membership: handles.membership.clone(),
+                    secrets,
                 },
                 state.clone(),
                 cancel.clone(),
@@ -144,7 +144,8 @@ pub async fn run() -> Result<()> {
             tracing::info!(listen = %cfg.gateway.listen, "config stream ready");
             let server = configstream::spawn(listener, state, cancel.clone());
             [publisher, server]
-        });
+        },
+    );
 
     tracing::info!(
         listen = %listen_addr,

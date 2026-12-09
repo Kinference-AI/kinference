@@ -4,9 +4,10 @@ use gateway_cp_proto::v1 as pb;
 use kinference_fleet::discovery::WorkerConfig;
 use kinference_fleet::pool::{Pool, test_pool};
 use kinference_fleet::workers::WorkerEntry;
+use kinference_policy::secrets::SecretIndex;
 
 use super::*;
-use crate::fixtures::{index, pool, worker_set};
+use crate::fixtures::{index, pool, secret, worker_set};
 use crate::snapshot::GatewayId;
 
 fn cfg() -> GatewayConfig {
@@ -20,6 +21,51 @@ fn cfg() -> GatewayConfig {
     .expect("parses");
     cfg.validate().expect("valid");
     cfg
+}
+
+/// One gateway, `edge/llm`, with a TLS listener that names `edge/llm-cert`.
+/// Not validated.
+fn tls_cfg() -> GatewayConfig {
+    serde_json::from_value(serde_json::json!({
+        "selector": {"service": "kinference.kinference.svc:50051"},
+        "secret_namespaces": ["edge"],
+        "gateways": [{
+            "name": "edge/llm",
+            "listeners": [{
+                "name": "https",
+                "port": 443,
+                "tls": {"certificate_refs": ["edge/llm-cert"]},
+                "pool": "prod/chat",
+            }],
+        }],
+    }))
+    .expect("parses")
+}
+
+fn cert(chain: &[u8]) -> SecretIndex {
+    SecretIndex::build(&[secret(
+        "edge",
+        "llm-cert",
+        &[("tls.crt", chain), ("tls.key", b"key")],
+    )])
+}
+
+/// A store whose index is listed and holds `secrets`.
+fn listed_secrets(secrets: &[Arc<k8s_openapi::api::core::v1::Secret>]) -> Arc<SecretStore> {
+    let store = SecretStore::new();
+    store.publish(Arc::new(SecretIndex::build(secrets)));
+    store
+}
+
+fn secret_chains(update: &pb::ConfigUpdate) -> Vec<(String, Vec<u8>)> {
+    update
+        .upserts
+        .iter()
+        .filter_map(|u| match u.body.as_ref()? {
+            pb::upsert::Body::Secret(s) => Some((s.name.clone(), s.data["tls.crt"].clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 fn gateway() -> GatewayId {
@@ -126,6 +172,7 @@ async fn publishes_after_the_first_list_and_on_each_worker_change() {
         policy: PolicyStore::new(),
         pools: PoolRegistry::from_pools(vec![a.clone()]),
         membership: Membership::default(),
+        secrets: listed_secrets(&[]),
     };
     handles.policy.publish(Arc::new(chat_over(&a)));
     let (policy, membership) = (handles.policy.clone(), handles.membership.clone());
@@ -181,4 +228,77 @@ async fn publishes_after_the_first_list_and_on_each_worker_change() {
         .await
         .expect("the publisher ends on cancel")
         .expect("no panic");
+}
+
+/// The publisher holds the first sync until the Secrets have listed, and
+/// then sends a rotated Secret to an open stream as one update.
+#[tokio::test]
+async fn publishes_after_the_secrets_list_and_on_each_secret_change() {
+    let handles = PublisherHandles {
+        policy: PolicyStore::new(),
+        pools: PoolRegistry::from_pools(vec![]),
+        membership: Membership::default(),
+        secrets: SecretStore::new(),
+    };
+    handles
+        .policy
+        .publish(Arc::new(PolicyIndex::listed_empty()));
+    let secrets = handles.secrets.clone();
+    let state = Arc::new(ServerState::new());
+    let cancel = CancellationToken::new();
+    let task = spawn_publisher(tls_cfg(), handles, state.clone(), cancel.clone());
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), state.wait_synced())
+            .await
+            .is_err(),
+        "no publish before the Secrets have listed"
+    );
+
+    secrets.publish(Arc::new(cert(b"old")));
+    tokio::time::timeout(Duration::from_secs(5), state.wait_synced())
+        .await
+        .expect("the first publish");
+    let mut updates = state.subscribe(&gateway());
+    assert_eq!(
+        secret_chains(&state.bootstrap(&gateway())),
+        [("llm-cert".to_string(), b"old".to_vec())],
+    );
+
+    secrets.publish(Arc::new(cert(b"new")));
+    let update = tokio::time::timeout(Duration::from_secs(5), updates.recv())
+        .await
+        .expect("an update for the rotated Secret")
+        .expect("the channel is open");
+    assert!(!update.sync_complete);
+    assert_eq!(update.upserts.len(), 1, "{:?}", update.upserts);
+    assert_eq!(
+        secret_chains(&update),
+        [("llm-cert".to_string(), b"new".to_vec())],
+    );
+
+    cancel.cancel();
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("the publisher ends on cancel")
+        .expect("no panic");
+}
+
+#[test]
+fn missing_certificates_names_each_ref_without_a_secret_on_the_stream() {
+    let cfg = tls_cfg();
+    let translate = |secrets: &SecretIndex| {
+        translate(
+            &cfg,
+            &PolicyIndex::listed_empty(),
+            &Workers::default(),
+            secrets,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        missing_certificates(&cfg, &translate(&SecretIndex::listed_empty())),
+        BTreeSet::from(["edge/llm-cert".to_string()]),
+    );
+    assert!(missing_certificates(&cfg, &translate(&cert(b"chain"))).is_empty());
 }

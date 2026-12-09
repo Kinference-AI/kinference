@@ -281,13 +281,11 @@ mod tests {
     use std::num::NonZeroU16;
     use std::sync::Arc;
 
-    use k8s_openapi::ByteString;
     use k8s_openapi::api::core::v1::Secret;
-    use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 
     use super::*;
     use crate::config::SelectorConfig;
-    use crate::fixtures::{index, pool, worker_set};
+    use crate::fixtures::{index, pool, secret as k8s_secret, worker_set};
 
     fn listener(name: &str, port: u16, hostname: Option<&str>) -> ListenerEntry {
         ListenerEntry {
@@ -316,22 +314,6 @@ mod tests {
             }),
             ..listener(name, port, Some("llm.example.com"))
         }
-    }
-
-    fn k8s_secret(ns: &str, name: &str, data: &[(&str, &[u8])]) -> Arc<Secret> {
-        Arc::new(Secret {
-            metadata: ObjectMeta {
-                namespace: Some(ns.to_string()),
-                name: Some(name.to_string()),
-                ..Default::default()
-            },
-            data: Some(
-                data.iter()
-                    .map(|(k, v)| ((*k).to_string(), ByteString(v.to_vec())))
-                    .collect(),
-            ),
-            ..Default::default()
-        })
     }
 
     /// `translate` over one gateway, `edge/llm`, an empty policy snapshot
