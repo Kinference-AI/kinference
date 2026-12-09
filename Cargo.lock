@@ -2025,6 +2025,8 @@ version = "0.1.0"
 dependencies = [
  "gateway-cp-proto",
  "gateway-state",
+ "kinference-fleet",
+ "kinference-policy",
  "parking_lot 0.13.0",
  "serde",
  "serde_json",
@@ -2084,6 +2086,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "serde_path_to_error",
+ "tokio",
  "tracing",
 ]
 

@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use dashmap::DashMap;
 use serde::Deserialize;
+use tokio::sync::watch;
 
 /// Verdict returned by [`WorkerRegistry::set_served_models`].
 ///
@@ -63,6 +65,30 @@ pub struct WorkerRegistry {
     /// [`ServedModelsVerdict`]. Pinned by the first non-empty report, and
     /// cleared when the registry becomes empty so the next report re-pins it.
     canonical_models: Mutex<Option<BTreeSet<String>>>,
+    /// Set once discovery has announced every worker of its first list.
+    listed: AtomicBool,
+}
+
+/// Bumped when a worker registers or unregisters in any worker set, and
+/// when a worker set's discovery completes its first list.
+#[derive(Clone)]
+pub struct Membership(Arc<watch::Sender<u64>>);
+
+impl Default for Membership {
+    fn default() -> Self {
+        Self(Arc::new(watch::channel(0).0))
+    }
+}
+
+impl Membership {
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.0.subscribe()
+    }
+
+    /// Call after the registry changed, so a woken reader sees the change.
+    pub fn bump(&self) {
+        self.0.send_modify(|g| *g = g.wrapping_add(1));
+    }
 }
 
 /// The kind of a main attention group, as vLLM names it in a KV event.
@@ -430,6 +456,16 @@ impl WorkerRegistry {
         if let Some(mut entry) = self.by_num.get_mut(&worker_id_num) {
             entry.value_mut().indexed_group = Some(group);
         }
+    }
+
+    pub fn mark_listed(&self) {
+        self.listed.store(true, Ordering::Release);
+    }
+
+    /// Whether discovery has announced every worker of its first list. Until
+    /// then, an absent worker may only be unannounced.
+    pub fn is_listed(&self) -> bool {
+        self.listed.load(Ordering::Acquire)
     }
 
     /// True when any worker is ready; see [`WorkerEntry::is_ready`]. Drives

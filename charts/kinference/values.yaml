@@ -157,7 +157,8 @@ config:
       replay_port: 5558
 
   # Serve the config stream to gatewayd, on `service.gatewayPort`. Needs
-  # `policy` and `kubernetes` enabled.
+  # `policy` and `kubernetes` enabled. When absent, the chart sets
+  # `selector.service` to this release's Service on `service.grpcPort`.
   gateway:
     enabled: false
     # One entry per gatewayd, as `- name: <namespace>/<name>`, with its

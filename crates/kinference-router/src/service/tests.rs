@@ -1643,6 +1643,7 @@ async fn start_builds_from_empty_handles() {
         pools: PoolRegistry::new(),
         models: Arc::new(ModelIndex::new()),
         scrape: Arc::new(MetricsRegistry::new()),
+        membership: kinference_fleet::workers::Membership::default(),
     };
     let policy = PolicyHandles {
         store: None,

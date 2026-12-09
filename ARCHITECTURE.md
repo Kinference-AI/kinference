@@ -134,11 +134,16 @@ implementation and a recorded one for tests. Only the leader writes.
 
 The config stream that gatewayd takes its config from. The snapshot of one
 gateway's resources, the difference between two snapshots, the server of
-`ConfigStream.Watch`, and the `gateway` section of the config with its
-translation into snapshots.
+`ConfigStream.Watch`, and the `gateway` section of the config. `translate`
+turns the section, the policy snapshot and the registered workers into one
+snapshot for each gateway. The publisher runs `translate` again on each
+change of the policy snapshot, of the set of worker sets or of a worker
+registry.
 
 **Invariants.** Only the server crate imports this crate. `tonic` stays in
-the `server` module.
+the `server` module. `Watch` sends nothing before the publisher's first
+publish, which waits until the policy snapshot and the discovery of every
+configured pool have listed.
 
 ### `kinference`, the server crate at the top of `src`
 
@@ -175,8 +180,8 @@ not depend on `kube`.
 - The router imports the fleet and `kinference-policy`.
 - The controller imports the fleet and `kinference-policy`, never the
   router.
-- The config stream imports the two gateway crates that its invariant
-  names, and nothing else of ours.
+- The config stream imports the fleet, `kinference-policy` and the two
+  gateway crates that its invariant names.
 - The server crate imports all of the above.
 
 `kube`, `reqwest`, `tonic`, `axum` and `zmq` stay at the edges. Decision
@@ -218,8 +223,9 @@ critical section on the request path.
 
 `server` creates one `CancellationToken` and clones it into every task.
 SIGTERM or SIGINT stops the gRPC server. Then `server` cancels the token,
-which ends every config stream, and gives the control plane a bounded moment to vacate its Lease, so that
-the peer takes over at once. Leadership gates only the status and binding
+which ends every config stream and the stream's publisher, and gives the
+control plane a bounded moment to vacate its Lease, so that the peer takes
+over at once. Leadership gates only the status and binding
 writers; routing never waits on it.
 
 ### Observability

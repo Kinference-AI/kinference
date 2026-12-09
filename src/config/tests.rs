@@ -184,6 +184,7 @@ fn gateway_defaults_off_and_is_not_validated_when_off() {
 fn enabled_gateway_with_well_formed_names_is_accepted() {
     cfg_with_gateway(json!({
         "enabled": true,
+        "selector": {"service": "kinference.kinference.svc:50051"},
         "listen": "0.0.0.0:9443",
         "gateways": [{"name": "edge/llm"}, {"name": "edge/batch"}],
     }))
@@ -215,10 +216,23 @@ fn malformed_and_duplicate_gateway_names_are_rejected() {
         json!([{"name": "edge/"}]),
         json!([{"name": "edge/llm"}, {"name": "edge/llm"}]),
     ] {
-        cfg_with_gateway(json!({"enabled": true, "gateways": gateways}))
-            .validate()
-            .unwrap_err();
+        cfg_with_gateway(json!({
+            "enabled": true,
+            "selector": {"service": "kinference.kinference.svc:50051"},
+            "gateways": gateways,
+        }))
+        .validate()
+        .unwrap_err();
     }
+}
+
+#[test]
+fn enabled_gateway_requires_the_selector_service() {
+    let err = cfg_with_gateway(json!({"enabled": true}))
+        .validate()
+        .unwrap_err();
+    let msg = format!("{err:#}");
+    assert!(msg.contains("selector.service"), "got: {msg}");
 }
 
 /// The `gateway` section of the config stream design, without `tls`.
@@ -226,6 +240,7 @@ fn malformed_and_duplicate_gateway_names_are_rejected() {
 fn enabled_gateway_with_listeners_is_accepted() {
     let cfg = cfg_with_gateway(json!({
         "enabled": true,
+        "selector": {"service": "kinference.kinference.svc:50051"},
         "gateways": [{
             "name": "edge/llm",
             "listeners": [{
@@ -246,6 +261,7 @@ fn enabled_gateway_with_listeners_is_accepted() {
 fn a_listener_with_tls_fails_validate() {
     let err = cfg_with_gateway(json!({
         "enabled": true,
+        "selector": {"service": "kinference.kinference.svc:50051"},
         "gateways": [{
             "name": "edge/llm",
             "listeners": [{

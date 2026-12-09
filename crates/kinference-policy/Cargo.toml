@@ -23,6 +23,8 @@ k8s-openapi.workspace = true
 schemars = "1"
 serde-saphyr.workspace = true
 serde_path_to_error = "0.1"
+# Only `sync`: the change signal of the published snapshot.
+tokio = { workspace = true, features = ["sync"] }
 
 [lints]
 workspace = true

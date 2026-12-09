@@ -12,6 +12,7 @@ use crate::metrics::FleetMetrics;
 use crate::models::ModelIndex;
 use crate::pool::{PoolManager, PoolRegistry, PoolSpec, ReapPolicy};
 use crate::scrape::MetricsRegistry;
+use crate::workers::Membership;
 
 /// The fleet's settings, from the server's config.
 pub struct FleetConfig {
@@ -27,6 +28,7 @@ pub struct FleetHandles {
     pub pools: Arc<PoolRegistry>,
     pub models: Arc<ModelIndex>,
     pub scrape: Arc<MetricsRegistry>,
+    pub membership: Membership,
 }
 
 /// The fleet before it runs: the handles exist and the coordinator and the
@@ -53,6 +55,7 @@ impl Fleet {
             pools: PoolRegistry::new(),
             models: Arc::new(ModelIndex::new()),
             scrape: Arc::new(MetricsRegistry::new()),
+            membership: Membership::default(),
         };
         let (coordinator, inbox) = Coordinator::new(
             Handles {
@@ -61,6 +64,7 @@ impl Fleet {
                 metrics: handles.scrape.clone(),
                 prom: Arc::new(FleetMetrics::new(registry)),
                 models: handles.models.clone(),
+                membership: handles.membership.clone(),
             },
             cfg.workers,
         );
