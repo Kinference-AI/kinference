@@ -5,6 +5,8 @@
 //! `kinference_policy::…`. This module holds only the code that talks to the
 //! API server:
 //!
+//! - `gateway_backends`: the `GatewayBackend` watch that fills the config
+//!   stream's store.
 //! - `secrets`: the Secret watch that fills the config stream's store.
 //! - `store`: the reflectors that feed `resolve`, and the published snapshot.
 //! - `worker_sets`: `InferenceWorkerSet` to `PoolSpec`, the watch that
@@ -17,6 +19,7 @@ use kinference_policy::crd::ExtensionReference;
 use serde::Deserialize;
 
 pub mod binding;
+pub mod gateway_backends;
 pub mod secrets;
 pub mod status;
 pub mod store;
