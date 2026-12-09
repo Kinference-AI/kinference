@@ -73,8 +73,8 @@ rules:
   - apiGroups: [""]
     resources: ["services"]
     verbs: ["get", "list", "watch"]
-  # No `gatewaybackends`, on purpose: the caller resolves a provider's
-  # GatewayBackend, so kinference never holds a vendor credential.
+  # No `gatewaybackends` here: the caller resolves a provider's
+  # GatewayBackend. Only the config stream reads them, below.
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -92,9 +92,36 @@ subjects:
     namespace: {{ .Release.Namespace }}
 {{- end }}
 {{- if include "kinference.gatewayEnabled" . }}
+---
+# The GatewayBackend of each provider that the config stream sends.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kinference.fullname" . }}-gatewaybackend-reader
+  labels:
+    {{- include "kinference.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["gateway.linkerd.io"]
+    resources: ["gatewaybackends"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kinference.fullname" . }}-gatewaybackend-reader
+  labels:
+    {{- include "kinference.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kinference.fullname" . }}-gatewaybackend-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kinference.fullname" . }}
+    namespace: {{ .Release.Namespace }}
 {{- range $ns := dig "gateway" "secret_namespaces" (list) .Values.config }}
 ---
-# The certificate Secrets that a config stream listener names.
+# The Secrets that a config stream listener or a GatewayBackend names.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
