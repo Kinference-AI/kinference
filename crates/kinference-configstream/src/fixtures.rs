@@ -1,11 +1,13 @@
-//! Policy snapshots and Secrets for tests.
+//! Policy snapshots, `GatewayBackend` objects and Secrets for tests.
 
 use std::sync::Arc;
 
 use k8s_openapi::ByteString;
 use k8s_openapi::api::core::v1::Secret;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use kinference_policy::crd::{InferencePool, InferenceWorkerSet};
+use kinference_policy::crd::{
+    GatewayBackend, InferencePool, InferenceProvider, InferenceWorkerSet,
+};
 use kinference_policy::resolve::{PolicyIndex, PoolIndex, RejectionIndex, resolve};
 use kinference_policy::{PoolId, PoolKey};
 
@@ -26,11 +28,65 @@ pub(crate) fn secret(ns: &str, name: &str, data: &[(&str, &[u8])]) -> Arc<Secret
     })
 }
 
+/// A `GatewayBackend` with `spec`.
+pub(crate) fn gateway_backend(
+    ns: &str,
+    name: &str,
+    spec: serde_json::Value,
+) -> Arc<GatewayBackend> {
+    Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": "gateway.linkerd.io/v1alpha1",
+            "kind": "GatewayBackend",
+            "metadata": {"name": name, "namespace": ns},
+            "spec": spec,
+        }))
+        .expect("a valid GatewayBackend"),
+    )
+}
+
+/// An `InferenceProvider` that names the `GatewayBackend` `backend` of its
+/// namespace.
+pub(crate) fn provider(ns: &str, name: &str, backend: &str) -> Arc<InferenceProvider> {
+    Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": "kinference.buoyant.io/v1alpha1",
+            "kind": "InferenceProvider",
+            "metadata": {"name": name, "namespace": ns},
+            "spec": {
+                "backendRef": {"name": backend},
+                "api": "OpenAI",
+                "models": [{"name": "gpt-4o"}],
+            },
+        }))
+        .expect("a valid InferenceProvider"),
+    )
+}
+
 /// An `InferencePool` that lists the named worker sets of its namespace.
 pub(crate) fn pool(ns: &str, name: &str, worker_sets: &[&str]) -> Arc<InferencePool> {
-    let destinations: Vec<serde_json::Value> = worker_sets
+    pool_with(ns, name, worker_sets, &[])
+}
+
+/// An `InferencePool` that lists the named worker sets and providers of its
+/// namespace.
+pub(crate) fn pool_with(
+    ns: &str,
+    name: &str,
+    worker_sets: &[&str],
+    providers: &[&str],
+) -> Arc<InferencePool> {
+    let kinds = [
+        ("InferenceWorkerSet", worker_sets),
+        ("InferenceProvider", providers),
+    ];
+    let destinations: Vec<serde_json::Value> = kinds
         .iter()
-        .map(|ws| serde_json::json!({"kind": "InferenceWorkerSet", "name": ws}))
+        .flat_map(|(kind, names)| {
+            names
+                .iter()
+                .map(move |name| serde_json::json!({"kind": kind, "name": name}))
+        })
         .collect();
     Arc::new(
         serde_json::from_value(serde_json::json!({
@@ -65,6 +121,15 @@ pub(crate) fn index(
     pools: &[Arc<InferencePool>],
     worker_sets: &[(Arc<InferenceWorkerSet>, Option<PoolId>)],
 ) -> PolicyIndex {
+    index_with(pools, worker_sets, &[])
+}
+
+/// The listed snapshot of `pools` over `worker_sets` and `providers`.
+pub(crate) fn index_with(
+    pools: &[Arc<InferencePool>],
+    worker_sets: &[(Arc<InferenceWorkerSet>, Option<PoolId>)],
+    providers: &[Arc<InferenceProvider>],
+) -> PolicyIndex {
     let sets: Vec<Arc<InferenceWorkerSet>> = worker_sets.iter().map(|(s, _)| s.clone()).collect();
     let by_key: PoolIndex = worker_sets
         .iter()
@@ -81,7 +146,7 @@ pub(crate) fn index(
         pools,
         &[],
         &sets,
-        &[],
+        providers,
         &[],
         &[],
         &by_key,

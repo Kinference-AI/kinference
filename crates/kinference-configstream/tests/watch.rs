@@ -10,6 +10,7 @@ use kinference_configstream::config::GatewayConfig;
 use kinference_configstream::server::{Listener, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
 use kinference_configstream::translate::{Workers, translate};
+use kinference_policy::gateway_backends::GatewayBackendIndex;
 use kinference_policy::resolve::PolicyIndex;
 use kinference_policy::secrets::SecretIndex;
 use tokio_util::sync::CancellationToken;
@@ -88,6 +89,7 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
             &cfg,
             &PolicyIndex::listed_empty(),
             &Workers::default(),
+            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
         .expect("translates"),

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use gateway_state::SecretKey;
 use kinference_fleet::pool::{PoolMap, PoolRegistry};
 use kinference_fleet::workers::Membership;
+use kinference_policy::gateway_backends::GatewayBackendIndex;
 use kinference_policy::resolve::{PolicyIndex, ResolvedPool, UnresolvedReason};
 use kinference_policy::secrets::SecretStore;
 use kinference_policy::store::PolicyStore;
@@ -61,7 +62,13 @@ async fn run(
         let pools = handles.pools.snapshot();
         let secrets = handles.secrets.snapshot();
         if synced || (secrets.listed() && listed(&cfg, &policy, &pools)) {
-            let Ok(world) = translate(&cfg, &policy, &workers(&pools), &secrets) else {
+            let Ok(world) = translate(
+                &cfg,
+                &policy,
+                &workers(&pools),
+                &GatewayBackendIndex::listed_empty(),
+                &secrets,
+            ) else {
                 unreachable!("validate checked the gateway names");
             };
             state.publish(&world);

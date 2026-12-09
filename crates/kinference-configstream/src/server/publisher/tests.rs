@@ -293,6 +293,7 @@ fn missing_certificates_names_each_ref_without_a_secret_on_the_stream() {
             &cfg,
             &PolicyIndex::listed_empty(),
             &Workers::default(),
+            &GatewayBackendIndex::listed_empty(),
             secrets,
         )
         .unwrap()
