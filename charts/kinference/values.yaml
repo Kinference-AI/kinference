@@ -73,6 +73,29 @@ extension:
   # Interactive (default) | Batch | Deferrable.
   qos: ""
 
+# One gatewayd next to kinference, from the same image. Needs
+# `config.gateway.enabled`.
+gatewayd:
+  enabled: false
+  # The `config.gateway.gateways` entry to serve, as <namespace>/<name>.
+  # The Service exposes that entry's listener ports. gatewayd runs as a
+  # non-root user, so keep each port above 1023.
+  clientId: ""
+  adminPort: 9002
+  # RUST_LOG.
+  logLevel: info
+  # text or json.
+  logFormat: text
+  service:
+    type: ClusterIP
+  resources:
+    requests:
+      cpu: 100m
+      memory: 64Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+
 # The kinference config (src/config.rs), rendered to JSON. The chart sets
 # listen, admin_listen and policy.backend_binding_extension{,_namespace}.
 # When absent it sets policy.namespace and kubernetes.namespace to the

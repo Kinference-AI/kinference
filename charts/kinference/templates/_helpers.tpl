@@ -105,3 +105,50 @@ true
 true
 {{- end -}}
 {{- end -}}
+
+{{/* Name of the gatewayd Deployment and Service. */}}
+{{- define "kinference.gatewayd.fullname" -}}
+{{- printf "%s-gatewayd" (include "kinference.fullname" . | trunc 54 | trimSuffix "-") -}}
+{{- end -}}
+
+{{/*
+gatewayd selector labels. The name differs from kinference's, so the
+kinference Service and PodMonitor don't select the gatewayd pod.
+*/}}
+{{- define "kinference.gatewayd.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "kinference.name" . }}-gatewayd
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{/* gatewayd common labels. */}}
+{{- define "kinference.gatewayd.labels" -}}
+{{ include "kinference.gatewayd.selectorLabels" . }}
+app.kubernetes.io/version: {{ .Values.image.tag | default .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
+{{- end -}}
+
+{{/*
+The listener ports of the `config.gateway.gateways` entry that
+`gatewayd.clientId` names, as a JSON list without duplicates.
+*/}}
+{{- define "kinference.gatewayd.ports" -}}
+{{- if not (include "kinference.gatewayEnabled" .) -}}
+{{- fail "gatewayd.enabled needs config.gateway.enabled" -}}
+{{- end -}}
+{{- $id := required "gatewayd.enabled needs gatewayd.clientId" .Values.gatewayd.clientId -}}
+{{- $ports := list -}}
+{{- $found := false -}}
+{{- range $gw := dig "gateway" "gateways" (list) .Values.config -}}
+{{- if eq $gw.name $id -}}
+{{- $found = true -}}
+{{- range $l := $gw.listeners -}}
+{{- $ports = append $ports (int $l.port) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not $found -}}
+{{- fail (printf "gatewayd.clientId %q names no entry of config.gateway.gateways" $id) -}}
+{{- end -}}
+{{- $ports | uniq | toJson -}}
+{{- end -}}
