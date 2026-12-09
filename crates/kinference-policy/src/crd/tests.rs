@@ -173,6 +173,67 @@ fn provider_path_is_optional() {
 }
 
 /// Lets tests be written in the CRD's shape without a YAML dependency.
+/// A `GatewayBackend` with every field that the gateway's schema declares.
+#[test]
+fn gateway_backend_parses_each_field() {
+    let spec: GatewayBackendSpec = serde_json::from_value(serde_yaml_lite(
+        r#"{"baseURL":"https://api.example.com/v1",
+            "tls":{"ca":{"name":"roots"},"sni":"example.com","alpn":["h2","http/1.1"],
+                   "insecureSkipVerify":true},
+            "auth":{"type":"OAuth2",
+                    "apiKey":{"secretRef":{"name":"key","key":"token"},
+                              "header":"x-api-key","prefix":""},
+                    "oauth2":{"tokenURL":"https://idp.example.com/token","clientID":"gw",
+                              "clientSecretRef":{"name":"oauth","key":"secret"},
+                              "scopes":["all-apis"],"clientAuthMethod":"ClientSecretPost"}}}"#,
+    ))
+    .unwrap();
+    assert_eq!(spec.base_url.as_deref(), Some("https://api.example.com/v1"));
+    let tls = spec.tls.unwrap();
+    assert_eq!(tls.ca.unwrap().name.as_deref(), Some("roots"));
+    assert_eq!(tls.sni.as_deref(), Some("example.com"));
+    assert_eq!(tls.alpn.unwrap(), ["h2", "http/1.1"]);
+    assert!(tls.insecure_skip_verify);
+    let auth = spec.auth.unwrap();
+    assert_eq!(auth.r#type.as_deref(), Some("OAuth2"));
+    let api_key = auth.api_key.unwrap();
+    let secret_ref = api_key.secret_ref.unwrap();
+    assert_eq!(secret_ref.name.as_deref(), Some("key"));
+    assert_eq!(secret_ref.key.as_deref(), Some("token"));
+    assert_eq!(api_key.header.as_deref(), Some("x-api-key"));
+    assert_eq!(api_key.prefix.as_deref(), Some(""));
+    let oauth2 = auth.oauth2.unwrap();
+    assert_eq!(
+        oauth2.token_url.as_deref(),
+        Some("https://idp.example.com/token")
+    );
+    assert_eq!(oauth2.client_id.as_deref(), Some("gw"));
+    assert_eq!(
+        oauth2.client_secret_ref.unwrap().key.as_deref(),
+        Some("secret")
+    );
+    assert_eq!(oauth2.scopes, ["all-apis"]);
+    assert_eq!(
+        oauth2.client_auth_method.as_deref(),
+        Some("ClientSecretPost")
+    );
+}
+
+/// A `GatewayBackend` that breaks the gateway's schema still parses.
+#[test]
+fn a_nonconforming_gateway_backend_parses() {
+    let spec: GatewayBackendSpec = serde_json::from_value(serde_yaml_lite(
+        r#"{"tls":{"alpn":["spdy"]},
+            "auth":{"type":"Kerberos","apiKey":{},"oauth2":{"clientAuthMethod":"Mutual"}}}"#,
+    ))
+    .unwrap();
+    assert!(spec.base_url.is_none());
+    assert_eq!(spec.tls.unwrap().alpn.unwrap(), ["spdy"]);
+    let auth = spec.auth.unwrap();
+    assert_eq!(auth.r#type.as_deref(), Some("Kerberos"));
+    assert!(auth.api_key.unwrap().secret_ref.is_none());
+}
+
 fn serde_yaml_lite(s: &str) -> serde_json::Value {
     serde_json::from_str(s).expect("test fixture is valid JSON")
 }

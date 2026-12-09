@@ -187,8 +187,8 @@ impl ResolvedWorkerSet {
 /// An `InferenceProvider` that resolved far enough to route to.
 ///
 /// That only means the provider is well-formed and permitted to name its
-/// backend. The `GatewayBackend` is never read, so whether it works arrives as
-/// caller feedback.
+/// backend. `resolve` never reads the `GatewayBackend`, so whether it works
+/// arrives as caller feedback.
 #[derive(Debug, Clone)]
 pub struct ResolvedProvider {
     /// The provider's own name; `backend.name` in policy predicates.
