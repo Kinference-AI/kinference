@@ -1,22 +1,30 @@
-//! From the `gateway` section, the policy snapshot, the registered workers
-//! and the watched Secrets to one snapshot for each configured gateway.
-//! Pure: it takes data and returns data.
+//! From the `gateway` section, the policy snapshot, the registered workers,
+//! the watched `GatewayBackend` objects and the watched Secrets to one
+//! snapshot for each configured gateway. Pure: it takes data and returns
+//! data.
 //!
 //! Endpoints and backend references are sorted by name, so that two calls
 //! over the same input give equal snapshots and `diff` sends nothing.
 
-use std::collections::HashMap;
+pub mod dialable;
+
+use std::collections::{BTreeSet, HashMap};
 use std::net::{Ipv4Addr, SocketAddr};
 
 use gateway_cp_proto::v1 as pb;
 use gateway_state::{BackendKey, BindKey, ExtensionKey, ListenerKey, RouteKey, SecretKey};
 use kinference_policy::PoolId;
-use kinference_policy::resolve::{POLICY_GROUP, PolicyIndex, ResolvedPool, ResolvedWorkerSet};
+use kinference_policy::gateway_backends::GatewayBackendIndex;
+use kinference_policy::resolve::{
+    POLICY_GROUP, PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider,
+    ResolvedWorkerSet,
+};
 use kinference_policy::secrets::SecretIndex;
 
 use crate::config::{GatewayConfig, GatewayEntry, ListenerEntry, ListenerTlsEntry};
 use crate::error::Error;
 use crate::snapshot::{GatewayId, Snapshot, parse_gateway_id, split_namespaced};
+use dialable::{credential, dialable};
 
 /// The name of each gateway's selector extension, in the gateway's namespace.
 const SELECTOR_NAME: &str = "kinference-selector";
@@ -49,28 +57,30 @@ pub fn translate(
     cfg: &GatewayConfig,
     policy: &PolicyIndex,
     workers: &Workers,
+    backends: &GatewayBackendIndex,
     secrets: &SecretIndex,
 ) -> Result<HashMap<GatewayId, Snapshot>, Error> {
     cfg.gateways
         .iter()
         .map(|gw| {
             let id = parse_gateway_id(&gw.name)?;
-            let snapshot = gateway_snapshot(&id, gw, cfg, policy, workers, secrets);
+            let snapshot = gateway_snapshot(&id, gw, cfg, policy, workers, backends, secrets);
             Ok((id, snapshot))
         })
         .collect()
 }
 
 /// One bind for each listener port, one listener for each entry, one
-/// secret for each usable Secret that a listener names, the selector
-/// extension, and for each listener whose pool has a worker set, one route
-/// and the backends of the pool.
+/// secret for each usable Secret that a listener or a provider's
+/// `GatewayBackend` names, the selector extension, and for each listener
+/// whose pool has a destination, one route and the backends of the pool.
 fn gateway_snapshot(
     id: &GatewayId,
     gw: &GatewayEntry,
     cfg: &GatewayConfig,
     policy: &PolicyIndex,
     workers: &Workers,
+    backends: &GatewayBackendIndex,
     secrets: &SecretIndex,
 ) -> Snapshot {
     let mut snapshot = Snapshot::default();
@@ -137,7 +147,7 @@ fn gateway_snapshot(
         };
         // A route without a backend reference names no pool, and the
         // selector would then send a pick across every pool.
-        if pool.local_destinations().next().is_none() {
+        if pool.destinations.is_empty() {
             continue;
         }
         for ws in pool.local_destinations() {
@@ -145,6 +155,9 @@ fn gateway_snapshot(
                 .backends
                 .entry(BackendKey::new(backend_name(ws)))
                 .or_insert_with(|| backend(ws, workers));
+        }
+        for p in providers(pool) {
+            insert_provider(&mut snapshot, p, backends, secrets);
         }
         snapshot.routes.insert(
             RouteKey::new(listener_key, route_name(pool)),
@@ -201,6 +214,94 @@ fn backend_name(ws: &ResolvedWorkerSet) -> String {
     format!("workerset/{}/{}", ws.namespace, ws.name)
 }
 
+fn providers(pool: &ResolvedPool) -> impl Iterator<Item = &ResolvedProvider> {
+    pool.destinations
+        .iter()
+        .filter_map(ResolvedDestination::as_provider)
+}
+
+/// The key that the selector joins from a provider pick: the namespace and
+/// the name of the provider's `GatewayBackend`.
+fn provider_key(p: &ResolvedProvider) -> String {
+    format!("{}/{}", p.backend_ref.namespace, p.backend_ref.name)
+}
+
+/// The dialable backend of `p`'s `GatewayBackend`, and the secrets that the
+/// `GatewayBackend` names. An absent or invalid `GatewayBackend` gives
+/// nothing.
+///
+/// A backend travels without a secret that is absent. gatewayd then fails
+/// the dial until the secret arrives.
+fn insert_provider(
+    snapshot: &mut Snapshot,
+    p: &ResolvedProvider,
+    backends: &GatewayBackendIndex,
+    secrets: &SecretIndex,
+) {
+    let name = provider_key(p);
+    let key = BackendKey::new(&name);
+    if snapshot.backends.contains_key(&key) {
+        return;
+    }
+    let ns = &p.backend_ref.namespace;
+    let Some(object) = backends.get(ns, &p.backend_ref.name) else {
+        return;
+    };
+    let Ok(dialable) = dialable(ns, &object.spec) else {
+        return;
+    };
+    if let Some(ca) = dialable.tls.as_ref().and_then(|tls| tls.ca.as_ref())
+        && let Some(secret) = tls_secret(&ca.namespace, &ca.name, secrets)
+    {
+        snapshot
+            .secrets
+            .insert(SecretKey::new(&ca.namespace, &ca.name), secret);
+    }
+    if let Some((secret, data_key)) = credential(&dialable) {
+        insert_credential(snapshot, secret, data_key, secrets);
+    }
+    snapshot.backends.insert(
+        key,
+        pb::BackendUpsert {
+            name,
+            kind: Some(pb::backend_upsert::Kind::Dialable(dialable)),
+        },
+    );
+}
+
+/// Adds one data key of a Secret to the snapshot's opaque secret. Only the
+/// referenced key travels, and several backends may name several keys of
+/// one Secret, so the keys merge.
+///
+/// A secret has one shape on the stream. A Secret that a listener or a CA
+/// reference also names travels as a certificate, and its credential does
+/// not travel.
+fn insert_credential(
+    snapshot: &mut Snapshot,
+    secret: &pb::SecretKey,
+    data_key: &str,
+    secrets: &SecretIndex,
+) {
+    let Some(value) = secrets
+        .get(&secret.namespace, &secret.name)
+        .and_then(|data| data.get(data_key))
+    else {
+        return;
+    };
+    let entry = snapshot
+        .secrets
+        .entry(SecretKey::new(&secret.namespace, &secret.name))
+        .or_insert_with(|| pb::SecretUpsert {
+            namespace: secret.namespace.clone(),
+            name: secret.name.clone(),
+            r#type: pb::SecretType::Opaque as i32,
+            data: HashMap::new(),
+        });
+    if entry.r#type == pb::SecretType::Opaque as i32 {
+        entry.data.insert(data_key.to_string(), value.to_vec());
+    }
+}
+
 /// A worker set without a registered worker gets a backend with no
 /// endpoints.
 fn backend(ws: &ResolvedWorkerSet, workers: &Workers) -> pb::BackendUpsert {
@@ -225,8 +326,9 @@ fn backend(ws: &ResolvedWorkerSet, workers: &Workers) -> pb::BackendUpsert {
 }
 
 /// The route of one listener: the listener's hostname on each API path, the
-/// selector extension, and every worker set of `pool` with the pool as its
-/// origin.
+/// selector extension, and every destination of `pool` with the pool as its
+/// origin. A provider is listed whether or not its backend travels, and
+/// gatewayd fails a pick of a provider without one.
 fn route(
     id: &GatewayId,
     bind: &str,
@@ -245,10 +347,16 @@ fn route(
             ..Default::default()
         })
         .collect();
-    let mut backend_refs: Vec<pb::BackendRef> = pool
+    // Two providers may name one `GatewayBackend`.
+    let names: BTreeSet<String> = pool
         .local_destinations()
-        .map(|ws| pb::BackendRef {
-            name: backend_name(ws),
+        .map(backend_name)
+        .chain(providers(pool).map(provider_key))
+        .collect();
+    let backend_refs = names
+        .into_iter()
+        .map(|name| pb::BackendRef {
+            name,
             weight: 1,
             origin: Some(pb::BackendOrigin {
                 group: POLICY_GROUP.to_string(),
@@ -258,7 +366,6 @@ fn route(
             }),
         })
         .collect();
-    backend_refs.sort_by(|a, b| a.name.cmp(&b.name));
     pb::HttpRouteUpsert {
         key: Some(pb::RouteKey {
             bind: bind.to_string(),
@@ -285,7 +392,11 @@ mod tests {
 
     use super::*;
     use crate::config::SelectorConfig;
-    use crate::fixtures::{index, pool, secret as k8s_secret, worker_set};
+    use crate::fixtures::{
+        gateway_backend, index, index_with, pool, pool_with, provider, secret as k8s_secret,
+        worker_set,
+    };
+    use kinference_policy::crd::GatewayBackend;
 
     fn listener(name: &str, port: u16, hostname: Option<&str>) -> ListenerEntry {
         ListenerEntry {
@@ -303,6 +414,7 @@ mod tests {
             cfg,
             &PolicyIndex::listed_empty(),
             &Workers::default(),
+            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
     }
@@ -323,6 +435,7 @@ mod tests {
             &cfg(&[("edge/llm", listeners)]),
             &PolicyIndex::listed_empty(),
             &Workers::default(),
+            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::build(secrets),
         )
         .unwrap();
@@ -417,6 +530,7 @@ mod tests {
             )]),
             &policy,
             &Workers::default(),
+            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
         .unwrap();
@@ -492,6 +606,7 @@ mod tests {
             &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
             &policy,
             &Workers::default(),
+            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
         .unwrap();
@@ -525,6 +640,7 @@ mod tests {
             &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
             &policy,
             &workers,
+            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
         .unwrap();
@@ -557,6 +673,7 @@ mod tests {
             )]),
             &policy,
             &Workers::default(),
+            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
         .unwrap();
@@ -566,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pool_that_is_unknown_or_has_no_worker_set_gives_no_route() {
+    fn a_pool_that_is_unknown_or_has_no_destination_gives_no_route() {
         // `prod/chat` lists a worker set that does not exist.
         for policy in [
             PolicyIndex::listed_empty(),
@@ -576,6 +693,7 @@ mod tests {
                 &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
                 &policy,
                 &Workers::default(),
+                &GatewayBackendIndex::listed_empty(),
                 &SecretIndex::listed_empty(),
             )
             .unwrap();
@@ -800,5 +918,306 @@ mod tests {
         assert!(snapshot.secrets.is_empty());
         let l = &snapshot.listeners[&listener_key("edge/llm:8080", "http")];
         assert_eq!(l.tls, None);
+    }
+
+    const API_KEY: &str = "ApiKey";
+
+    /// A `GatewayBackend` at `https://{name}.example.com` that spends the
+    /// data key `key` of the Secret `secret`.
+    fn keyed_backend(name: &str, secret: &str, key: &str) -> Arc<GatewayBackend> {
+        gateway_backend(
+            "prod",
+            name,
+            serde_json::json!({
+                "baseURL": format!("https://{name}.example.com/v1"),
+                "auth": {"type": API_KEY, "apiKey": {"secretRef": {"name": secret, "key": key}}},
+            }),
+        )
+    }
+
+    /// `translate` over one HTTP listener of `edge/llm` whose pool
+    /// `prod/chat` lists the worker set `a` and `providers`. Each provider
+    /// is a `(name, backend)` pair.
+    fn translate_providers(
+        listeners: Vec<ListenerEntry>,
+        providers: &[(&str, &str)],
+        backends: &[Arc<GatewayBackend>],
+        secrets: &[Arc<Secret>],
+    ) -> Snapshot {
+        let names: Vec<&str> = providers.iter().map(|(name, _)| *name).collect();
+        let objects: Vec<_> = providers
+            .iter()
+            .map(|(name, backend)| provider("prod", name, backend))
+            .collect();
+        let policy = index_with(
+            &[pool_with("prod", "chat", &["a"], &names)],
+            &[worker_set("prod", "a", PoolId::from_raw(1))],
+            &objects,
+        );
+        let mut world = translate(
+            &cfg(&[("edge/llm", listeners)]),
+            &policy,
+            &Workers::default(),
+            &GatewayBackendIndex::build(backends),
+            &SecretIndex::build(secrets),
+        )
+        .unwrap();
+        world.remove(&id("edge", "llm")).unwrap()
+    }
+
+    fn http() -> Vec<ListenerEntry> {
+        vec![listener("http", 8080, None)]
+    }
+
+    fn dialable_of<'a>(snapshot: &'a Snapshot, backend: &str) -> &'a pb::Dialable {
+        let upsert = &snapshot.backends[&BackendKey::new(backend)];
+        assert_eq!(upsert.name, backend);
+        let Some(pb::backend_upsert::Kind::Dialable(d)) = &upsert.kind else {
+            panic!("expected a dialable backend: {upsert:?}");
+        };
+        d
+    }
+
+    fn backend_refs(snapshot: &Snapshot) -> Vec<&str> {
+        let route = snapshot.routes.values().next().expect("a route");
+        route.backend_refs.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_provider_gives_a_dialable_backend_under_the_key_of_its_gateway_backend() {
+        let snapshot = translate_providers(
+            http(),
+            &[("gpt", "openai")],
+            &[keyed_backend("openai", "openai-key", "token")],
+            &[k8s_secret("prod", "openai-key", &[("token", b"sk-1")])],
+        );
+
+        let d = dialable_of(&snapshot, "prod/openai");
+        assert_eq!((d.host.as_str(), d.port), ("openai.example.com", 443));
+        assert_eq!(d.path_prefix, "/v1");
+        assert!(d.tls.is_some());
+        assert_eq!(snapshot.backends.len(), 2);
+
+        let route = snapshot.routes.values().next().unwrap();
+        let origin = Some(pb::BackendOrigin {
+            group: "kinference.buoyant.io".to_string(),
+            kind: "InferencePool".to_string(),
+            namespace: "prod".to_string(),
+            name: "chat".to_string(),
+        });
+        assert_eq!(
+            route.backend_refs,
+            [
+                pb::BackendRef {
+                    name: "prod/openai".to_string(),
+                    weight: 1,
+                    origin: origin.clone(),
+                },
+                pb::BackendRef {
+                    name: "workerset/prod/a".to_string(),
+                    weight: 1,
+                    origin,
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn only_the_referenced_key_of_a_credential_secret_travels() {
+        let snapshot = translate_providers(
+            http(),
+            &[("gpt", "openai")],
+            &[keyed_backend("openai", "keys", "token")],
+            &[k8s_secret(
+                "prod",
+                "keys",
+                &[("token", b"sk-1"), ("other", b"sk-2")],
+            )],
+        );
+        assert_eq!(snapshot.secrets.len(), 1);
+        assert_eq!(
+            snapshot.secrets[&SecretKey::new("prod", "keys")],
+            pb::SecretUpsert {
+                namespace: "prod".to_string(),
+                name: "keys".to_string(),
+                r#type: pb::SecretType::Opaque as i32,
+                data: HashMap::from([("token".to_string(), b"sk-1".to_vec())]),
+            },
+        );
+    }
+
+    #[test]
+    fn backends_that_name_two_keys_of_one_secret_share_one_secret() {
+        let snapshot = translate_providers(
+            http(),
+            &[("gpt", "openai"), ("claude", "anthropic")],
+            &[
+                keyed_backend("openai", "keys", "openai"),
+                keyed_backend("anthropic", "keys", "anthropic"),
+            ],
+            &[k8s_secret(
+                "prod",
+                "keys",
+                &[
+                    ("openai", b"sk-1"),
+                    ("anthropic", b"sk-2"),
+                    ("unused", b"x"),
+                ],
+            )],
+        );
+        assert_eq!(snapshot.secrets.len(), 1);
+        assert_eq!(
+            snapshot.secrets[&SecretKey::new("prod", "keys")].data,
+            HashMap::from([
+                ("openai".to_string(), b"sk-1".to_vec()),
+                ("anthropic".to_string(), b"sk-2".to_vec()),
+            ]),
+        );
+    }
+
+    #[test]
+    fn a_backend_travels_without_a_credential_that_is_absent() {
+        for secrets in [
+            vec![],
+            vec![k8s_secret("prod", "openai-key", &[("other", b"sk-1")])],
+        ] {
+            let snapshot = translate_providers(
+                http(),
+                &[("gpt", "openai")],
+                &[keyed_backend("openai", "openai-key", "token")],
+                &secrets,
+            );
+            assert!(snapshot.secrets.is_empty(), "{secrets:?}");
+            assert_eq!(
+                credential(dialable_of(&snapshot, "prod/openai")).unwrap().1,
+                "token"
+            );
+        }
+    }
+
+    #[test]
+    fn the_ca_of_a_gateway_backend_travels_as_a_certificate() {
+        let backend = gateway_backend(
+            "prod",
+            "internal",
+            serde_json::json!({
+                "baseURL": "https://llm.internal",
+                "tls": {"ca": {"name": "roots"}},
+            }),
+        );
+        let snapshot = translate_providers(
+            http(),
+            &[("gpt", "internal")],
+            &[backend],
+            &[k8s_secret("prod", "roots", &[("tls.crt", b"chain")])],
+        );
+        let secret = &snapshot.secrets[&SecretKey::new("prod", "roots")];
+        assert_eq!(secret.r#type, pb::SecretType::Tls as i32);
+        assert_eq!(secret.data["tls.crt"], b"chain");
+        assert_eq!(secret.data["tls.key"], b"");
+    }
+
+    #[test]
+    fn a_secret_named_as_a_certificate_and_as_a_credential_travels_as_a_certificate() {
+        let secrets = [k8s_secret(
+            "prod",
+            "shared",
+            &[
+                ("tls.crt", b"chain"),
+                ("tls.key", b"key"),
+                ("token", b"sk-1"),
+            ],
+        )];
+        let plain = listener("http", 8080, Some("a.example.com"));
+        let tls = tls_listener("https", 443, &["prod/shared"]);
+        // The provider's credential is inserted before and after the
+        // listener's certificate.
+        for listeners in [vec![plain.clone(), tls.clone()], vec![tls, plain]] {
+            let snapshot = translate_providers(
+                listeners,
+                &[("gpt", "openai")],
+                &[keyed_backend("openai", "shared", "token")],
+                &secrets,
+            );
+            let secret = &snapshot.secrets[&SecretKey::new("prod", "shared")];
+            assert_eq!(secret.r#type, pb::SecretType::Tls as i32);
+            assert!(!secret.data.contains_key("token"));
+            assert!(
+                snapshot
+                    .backends
+                    .contains_key(&BackendKey::new("prod/openai"))
+            );
+        }
+    }
+
+    #[test]
+    fn an_absent_or_invalid_gateway_backend_gives_a_reference_and_no_backend() {
+        let invalid = gateway_backend(
+            "prod",
+            "openai",
+            serde_json::json!({"baseURL": "ftp://openai.example.com"}),
+        );
+        for backends in [vec![], vec![invalid]] {
+            let snapshot = translate_providers(http(), &[("gpt", "openai")], &backends, &[]);
+            assert_eq!(backend_refs(&snapshot), ["prod/openai", "workerset/prod/a"]);
+            assert!(
+                !snapshot
+                    .backends
+                    .contains_key(&BackendKey::new("prod/openai"))
+            );
+            assert!(snapshot.secrets.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_pool_with_only_providers_gets_a_route() {
+        let policy = index_with(
+            &[pool_with("prod", "chat", &[], &["gpt"])],
+            &[],
+            &[provider("prod", "gpt", "openai")],
+        );
+        let world = translate(
+            &cfg(&[("edge/llm", http())]),
+            &policy,
+            &Workers::default(),
+            &GatewayBackendIndex::build(&[keyed_backend("openai", "openai-key", "token")]),
+            &SecretIndex::listed_empty(),
+        )
+        .unwrap();
+        let snapshot = &world[&id("edge", "llm")];
+        assert_eq!(backend_refs(snapshot), ["prod/openai"]);
+        assert_eq!(snapshot.backends.len(), 1);
+    }
+
+    #[test]
+    fn providers_that_name_one_gateway_backend_share_its_backend() {
+        let snapshot = translate_providers(
+            http(),
+            &[("gpt", "openai"), ("gpt-mini", "openai")],
+            &[keyed_backend("openai", "openai-key", "token")],
+            &[],
+        );
+        assert_eq!(backend_refs(&snapshot), ["prod/openai", "workerset/prod/a"]);
+        assert_eq!(snapshot.backends.len(), 2);
+    }
+
+    #[test]
+    fn two_calls_over_the_same_providers_give_equal_snapshots() {
+        let call = || {
+            translate_providers(
+                http(),
+                &[("gpt", "openai"), ("claude", "anthropic")],
+                &[
+                    keyed_backend("openai", "keys", "openai"),
+                    keyed_backend("anthropic", "keys", "anthropic"),
+                ],
+                &[k8s_secret(
+                    "prod",
+                    "keys",
+                    &[("openai", b"sk-1"), ("anthropic", b"sk-2")],
+                )],
+            )
+        };
+        assert_eq!(call(), call());
     }
 }

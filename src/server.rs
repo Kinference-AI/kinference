@@ -17,6 +17,7 @@ use crate::{metrics, version};
 use kinference_configstream::server::{self as configstream, PublisherHandles, ServerState};
 use kinference_controller::{self as controller, ControllerHandles};
 use kinference_fleet::Fleet;
+use kinference_policy::gateway_backends::GatewayBackendStore;
 use kinference_policy::provider_health::ProviderHealthStore;
 use kinference_policy::secrets::SecretStore;
 use kinference_policy::store::PolicyStore;
@@ -73,6 +74,7 @@ pub async fn run() -> Result<()> {
     let policy_store = cfg.policy.enabled.then(PolicyStore::new);
     let provider_health = Arc::new(ProviderHealthStore::new());
     let secrets = cfg.gateway.enabled.then(SecretStore::new);
+    let gateway_backends = cfg.gateway.enabled.then(GatewayBackendStore::new);
 
     let kubernetes =
         controller::discovery::factory(cfg.kubernetes.enabled, !cfg.worker_sets.is_empty())
@@ -106,6 +108,7 @@ pub async fn run() -> Result<()> {
             store: policy_store.clone(),
             provider_health,
             secrets: secrets.clone(),
+            gateway_backends: gateway_backends.clone(),
         },
         &registry,
         cancel.clone(),
@@ -128,24 +131,27 @@ pub async fn run() -> Result<()> {
 
     // `validate` requires `policy.enabled` for an enabled section, so the
     // stores exist whenever the listener does.
-    let config_stream = config_stream.zip(policy_store).zip(secrets).map(
-        |(((listener, state), policy), secrets)| {
-            let publisher = configstream::spawn_publisher(
-                cfg.gateway.clone(),
-                PublisherHandles {
-                    policy,
-                    pools: handles.pools.clone(),
-                    membership: handles.membership.clone(),
-                    secrets,
-                },
-                state.clone(),
-                cancel.clone(),
-            );
-            tracing::info!(listen = %cfg.gateway.listen, "config stream ready");
-            let server = configstream::spawn(listener, state, cancel.clone());
-            [publisher, server]
-        },
-    );
+    let stores = policy_store.zip(gateway_backends).zip(secrets);
+    let config_stream =
+        config_stream
+            .zip(stores)
+            .map(|((listener, state), ((policy, backends), secrets))| {
+                let publisher = configstream::spawn_publisher(
+                    cfg.gateway.clone(),
+                    PublisherHandles {
+                        policy,
+                        pools: handles.pools.clone(),
+                        membership: handles.membership.clone(),
+                        backends,
+                        secrets,
+                    },
+                    state.clone(),
+                    cancel.clone(),
+                );
+                tracing::info!(listen = %cfg.gateway.listen, "config stream ready");
+                let server = configstream::spawn(listener, state, cancel.clone());
+                [publisher, server]
+            });
 
     tracing::info!(
         listen = %listen_addr,

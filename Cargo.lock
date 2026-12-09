@@ -2025,6 +2025,7 @@ version = "0.1.0"
 dependencies = [
  "gateway-cp-proto",
  "gateway-state",
+ "http",
  "k8s-openapi",
  "kinference-fleet",
  "kinference-policy",

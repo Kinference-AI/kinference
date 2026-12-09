@@ -268,13 +268,13 @@ pub struct EndpointCounts {
 /// A destination outside the cluster: wire format and model aliasing.
 ///
 /// `baseURL`, credentials and TLS live on the `gateway.linkerd.io`
-/// `GatewayBackend` this points at, which kinference doesn't read or hold RBAC
-/// for; it names the backend in the pick response and the caller resolves it.
+/// `GatewayBackend` this points at. Routing doesn't read that object; it
+/// names the backend in the pick response and the caller resolves it.
 /// Everything inference-specific the caller needs is flattened into
-/// `ProviderTarget`, so the gateway never reads this kind and kinference never
-/// holds a vendor key.
+/// `ProviderTarget`, so the gateway never reads this kind. Only the config
+/// stream reads the `GatewayBackend` and its Secrets.
 ///
-/// So kinference can't tell whether `backendRef` resolves. A dangling ref or a
+/// So routing can't tell whether `backendRef` resolves. A dangling ref or a
 /// missing Secret looks healthy until the caller reports otherwise via
 /// `Abort(BACKEND_UNRESOLVED)`.
 #[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
@@ -1023,6 +1023,117 @@ pub struct BindingObjectReference {
 pub struct BackendBindingStatus {
     #[serde(default)]
     pub conditions: Vec<Condition>,
+}
+
+// ---------------------------------------------------------------------------
+// GatewayBackend (gateway.linkerd.io)
+// ---------------------------------------------------------------------------
+
+/// A destination outside the cluster: the URL, the TLS settings and the
+/// credential. The config stream reads it to send a provider as a dialable
+/// backend.
+///
+/// The schema ships with the gateway, as `BackendBinding`'s does. Enums are
+/// strings here and every field is optional, so one nonconforming object
+/// can't fail the list. `status` is the gateway's and is not read.
+#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[kube(
+    group = "gateway.linkerd.io",
+    version = "v1alpha1",
+    kind = "GatewayBackend",
+    plural = "gatewaybackends",
+    namespaced
+)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayBackendSpec {
+    /// Absolute `http` or `https` URL. The scheme decides TLS and the
+    /// default port, and a path is prepended to the request path.
+    #[serde(default, rename = "baseURL", skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// Settings for the TLS that an `https` URL implies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<GatewayBackendTls>,
+    /// Absent sends no credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<GatewayBackendAuth>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayBackendTls {
+    /// A Secret in the object's namespace whose `tls.crt` is the only trust
+    /// root. Absent uses the platform trust store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca: Option<LocalSecretReference>,
+    /// Absent uses the host of `baseURL`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sni: Option<String>,
+    /// `h2` or `http/1.1`, in preference order. Absent offers both, and an
+    /// empty list offers no ALPN.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpn: Option<Vec<String>>,
+    #[serde(default)]
+    pub insecure_skip_verify: bool,
+}
+
+/// `type` names the scheme, and the field of the same name holds it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayBackendAuth {
+    /// `ApiKey` or `OAuth2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<GatewayBackendApiKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth2: Option<GatewayBackendOAuth2>,
+}
+
+/// A credential that the gateway sends verbatim in one header.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayBackendApiKey {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_ref: Option<SecretKeyReference>,
+    /// Absent sends `Authorization`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    /// Absent sends `Bearer `. An empty string sends the credential bare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+}
+
+/// The OAuth2 client-credentials grant.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayBackendOAuth2 {
+    #[serde(default, rename = "tokenURL", skip_serializing_if = "Option::is_none")]
+    pub token_url: Option<String>,
+    #[serde(default, rename = "clientID", skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret_ref: Option<SecretKeyReference>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    /// `ClientSecretBasic` or `ClientSecretPost`. Absent is Basic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_auth_method: Option<String>,
+}
+
+/// A Secret in the referring object's namespace.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+pub struct LocalSecretReference {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// One data key of a Secret in the referring object's namespace.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+pub struct SecretKeyReference {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 #[cfg(test)]

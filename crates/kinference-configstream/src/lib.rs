@@ -11,8 +11,9 @@
 //! - [`snapshot`][]: `Snapshot`, the resources of one gateway, and `diff`
 //!   between two snapshots.
 //! - [`translate`](mod@translate): the pure function from the config
-//!   section, the policy snapshot, the registered workers and the watched
-//!   Secrets to one snapshot for each configured gateway.
+//!   section, the policy snapshot, the registered workers, the watched
+//!   `GatewayBackend` objects and the watched Secrets to one snapshot for
+//!   each configured gateway.
 
 pub mod config;
 pub mod error;
