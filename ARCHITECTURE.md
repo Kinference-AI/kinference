@@ -90,7 +90,10 @@ compute without a cluster: the predicate grammar, the compile step that
 runs once per `InferencePolicy` revision, the resolution of the resources
 into the snapshot, candidate generation and selection, the explain trace,
 the lint and the manifest checks behind `kinfctl check`. The crate also
-holds the snapshot store that the controller fills and the router reads.
+holds the snapshot store that the controller fills and the router reads,
+and the Secret store that the controller fills and the config stream
+reads. Secret bytes stay out of the snapshot, because the admin API
+serves the snapshot.
 
 **Invariant.** No client, no runtime, no I/O. `resolve` is a pure function
 over the CRD contents, so the router's watcher and `kinfctl` reach the same
@@ -124,7 +127,9 @@ pool's pick lock. Policy ranking holds no pool lock.
 The Kubernetes control plane. The CRD watch that feeds the snapshot, the
 worker-set reconcile that turns `InferenceWorkerSet`s into pools, the
 status and binding writers, leader election over a Lease, and the
-EndpointSlice discovery that the fleet runs.
+EndpointSlice discovery that the fleet runs. When the `gateway` section
+is enabled, the controller also watches Secrets in the namespaces under
+`secret_namespaces` and fills the Secret store.
 
 **Invariants.** It is the one crate that depends on `kube`. Everything that
 talks to the API server goes through `api::ApiServer`, which has a live
@@ -135,15 +140,15 @@ implementation and a recorded one for tests. Only the leader writes.
 The config stream that gatewayd takes its config from. The snapshot of one
 gateway's resources, the difference between two snapshots, the server of
 `ConfigStream.Watch`, and the `gateway` section of the config. `translate`
-turns the section, the policy snapshot and the registered workers into one
-snapshot for each gateway. The publisher runs `translate` again on each
-change of the policy snapshot, of the set of worker sets or of a worker
-registry.
+turns the section, the policy snapshot, the registered workers and the
+watched Secrets into one snapshot for each gateway. The publisher runs
+`translate` again on each change of the policy snapshot, of the set of
+worker sets, of a worker registry or of a watched Secret.
 
 **Invariants.** Only the server crate imports this crate. `tonic` stays in
 the `server` module. `Watch` sends nothing before the publisher's first
-publish, which waits until the policy snapshot and the discovery of every
-configured pool have listed.
+publish, which waits until the policy snapshot, the Secret watches and the
+discovery of every configured pool have listed.
 
 ### `kinference`, the server crate at the top of `src`
 

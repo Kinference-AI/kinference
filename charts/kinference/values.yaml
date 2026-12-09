@@ -161,7 +161,12 @@ config:
   # `selector.service` to this release's Service on `service.grpcPort`.
   gateway:
     enabled: false
+    # The namespaces whose Secrets kinference watches. The chart renders
+    # one Role per namespace, so each namespace must exist.
+    secret_namespaces: []
     # One entry per gatewayd, as `- name: <namespace>/<name>`, with its
     # `listeners`: `name`, `port`, optional `hostname`, and `pool` as
     # `<namespace>/<name>`. A gatewayd names its entry with `--client-id`.
+    # A listener with `tls: {certificate_refs: [<namespace>/<name>]}`
+    # terminates TLS with those `kubernetes.io/tls` Secrets.
     gateways: []
