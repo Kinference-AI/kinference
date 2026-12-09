@@ -1,6 +1,6 @@
 //! The `gateway` section of the config.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::num::NonZeroU16;
 
@@ -21,6 +21,9 @@ pub struct GatewayConfig {
     pub listen: SocketAddr,
     #[serde(default)]
     pub selector: SelectorConfig,
+    /// The namespaces whose Secrets Kinference watches.
+    #[serde(default)]
+    pub secret_namespaces: Vec<String>,
     #[serde(default)]
     pub gateways: Vec<GatewayEntry>,
 }
@@ -55,7 +58,8 @@ pub struct ListenerEntry {
     /// Absent: the listener matches every hostname on its port.
     #[serde(default)]
     pub hostname: Option<String>,
-    /// Rejected by `validate` until the stream sends certificate Secrets.
+    /// Present: gatewayd terminates TLS on the listener. Listeners of one
+    /// gateway that share a port agree on it.
     #[serde(default)]
     pub tls: Option<ListenerTlsEntry>,
     /// `{namespace}/{name}` of the `InferencePool` that the listener serves.
@@ -65,7 +69,8 @@ pub struct ListenerEntry {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListenerTlsEntry {
-    /// Each `{namespace}/{name}` of a Secret.
+    /// Each `{namespace}/{name}` of a `kubernetes.io/tls` Secret, in a
+    /// namespace under `secret_namespaces`. At least one.
     #[serde(default)]
     pub certificate_refs: Vec<String>,
 }
@@ -76,17 +81,24 @@ impl Default for GatewayConfig {
             enabled: false,
             listen: default_listen(),
             selector: SelectorConfig::default(),
+            secret_namespaces: Vec::new(),
             gateways: Vec::new(),
         }
     }
 }
 
 impl GatewayConfig {
-    /// Checks the selector, the gateways and their listeners. The caller
-    /// runs it only for an enabled section.
+    /// Checks the selector, the Secret namespaces, the gateways and their
+    /// listeners. The caller runs it only for an enabled section.
     pub fn validate(&self) -> Result<(), Error> {
         if self.selector.service.trim().is_empty() {
             return Err(Error::SelectorService);
+        }
+        let mut namespaces = HashSet::new();
+        for ns in &self.secret_namespaces {
+            if ns.is_empty() || !namespaces.insert(ns.as_str()) {
+                return Err(Error::SecretNamespace(ns.clone()));
+            }
         }
         let mut gateways = HashSet::new();
         for gw in &self.gateways {
@@ -94,15 +106,18 @@ impl GatewayConfig {
             if !gateways.insert(id) {
                 return Err(Error::DuplicateGateway(gw.name.clone()));
             }
-            gw.validate()?;
+            gw.validate(&namespaces)?;
         }
         Ok(())
     }
 }
 
 impl GatewayEntry {
-    fn validate(&self) -> Result<(), Error> {
+    fn validate(&self, secret_namespaces: &HashSet<&str>) -> Result<(), Error> {
         let mut names = HashSet::new();
+        // Whether the listeners of each port terminate TLS. One port is one
+        // bind, and gatewayd gives a bind one protocol.
+        let mut tls_ports: HashMap<NonZeroU16, bool> = HashMap::new();
         // `None` is the listener without a hostname. Lowercase, because
         // gatewayd compares hostnames without regard to case.
         let mut hostnames: HashSet<(NonZeroU16, Option<String>)> = HashSet::new();
@@ -121,8 +136,27 @@ impl GatewayEntry {
             if !hostnames.insert((l.port, hostname)) {
                 return Err(Error::HostnameConflict(at()));
             }
-            if l.tls.is_some() {
-                return Err(Error::TlsUnsupported(at()));
+            if let Some(tls) = &l.tls {
+                if tls.certificate_refs.is_empty() {
+                    return Err(Error::CertificateRefs(at()));
+                }
+                for reference in &tls.certificate_refs {
+                    let Some((namespace, _)) = split_namespaced(reference) else {
+                        return Err(Error::CertificateRef {
+                            at: at(),
+                            reference: reference.clone(),
+                        });
+                    };
+                    if !secret_namespaces.contains(namespace) {
+                        return Err(Error::UnlistedSecretNamespace {
+                            at: at(),
+                            namespace: namespace.to_string(),
+                        });
+                    }
+                }
+            }
+            if *tls_ports.entry(l.port).or_insert(l.tls.is_some()) != l.tls.is_some() {
+                return Err(Error::ProtocolConflict(at()));
             }
             if split_namespaced(&l.pool).is_none() {
                 return Err(Error::PoolName {

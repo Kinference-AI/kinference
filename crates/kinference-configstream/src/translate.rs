@@ -1,6 +1,6 @@
-//! From the `gateway` section, the policy snapshot and the registered
-//! workers to one snapshot for each configured gateway. Pure: it takes data
-//! and returns data.
+//! From the `gateway` section, the policy snapshot, the registered workers
+//! and the watched Secrets to one snapshot for each configured gateway.
+//! Pure: it takes data and returns data.
 //!
 //! Endpoints and backend references are sorted by name, so that two calls
 //! over the same input give equal snapshots and `diff` sends nothing.
@@ -9,11 +9,12 @@ use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{BackendKey, BindKey, ExtensionKey, ListenerKey, RouteKey};
+use gateway_state::{BackendKey, BindKey, ExtensionKey, ListenerKey, RouteKey, SecretKey};
 use kinference_policy::PoolId;
 use kinference_policy::resolve::{POLICY_GROUP, PolicyIndex, ResolvedPool, ResolvedWorkerSet};
+use kinference_policy::secrets::SecretIndex;
 
-use crate::config::{GatewayConfig, GatewayEntry, ListenerEntry};
+use crate::config::{GatewayConfig, GatewayEntry, ListenerEntry, ListenerTlsEntry};
 use crate::error::Error;
 use crate::snapshot::{GatewayId, Snapshot, parse_gateway_id, split_namespaced};
 
@@ -29,6 +30,9 @@ const API_PATHS: [&str; 3] = [
     "/v1/messages",
     "/v1/messages/count_tokens",
 ];
+/// The data keys of a `kubernetes.io/tls` Secret.
+const TLS_CERT_KEY: &str = "tls.crt";
+const TLS_KEY_KEY: &str = "tls.key";
 
 /// One registered worker, at the address that a pick names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,26 +49,29 @@ pub fn translate(
     cfg: &GatewayConfig,
     policy: &PolicyIndex,
     workers: &Workers,
+    secrets: &SecretIndex,
 ) -> Result<HashMap<GatewayId, Snapshot>, Error> {
     cfg.gateways
         .iter()
         .map(|gw| {
             let id = parse_gateway_id(&gw.name)?;
-            let snapshot = gateway_snapshot(&id, gw, cfg, policy, workers);
+            let snapshot = gateway_snapshot(&id, gw, cfg, policy, workers, secrets);
             Ok((id, snapshot))
         })
         .collect()
 }
 
-/// One bind for each listener port, one listener for each entry, the
-/// selector extension, and for each listener whose pool has a worker set,
-/// one route and the backends of the pool.
+/// One bind for each listener port, one listener for each entry, one
+/// secret for each usable Secret that a listener names, the selector
+/// extension, and for each listener whose pool has a worker set, one route
+/// and the backends of the pool.
 fn gateway_snapshot(
     id: &GatewayId,
     gw: &GatewayEntry,
     cfg: &GatewayConfig,
     policy: &PolicyIndex,
     workers: &Workers,
+    secrets: &SecretIndex,
 ) -> Snapshot {
     let mut snapshot = Snapshot::default();
     snapshot.extensions.insert(
@@ -82,6 +89,12 @@ fn gateway_snapshot(
     for l in &gw.listeners {
         let port = l.port.get();
         let bind = bind_name(id, port);
+        // gatewayd rejects a listener whose kind contradicts its bind.
+        // `validate` keeps the listeners of one port on one protocol.
+        let bind_protocol = match l.tls {
+            Some(_) => pb::BindProtocol::Tls,
+            None => pb::BindProtocol::Http,
+        };
         snapshot
             .binds
             .entry(BindKey::new(&bind))
@@ -89,8 +102,13 @@ fn gateway_snapshot(
                 name: bind.clone(),
                 address: Ipv4Addr::UNSPECIFIED.to_string(),
                 port: u32::from(port),
-                bind_protocol: pb::BindProtocol::Http as i32,
+                bind_protocol: bind_protocol as i32,
             });
+        for (ns, name) in l.tls.iter().flat_map(certificate_refs) {
+            if let Some(secret) = tls_secret(ns, name, secrets) {
+                snapshot.secrets.insert(SecretKey::new(ns, name), secret);
+            }
+        }
         let listener_key = ListenerKey::new(BindKey::new(&bind), &l.name);
         snapshot.listeners.insert(
             listener_key.clone(),
@@ -101,7 +119,15 @@ fn gateway_snapshot(
                 }),
                 hostname: l.hostname.clone().unwrap_or_default(),
                 has_hostname: l.hostname.is_some(),
-                tls: None,
+                tls: l.tls.as_ref().map(|tls| pb::ListenerTls {
+                    mode: pb::TlsMode::Terminate as i32,
+                    certificate_refs: certificate_refs(tls)
+                        .map(|(ns, name)| pb::SecretKey {
+                            namespace: ns.to_string(),
+                            name: name.to_string(),
+                        })
+                        .collect(),
+                }),
             },
         );
 
@@ -126,6 +152,37 @@ fn gateway_snapshot(
         );
     }
     snapshot
+}
+
+/// The `(namespace, name)` of each certificate Secret, in config order.
+fn certificate_refs(tls: &ListenerTlsEntry) -> impl Iterator<Item = (&str, &str)> {
+    tls.certificate_refs
+        .iter()
+        .filter_map(|r| split_namespaced(r))
+}
+
+/// The secret of one certificate Secret, with `tls.crt` and `tls.key` only.
+/// A Secret without `tls.key` travels with an empty key, and gatewayd then
+/// holds its listener inactive.
+///
+/// `None` for an absent Secret and for one without a UTF-8 chain. gatewayd
+/// rejects the whole update that holds such a secret, and it holds a
+/// listener inactive until the listener's secret arrives.
+fn tls_secret(ns: &str, name: &str, secrets: &SecretIndex) -> Option<pb::SecretUpsert> {
+    let data = secrets.get(ns, name)?;
+    let cert = data.get(TLS_CERT_KEY).filter(|cert| !cert.is_empty())?;
+    let key = data.get(TLS_KEY_KEY).unwrap_or_default();
+    std::str::from_utf8(cert).ok()?;
+    std::str::from_utf8(key).ok()?;
+    Some(pb::SecretUpsert {
+        namespace: ns.to_string(),
+        name: name.to_string(),
+        r#type: pb::SecretType::Tls as i32,
+        data: HashMap::from([
+            (TLS_CERT_KEY.to_string(), cert.to_vec()),
+            (TLS_KEY_KEY.to_string(), key.to_vec()),
+        ]),
+    })
 }
 
 /// The colon keeps a bind name apart from a listener that is named after
@@ -222,10 +279,13 @@ fn route(
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU16;
+    use std::sync::Arc;
+
+    use k8s_openapi::api::core::v1::Secret;
 
     use super::*;
     use crate::config::SelectorConfig;
-    use crate::fixtures::{index, pool, worker_set};
+    use crate::fixtures::{index, pool, secret as k8s_secret, worker_set};
 
     fn listener(name: &str, port: u16, hostname: Option<&str>) -> ListenerEntry {
         ListenerEntry {
@@ -239,7 +299,34 @@ mod tests {
 
     /// `translate` over an empty policy snapshot and no workers.
     fn translate_cfg(cfg: &GatewayConfig) -> Result<HashMap<GatewayId, Snapshot>, Error> {
-        translate(cfg, &PolicyIndex::listed_empty(), &Workers::default())
+        translate(
+            cfg,
+            &PolicyIndex::listed_empty(),
+            &Workers::default(),
+            &SecretIndex::listed_empty(),
+        )
+    }
+
+    fn tls_listener(name: &str, port: u16, refs: &[&str]) -> ListenerEntry {
+        ListenerEntry {
+            tls: Some(ListenerTlsEntry {
+                certificate_refs: refs.iter().map(|r| (*r).to_string()).collect(),
+            }),
+            ..listener(name, port, Some("llm.example.com"))
+        }
+    }
+
+    /// `translate` over one gateway, `edge/llm`, an empty policy snapshot
+    /// and `secrets`.
+    fn translate_tls(listeners: Vec<ListenerEntry>, secrets: &[Arc<Secret>]) -> Snapshot {
+        let mut world = translate(
+            &cfg(&[("edge/llm", listeners)]),
+            &PolicyIndex::listed_empty(),
+            &Workers::default(),
+            &SecretIndex::build(secrets),
+        )
+        .unwrap();
+        world.remove(&id("edge", "llm")).unwrap()
     }
 
     fn worker(name: &str, addr: &str) -> Worker {
@@ -330,6 +417,7 @@ mod tests {
             )]),
             &policy,
             &Workers::default(),
+            &SecretIndex::listed_empty(),
         )
         .unwrap();
         let snapshot = &world[&id("edge", "llm")];
@@ -404,6 +492,7 @@ mod tests {
             &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
             &policy,
             &Workers::default(),
+            &SecretIndex::listed_empty(),
         )
         .unwrap();
         let route = world[&id("edge", "llm")].routes.values().next().unwrap();
@@ -436,6 +525,7 @@ mod tests {
             &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
             &policy,
             &workers,
+            &SecretIndex::listed_empty(),
         )
         .unwrap();
         let snapshot = &world[&id("edge", "llm")];
@@ -467,6 +557,7 @@ mod tests {
             )]),
             &policy,
             &Workers::default(),
+            &SecretIndex::listed_empty(),
         )
         .unwrap();
         let snapshot = &world[&id("edge", "llm")];
@@ -485,6 +576,7 @@ mod tests {
                 &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
                 &policy,
                 &Workers::default(),
+                &SecretIndex::listed_empty(),
             )
             .unwrap();
             let snapshot = &world[&id("edge", "llm")];
@@ -592,5 +684,121 @@ mod tests {
                 .binds
                 .contains_key(&BindKey::new("edge/batch:8080"))
         );
+    }
+
+    #[test]
+    fn a_tls_listener_gives_a_tls_bind_a_terminating_listener_and_its_secret() {
+        let snapshot = translate_tls(
+            vec![tls_listener("https", 443, &["edge/llm-cert"])],
+            &[k8s_secret(
+                "edge",
+                "llm-cert",
+                &[
+                    ("tls.crt", b"chain"),
+                    ("tls.key", b"key"),
+                    ("ca.crt", b"ca"),
+                ],
+            )],
+        );
+
+        let bind = &snapshot.binds[&BindKey::new("edge/llm:443")];
+        assert_eq!(bind.bind_protocol, pb::BindProtocol::Tls as i32);
+        let l = &snapshot.listeners[&listener_key("edge/llm:443", "https")];
+        assert_eq!(
+            l.tls,
+            Some(pb::ListenerTls {
+                mode: pb::TlsMode::Terminate as i32,
+                certificate_refs: vec![pb::SecretKey {
+                    namespace: "edge".to_string(),
+                    name: "llm-cert".to_string(),
+                }],
+            }),
+        );
+        assert_eq!(snapshot.secrets.len(), 1);
+        assert_eq!(
+            snapshot.secrets[&SecretKey::new("edge", "llm-cert")],
+            pb::SecretUpsert {
+                namespace: "edge".to_string(),
+                name: "llm-cert".to_string(),
+                r#type: pb::SecretType::Tls as i32,
+                data: HashMap::from([
+                    ("tls.crt".to_string(), b"chain".to_vec()),
+                    ("tls.key".to_string(), b"key".to_vec()),
+                ]),
+            },
+        );
+    }
+
+    #[test]
+    fn certificate_refs_keep_the_order_of_the_config() {
+        let snapshot = translate_tls(vec![tls_listener("https", 443, &["prod/b", "edge/a"])], &[]);
+        let tls = snapshot.listeners[&listener_key("edge/llm:443", "https")]
+            .tls
+            .clone()
+            .unwrap();
+        let refs: Vec<(&str, &str)> = tls
+            .certificate_refs
+            .iter()
+            .map(|r| (r.namespace.as_str(), r.name.as_str()))
+            .collect();
+        assert_eq!(refs, [("prod", "b"), ("edge", "a")]);
+    }
+
+    #[test]
+    fn listeners_that_name_one_secret_share_it() {
+        let snapshot = translate_tls(
+            vec![
+                tls_listener("a", 443, &["edge/llm-cert"]),
+                ListenerEntry {
+                    hostname: Some("b.example.com".to_string()),
+                    ..tls_listener("b", 443, &["edge/llm-cert"])
+                },
+            ],
+            &[k8s_secret("edge", "llm-cert", &[("tls.crt", b"chain")])],
+        );
+        assert_eq!(snapshot.listeners.len(), 2);
+        assert_eq!(snapshot.secrets.len(), 1);
+    }
+
+    #[test]
+    fn a_secret_without_a_key_travels_with_an_empty_key() {
+        let snapshot = translate_tls(
+            vec![tls_listener("https", 443, &["edge/llm-cert"])],
+            &[k8s_secret("edge", "llm-cert", &[("tls.crt", b"chain")])],
+        );
+        let secret = &snapshot.secrets[&SecretKey::new("edge", "llm-cert")];
+        assert_eq!(secret.data["tls.key"], b"");
+    }
+
+    #[test]
+    fn a_secret_that_is_absent_or_has_no_usable_chain_is_not_sent() {
+        for secrets in [
+            vec![],
+            vec![k8s_secret("edge", "llm-cert", &[("tls.key", b"key")])],
+            vec![k8s_secret("edge", "llm-cert", &[("tls.crt", b"")])],
+            vec![k8s_secret("edge", "llm-cert", &[("tls.crt", b"\xff")])],
+            vec![k8s_secret(
+                "edge",
+                "llm-cert",
+                &[("tls.crt", b"chain"), ("tls.key", b"\xff")],
+            )],
+        ] {
+            let snapshot = translate_tls(
+                vec![tls_listener("https", 443, &["edge/llm-cert"])],
+                &secrets,
+            );
+            assert!(snapshot.secrets.is_empty(), "{secrets:?}");
+            let l = &snapshot.listeners[&listener_key("edge/llm:443", "https")];
+            assert!(l.tls.is_some());
+        }
+    }
+
+    #[test]
+    fn a_secret_that_no_listener_names_is_not_sent() {
+        let secrets = [k8s_secret("edge", "llm-cert", &[("tls.crt", b"chain")])];
+        let snapshot = translate_tls(vec![listener("http", 8080, None)], &secrets);
+        assert!(snapshot.secrets.is_empty());
+        let l = &snapshot.listeners[&listener_key("edge/llm:8080", "http")];
+        assert_eq!(l.tls, None);
     }
 }

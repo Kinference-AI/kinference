@@ -6,13 +6,13 @@
 //! - [`config`][]: `GatewayConfig`, the `gateway` section of the config.
 //! - [`error`][]: the crate's error type.
 //! - [`server`][]: `ServerState`, `spawn`, which serves `Watch`, and
-//!   `spawn_publisher`, which fills the state from the policy snapshot and
-//!   the fleet. The only module that uses `tonic`.
+//!   `spawn_publisher`, which fills the state from the policy snapshot, the
+//!   fleet and the Secret store. The only module that uses `tonic`.
 //! - [`snapshot`][]: `Snapshot`, the resources of one gateway, and `diff`
 //!   between two snapshots.
 //! - [`translate`](mod@translate): the pure function from the config
-//!   section, the policy snapshot and the registered workers to one
-//!   snapshot for each configured gateway.
+//!   section, the policy snapshot, the registered workers and the watched
+//!   Secrets to one snapshot for each configured gateway.
 
 pub mod config;
 pub mod error;

@@ -308,6 +308,7 @@ impl Config {
             policy: self.policy.clone(),
             leader_election: self.leader_election.clone(),
             profiles: self.profiles.clone(),
+            secret_namespaces: self.gateway.secret_namespaces.clone(),
         }
     }
 

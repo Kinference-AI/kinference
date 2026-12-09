@@ -14,7 +14,7 @@
 //! - [`leader`][]: Lease-based leader election.
 //! - [`metrics`][]: `ControllerMetrics`.
 //! - [`policy`][]: the CRD watch that feeds the snapshot, the worker-set
-//!   reconcile, the status writer and the binding writer.
+//!   reconcile, the status writer, the binding writer and the Secret watch.
 //! - [`start`](mod@start): `start` and `Controller`, whose `shutdown` waits
 //!   for the Lease to be vacated.
 //! - `sync`: lock helpers that recover from poisoning.

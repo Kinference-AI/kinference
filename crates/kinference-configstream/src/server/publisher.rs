@@ -1,23 +1,26 @@
 //! The publisher: builds every gateway's snapshot again on each change of
-//! the policy snapshot, of the set of worker sets or of a worker registry,
-//! and publishes it.
+//! the policy snapshot, of the set of worker sets, of a worker registry or
+//! of a watched Secret, and publishes it.
 //!
-//! The first publish waits until the policy snapshot is listed and
-//! discovery has listed the workers of every configured pool. After that,
-//! every change publishes at once.
+//! The first publish waits until the policy snapshot and the Secrets are
+//! listed and discovery has listed the workers of every configured pool.
+//! After that, every change publishes at once.
 
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use gateway_state::SecretKey;
 use kinference_fleet::pool::{PoolMap, PoolRegistry};
 use kinference_fleet::workers::Membership;
 use kinference_policy::resolve::{PolicyIndex, ResolvedPool, UnresolvedReason};
+use kinference_policy::secrets::SecretStore;
 use kinference_policy::store::PolicyStore;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::ServerState;
 use crate::config::GatewayConfig;
-use crate::snapshot::split_namespaced;
+use crate::snapshot::{GatewayId, Snapshot, parse_gateway_id, split_namespaced};
 use crate::translate::{Worker, Workers, translate};
 
 /// What the publisher reads, built by the server.
@@ -25,6 +28,7 @@ pub struct PublisherHandles {
     pub policy: Arc<PolicyStore>,
     pub pools: Arc<PoolRegistry>,
     pub membership: Membership,
+    pub secrets: Arc<SecretStore>,
 }
 
 /// Publishes to `state` until `cancel` fires. `cfg` must have passed
@@ -49,15 +53,31 @@ async fn run(
     let mut policy_changed = handles.policy.subscribe();
     let mut pools_changed = handles.pools.subscribe();
     let mut workers_changed = handles.membership.subscribe();
+    let mut secrets_changed = handles.secrets.subscribe();
     let mut synced = false;
+    let mut missing = BTreeSet::new();
     loop {
         let policy = handles.policy.snapshot();
         let pools = handles.pools.snapshot();
-        if synced || listed(&cfg, &policy, &pools) {
-            let Ok(world) = translate(&cfg, &policy, &workers(&pools)) else {
+        let secrets = handles.secrets.snapshot();
+        if synced || (secrets.listed() && listed(&cfg, &policy, &pools)) {
+            let Ok(world) = translate(&cfg, &policy, &workers(&pools), &secrets) else {
                 unreachable!("validate checked the gateway names");
             };
             state.publish(&world);
+            // gatewayd holds a listener inactive until its secrets arrive,
+            // and tells Kinference nothing. Logged once for each change of
+            // the set.
+            let now_missing = missing_certificates(&cfg, &world);
+            if now_missing != missing {
+                if !now_missing.is_empty() {
+                    tracing::warn!(
+                        secrets = ?now_missing,
+                        "certificate secrets missing or unusable"
+                    );
+                }
+                missing = now_missing;
+            }
             if !std::mem::replace(&mut synced, true) {
                 tracing::info!(gateways = world.len(), "config stream synced");
             }
@@ -68,6 +88,7 @@ async fn run(
             _ = policy_changed.changed() => {}
             _ = pools_changed.changed() => {}
             _ = workers_changed.changed() => {}
+            _ = secrets_changed.changed() => {}
         }
     }
 }
@@ -90,6 +111,34 @@ fn listed(cfg: &GatewayConfig, policy: &PolicyIndex, pools: &PoolMap) -> bool {
                         .is_some_and(|p| p.registry.is_listed())
                 })
         })
+}
+
+/// Each `{namespace}/{name}` certificate ref of `cfg` that `world` holds no
+/// secret for.
+fn missing_certificates(
+    cfg: &GatewayConfig,
+    world: &HashMap<GatewayId, Snapshot>,
+) -> BTreeSet<String> {
+    let mut missing = BTreeSet::new();
+    for gw in &cfg.gateways {
+        let snapshot = parse_gateway_id(&gw.name)
+            .ok()
+            .and_then(|id| world.get(&id));
+        let refs = gw
+            .listeners
+            .iter()
+            .filter_map(|l| l.tls.as_ref())
+            .flat_map(|tls| &tls.certificate_refs);
+        for r in refs {
+            let sent = split_namespaced(r).is_some_and(|(ns, name)| {
+                snapshot.is_some_and(|s| s.secrets.contains_key(&SecretKey::new(ns, name)))
+            });
+            if !sent {
+                missing.insert(r.clone());
+            }
+        }
+    }
+    missing
 }
 
 /// The pools of the configured listeners that `policy` holds.

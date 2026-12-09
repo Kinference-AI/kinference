@@ -11,6 +11,7 @@ use kinference_configstream::server::{Listener, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
 use kinference_configstream::translate::{Workers, translate};
 use kinference_policy::resolve::PolicyIndex;
+use kinference_policy::secrets::SecretIndex;
 use tokio_util::sync::CancellationToken;
 
 fn hello(client_id: &str) -> pb::ConfigRequest {
@@ -83,7 +84,13 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
     cfg.validate().expect("valid");
     let state = Arc::new(ServerState::new());
     state.publish(
-        &translate(&cfg, &PolicyIndex::listed_empty(), &Workers::default()).expect("translates"),
+        &translate(
+            &cfg,
+            &PolicyIndex::listed_empty(),
+            &Workers::default(),
+            &SecretIndex::listed_empty(),
+        )
+        .expect("translates"),
     );
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr = listener.local_addr().unwrap();

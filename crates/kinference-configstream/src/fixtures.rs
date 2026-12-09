@@ -1,10 +1,30 @@
-//! Policy snapshots for tests, resolved from CRD objects.
+//! Policy snapshots and Secrets for tests.
 
 use std::sync::Arc;
 
+use k8s_openapi::ByteString;
+use k8s_openapi::api::core::v1::Secret;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kinference_policy::crd::{InferencePool, InferenceWorkerSet};
 use kinference_policy::resolve::{PolicyIndex, PoolIndex, RejectionIndex, resolve};
 use kinference_policy::{PoolId, PoolKey};
+
+/// A Secret with `data`.
+pub(crate) fn secret(ns: &str, name: &str, data: &[(&str, &[u8])]) -> Arc<Secret> {
+    Arc::new(Secret {
+        metadata: ObjectMeta {
+            namespace: Some(ns.to_string()),
+            name: Some(name.to_string()),
+            ..Default::default()
+        },
+        data: Some(
+            data.iter()
+                .map(|(k, v)| ((*k).to_string(), ByteString(v.to_vec())))
+                .collect(),
+        ),
+        ..Default::default()
+    })
+}
 
 /// An `InferencePool` that lists the named worker sets of its namespace.
 pub(crate) fn pool(ns: &str, name: &str, worker_sets: &[&str]) -> Arc<InferencePool> {

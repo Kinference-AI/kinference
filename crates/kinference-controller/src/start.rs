@@ -7,6 +7,7 @@ use kinference_fleet::pool::{PoolManager, PoolRegistry};
 use kinference_fleet::profile::ProfileConfig;
 use kinference_fleet::scrape::MetricsRegistry;
 use kinference_policy::provider_health::ProviderHealthStore;
+use kinference_policy::secrets::{SecretIndex, SecretStore};
 use kinference_policy::store::PolicyStore;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -18,6 +19,7 @@ use super::leader::{self, LeaderElectionConfig};
 use super::metrics::ControllerMetrics;
 use super::policy::PolicyConfig;
 use super::policy::binding::BindingWriter;
+use super::policy::secrets::SecretWatcher;
 use super::policy::status::{StatusHandles, StatusWriter};
 use super::policy::store::PolicyWatcher;
 use super::policy::worker_sets::{KubernetesConfig, RejectionStore, WorkerSetWatcher};
@@ -28,6 +30,9 @@ pub struct ControllerConfig {
     pub policy: PolicyConfig,
     pub leader_election: LeaderElectionConfig,
     pub profiles: Vec<ProfileConfig>,
+    /// The namespaces whose Secrets the control plane watches, when
+    /// `ControllerHandles::secrets` is set.
+    pub secret_namespaces: Vec<String>,
 }
 
 /// What the control plane drives and reads, built by the server.
@@ -40,6 +45,8 @@ pub struct ControllerHandles {
     /// `None` when policy is off: no CRD watch, no writers, no election.
     pub store: Option<Arc<PolicyStore>>,
     pub provider_health: Arc<ProviderHealthStore>,
+    /// `None` when the config stream is off: no Secret watch.
+    pub secrets: Option<Arc<SecretStore>>,
 }
 
 /// The running control plane. `cancel` stops it; `shutdown` then waits for
@@ -69,9 +76,10 @@ impl Controller {
 }
 
 /// Connect to the API server when `kubernetes.enabled` or policy is on, then
-/// start what runs: the worker-set watch or the reap sweep, and with policy
-/// on the CRD watch, the elector, the status and binding writers. Registers
-/// the controller's metric families in `registry`.
+/// start what runs: the worker-set watch or the reap sweep, with a Secret
+/// store the Secret watch, and with policy on the CRD watch, the elector,
+/// the status and binding writers. Registers the controller's metric
+/// families in `registry`.
 pub async fn start(
     cfg: ControllerConfig,
     handles: ControllerHandles,
@@ -84,6 +92,7 @@ pub async fn start(
         scrape,
         store,
         provider_health,
+        secrets,
     } = handles;
     let prom = Arc::new(ControllerMetrics::new(registry));
     let api = if cfg.kubernetes.enabled || store.is_some() {
@@ -122,6 +131,16 @@ pub async fn start(
                     }
                 }
             });
+        }
+    }
+
+    if let (Some(secrets), Some(api)) = (secrets, api.clone()) {
+        if cfg.secret_namespaces.is_empty() {
+            secrets.publish(Arc::new(SecretIndex::listed_empty()));
+        } else {
+            let watcher = SecretWatcher::new(api, cfg.secret_namespaces.clone(), secrets);
+            let cancel = cancel.clone();
+            tokio::spawn(async move { watcher.run(cancel).await });
         }
     }
 
