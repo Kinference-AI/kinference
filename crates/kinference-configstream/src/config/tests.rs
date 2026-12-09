@@ -23,9 +23,20 @@ fn selector() -> SelectorConfig {
     }
 }
 
+fn tls_listener(name: &str, port: u16, refs: &[&str]) -> ListenerEntry {
+    ListenerEntry {
+        tls: Some(ListenerTlsEntry {
+            certificate_refs: refs.iter().map(|r| (*r).to_string()).collect(),
+        }),
+        ..listener(name, port, Some("llm.example.com"))
+    }
+}
+
+/// Validates `gateways` with `edge` under `secret_namespaces`.
 fn validate(gateways: Vec<GatewayEntry>) -> Result<(), Error> {
     GatewayConfig {
         selector: selector(),
+        secret_namespaces: vec!["edge".to_string()],
         gateways,
         ..GatewayConfig::default()
     }
@@ -182,14 +193,73 @@ fn hostnames_that_differ_only_in_case_conflict() {
 }
 
 #[test]
-fn a_listener_with_tls_is_rejected() {
-    let mut l = listener("https", 443, Some("llm.example.com"));
-    l.tls = Some(ListenerTlsEntry {
-        certificate_refs: vec!["edge/llm-cert".to_string()],
-    });
+fn a_listener_with_tls_is_accepted() {
+    validate(vec![gateway(
+        "edge/llm",
+        vec![
+            tls_listener("https", 443, &["edge/llm-cert", "edge/other-cert"]),
+            listener("http", 8080, Some("llm.example.com")),
+        ],
+    )])
+    .expect("valid");
+}
+
+#[test]
+fn a_tls_without_a_certificate_ref_is_rejected() {
     assert_eq!(
-        validate(vec![gateway("edge/llm", vec![l])]),
-        Err(Error::TlsUnsupported(at("https"))),
+        validate(vec![gateway(
+            "edge/llm",
+            vec![tls_listener("https", 443, &[])],
+        )]),
+        Err(Error::CertificateRefs(at("https"))),
+    );
+}
+
+#[test]
+fn a_malformed_certificate_ref_is_rejected() {
+    for reference in ["llm-cert", "edge/", "/llm-cert"] {
+        assert_eq!(
+            validate(vec![gateway(
+                "edge/llm",
+                vec![tls_listener("https", 443, &[reference])],
+            )]),
+            Err(Error::CertificateRef {
+                at: at("https"),
+                reference: reference.to_string(),
+            }),
+        );
+    }
+}
+
+#[test]
+fn a_certificate_ref_outside_the_secret_namespaces_is_rejected() {
+    assert_eq!(
+        validate(vec![gateway(
+            "edge/llm",
+            vec![tls_listener(
+                "https",
+                443,
+                &["edge/llm-cert", "prod/llm-cert"]
+            )],
+        )]),
+        Err(Error::UnlistedSecretNamespace {
+            at: at("https"),
+            namespace: "prod".to_string(),
+        }),
+    );
+}
+
+#[test]
+fn listeners_on_one_port_that_differ_in_tls_are_rejected() {
+    let cleartext = || listener("http", 443, Some("a.example.com"));
+    let tls = || tls_listener("https", 443, &["edge/llm-cert"]);
+    assert_eq!(
+        validate(vec![gateway("edge/llm", vec![cleartext(), tls()])]),
+        Err(Error::ProtocolConflict(at("https"))),
+    );
+    assert_eq!(
+        validate(vec![gateway("edge/llm", vec![tls(), cleartext()])]),
+        Err(Error::ProtocolConflict(at("http"))),
     );
 }
 

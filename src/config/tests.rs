@@ -257,25 +257,38 @@ fn enabled_gateway_with_listeners_is_accepted() {
     assert_eq!(listener.hostname.as_deref(), Some("llm.example.com"));
 }
 
-#[test]
-fn a_listener_with_tls_fails_validate() {
-    let err = cfg_with_gateway(json!({
+/// A `gateway` section with one `tls` listener, with `namespaces` under
+/// `secret_namespaces`.
+fn cfg_with_tls_listener(namespaces: &[&str]) -> Config {
+    cfg_with_gateway(json!({
         "enabled": true,
         "selector": {"service": "kinference.kinference.svc:50051"},
+        "secret_namespaces": namespaces,
         "gateways": [{
             "name": "edge/llm",
             "listeners": [{
                 "name": "https",
                 "port": 443,
+                "hostname": "llm.example.com",
                 "tls": {"certificate_refs": ["edge/llm-cert"]},
                 "pool": "prod/chat",
             }],
         }],
     }))
-    .validate()
-    .unwrap_err();
+}
+
+#[test]
+fn a_listener_with_tls_is_accepted_and_the_controller_gets_the_namespaces() {
+    let cfg = cfg_with_tls_listener(&["edge", "prod"]);
+    cfg.validate().expect("valid");
+    assert_eq!(cfg.controller().secret_namespaces, ["edge", "prod"]);
+}
+
+#[test]
+fn a_certificate_ref_outside_secret_namespaces_fails_validate() {
+    let err = cfg_with_tls_listener(&["prod"]).validate().unwrap_err();
     let msg = format!("{err:#}");
-    assert!(msg.contains("tls"), "got: {msg}");
+    assert!(msg.contains("secret_namespaces"), "got: {msg}");
 }
 
 #[test]

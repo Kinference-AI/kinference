@@ -24,9 +24,8 @@ fn cfg() -> GatewayConfig {
 }
 
 /// One gateway, `edge/llm`, with a TLS listener that names `edge/llm-cert`.
-/// Not validated.
 fn tls_cfg() -> GatewayConfig {
-    serde_json::from_value(serde_json::json!({
+    let cfg: GatewayConfig = serde_json::from_value(serde_json::json!({
         "selector": {"service": "kinference.kinference.svc:50051"},
         "secret_namespaces": ["edge"],
         "gateways": [{
@@ -39,7 +38,9 @@ fn tls_cfg() -> GatewayConfig {
             }],
         }],
     }))
-    .expect("parses")
+    .expect("parses");
+    cfg.validate().expect("valid");
+    cfg
 }
 
 fn cert(chain: &[u8]) -> SecretIndex {
