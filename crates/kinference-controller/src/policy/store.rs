@@ -217,7 +217,7 @@ impl<A: ApiServer> PolicyWatcher<A> {
 /// below it holds the publish gate.
 const SVC: usize = 6;
 
-enum Step {
+pub(super) enum Step {
     /// This kind just completed its initial list; its store is now whole.
     Listed,
     /// This kind's CRD is not installed. Definitive rather than transient, so it
@@ -230,7 +230,7 @@ enum Step {
 
 /// `failing` is whether this kind's current run of watcher errors has been
 /// logged; an event resets it.
-fn step<T>(
+pub(super) fn step<T>(
     r: Result<Option<watcher::Event<T>>, watcher::Error>,
     kind: &str,
     failing: &mut bool,

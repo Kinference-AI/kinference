@@ -21,6 +21,9 @@ pub struct GatewayConfig {
     pub listen: SocketAddr,
     #[serde(default)]
     pub selector: SelectorConfig,
+    /// The namespaces whose Secrets Kinference watches.
+    #[serde(default)]
+    pub secret_namespaces: Vec<String>,
     #[serde(default)]
     pub gateways: Vec<GatewayEntry>,
 }
@@ -76,17 +79,24 @@ impl Default for GatewayConfig {
             enabled: false,
             listen: default_listen(),
             selector: SelectorConfig::default(),
+            secret_namespaces: Vec::new(),
             gateways: Vec::new(),
         }
     }
 }
 
 impl GatewayConfig {
-    /// Checks the selector, the gateways and their listeners. The caller
-    /// runs it only for an enabled section.
+    /// Checks the selector, the Secret namespaces, the gateways and their
+    /// listeners. The caller runs it only for an enabled section.
     pub fn validate(&self) -> Result<(), Error> {
         if self.selector.service.trim().is_empty() {
             return Err(Error::SelectorService);
+        }
+        let mut namespaces = HashSet::new();
+        for ns in &self.secret_namespaces {
+            if ns.is_empty() || !namespaces.insert(ns.as_str()) {
+                return Err(Error::SecretNamespace(ns.clone()));
+            }
         }
         let mut gateways = HashSet::new();
         for gw in &self.gateways {

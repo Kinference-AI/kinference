@@ -45,6 +45,18 @@ fn an_empty_selector_service_is_rejected() {
     }
 }
 
+#[test]
+fn an_empty_or_repeated_secret_namespace_is_rejected() {
+    for (namespaces, bad) in [(vec!["edge", ""], ""), (vec!["edge", "edge"], "edge")] {
+        let cfg = GatewayConfig {
+            selector: selector(),
+            secret_namespaces: namespaces.into_iter().map(str::to_string).collect(),
+            ..GatewayConfig::default()
+        };
+        assert_eq!(cfg.validate(), Err(Error::SecretNamespace(bad.to_string())),);
+    }
+}
+
 fn at(listener: &str) -> ListenerRef {
     ListenerRef {
         gateway: "edge/llm".to_string(),
