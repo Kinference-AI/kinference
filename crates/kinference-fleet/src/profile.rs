@@ -144,6 +144,23 @@ pub struct PredictorConfig {
     /// rather than to a worker set.
     #[serde(default = "default_expected_overlap_alpha")]
     pub expected_overlap_alpha: f32,
+
+    /// How much of a block that a worker has offloaded to host memory the
+    /// predictor counts as cached, from 0 to 1. A worker reloads an
+    /// offloaded block into GPU memory instead of prefilling the block's
+    /// tokens, and the reload costs time that a block in GPU memory doesn't.
+    /// At 0, the predictor ignores the block. At 1, it counts the block like
+    /// a block in GPU memory.
+    ///
+    /// Only blocks that continue the worker's match in GPU memory count;
+    /// see `WorkerScore::offloaded_blocks`.
+    #[serde(default = "default_host_block_credit")]
+    pub host_block_credit: f32,
+
+    /// The same as `host_block_credit`, for a block that a worker has
+    /// offloaded to disk or to external storage.
+    #[serde(default = "default_disk_block_credit")]
+    pub disk_block_credit: f32,
 }
 
 impl Default for PredictorConfig {
@@ -162,6 +179,8 @@ impl Default for PredictorConfig {
             inflight_concurrent_capacity: default_inflight_concurrent_capacity(),
             forward_pass_ms: default_forward_pass_ms(),
             expected_overlap_alpha: default_expected_overlap_alpha(),
+            host_block_credit: default_host_block_credit(),
+            disk_block_credit: default_disk_block_credit(),
         }
     }
 }
@@ -280,6 +299,14 @@ fn default_q_running_penalty_falloff_qr() -> u32 {
 }
 fn default_expected_overlap_alpha() -> f32 {
     1.0
+}
+/// The weight that Dynamo's router gives a block in host memory.
+fn default_host_block_credit() -> f32 {
+    0.75
+}
+/// The weight that Dynamo's router gives a block on disk.
+fn default_disk_block_credit() -> f32 {
+    0.25
 }
 
 /// Primary tokenization path.

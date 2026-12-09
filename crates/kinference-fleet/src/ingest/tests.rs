@@ -32,6 +32,7 @@ fn worker_context(pool: &Pool, num: u64, prom: &Arc<FleetMetrics>) -> (WorkerCon
         pool_name: pool.name.clone(),
         registry: pool.registry.clone(),
         indexer: pool.indexer.clone(),
+        offload: pool.offload.for_worker(num),
         inflight_prefixes: pool.inflight_prefixes.clone(),
         prom: prom.clone(),
         models: Arc::new(ModelIndex::new()),
@@ -429,6 +430,286 @@ async fn a_removal_without_a_kind_is_applied_after_a_reconnect() {
 
     assert_eq!(matched(&ctx, 0, 16).await, 0);
     assert!(!render(&registry).contains("kinference_kv_events_skipped_total{"));
+}
+
+/// vLLM's name for a worker's CPU memory, in an event's `medium`.
+const CPU: &str = "CPU";
+
+/// `event`, as the worker reports it for the storage tier `medium`.
+fn on(medium: &str, mut event: RawKvEvent) -> RawKvEvent {
+    match &mut event {
+        RawKvEvent::BlockStored { medium: m, .. } | RawKvEvent::BlockRemoved { medium: m, .. } => {
+            *m = Some(medium.to_string());
+        }
+        _ => panic!("the event has no medium"),
+    }
+    event
+}
+
+/// One `BlockStored` event for the blocks `from..to` of the prompt that
+/// starts at token 0, at `block_size`. Block `i` has the engine hash
+/// `100 + i`, as vLLM names one block the same in every storage tier.
+fn stored_range(from: usize, to: usize, block_size: usize) -> RawKvEvent {
+    let hash = |i: usize| BlockHashValue::Unsigned(100 + i as u64);
+    RawKvEvent::BlockStored {
+        block_hashes: (from..to).map(hash).collect(),
+        parent_block_hash: from.checked_sub(1).map(hash),
+        token_ids: prompt(0, to * block_size)[from * block_size..].to_vec(),
+        block_size,
+        medium: None,
+        lora_name: None,
+        block_mm_infos: None,
+        is_eagle: None,
+        group_idx: Some(0),
+        kv_cache_spec_kind: FULL,
+        kv_cache_spec_sliding_window: None,
+        cache_namespace: None,
+        locality: None,
+        ownership: None,
+        session_id: None,
+    }
+}
+
+/// vLLM's announcement of one offloaded block without
+/// `self_describing_kv_events`: no tokens and a block size of 0.
+fn placeholder(hash: u64) -> RawKvEvent {
+    let RawKvEvent::BlockStored {
+        block_hashes,
+        medium,
+        ..
+    } = on(CPU, stored(hash, 0, None))
+    else {
+        unreachable!()
+    };
+    RawKvEvent::BlockStored {
+        block_hashes,
+        parent_block_hash: None,
+        token_ids: Vec::new(),
+        block_size: 0,
+        medium,
+        lora_name: None,
+        block_mm_infos: None,
+        is_eagle: None,
+        group_idx: Some(0),
+        kv_cache_spec_kind: None,
+        kv_cache_spec_sliding_window: None,
+        cache_namespace: None,
+        locality: None,
+        ownership: None,
+        session_id: None,
+    }
+}
+
+/// How many blocks of the prompt that starts at token 0 the worker holds:
+/// first in GPU memory, by the radix tree, and then offloaded, by the
+/// offload indexes, which continue where the radix tree's match ends.
+async fn held(ctx: &WorkerContext, block_size: u32) -> (u32, u32) {
+    use dynamo_kv_router::indexer::{LowerTierQueryOptions, query_lower_tiers_with_options};
+
+    ctx.indexer.flush().await;
+    for offload in ctx.offload.all() {
+        offload.flush().await;
+    }
+    let hashes =
+        compute_block_hash_for_seq(&prompt(0, 256), block_size, BlockHashOptions::default());
+    let details = ctx
+        .indexer
+        .find_match_details(hashes.clone())
+        .await
+        .unwrap();
+    let ours = |w: &WorkerWithDpRank| w.worker_id == ctx.cfg.worker_id_num;
+    let in_gpu = details
+        .overlap_scores
+        .scores
+        .iter()
+        .filter(|(w, _)| ours(w))
+        .map(|(_, n)| *n)
+        .sum();
+    let offloaded = query_lower_tiers_with_options(
+        &ctx.offload,
+        &hashes,
+        &details,
+        LowerTierQueryOptions::default(),
+    )
+    .values()
+    .flat_map(|tier| tier.hits.iter())
+    .filter(|(w, _)| ours(w))
+    .map(|(_, n)| *n as u32)
+    .sum();
+    (in_gpu, offloaded)
+}
+
+/// A worker evicts blocks from GPU memory after it has offloaded them. The
+/// radix tree drops those blocks, and the offload index still holds them.
+#[tokio::test]
+async fn blocks_evicted_from_gpu_memory_stay_in_the_offload_index() {
+    let (ctx, registry, _evictions) = context();
+    let mut memory = WorkerMemory::default();
+
+    apply(
+        &ctx,
+        &mut memory,
+        vec![stored_range(0, 4, 16), on(CPU, stored_range(0, 4, 16))],
+    )
+    .await;
+    // The radix tree answers for all four blocks, so the offload indexes
+    // have nothing to continue.
+    assert_eq!(held(&ctx, 16).await, (4, 0));
+
+    apply(&ctx, &mut memory, vec![removed(103), removed(102)]).await;
+    assert_eq!(held(&ctx, 16).await, (2, 2));
+
+    assert!(has_line(
+        &registry,
+        "kinference_offload_blocks_stored_total 4"
+    ));
+    assert!(has_line(
+        &registry,
+        "kinference_index_blocks_stored_total 4"
+    ));
+    assert!(!render(&registry).contains("kinference_kv_events_skipped_total{"));
+}
+
+/// A worker's offload evicts on its own schedule. A `BlockRemoved` event for
+/// the offload leaves the block's GPU copy in the radix tree.
+#[tokio::test]
+async fn a_removal_from_the_offload_keeps_the_block_in_the_radix_tree() {
+    let (ctx, registry, _evictions) = context();
+    let mut memory = WorkerMemory::default();
+
+    apply(
+        &ctx,
+        &mut memory,
+        vec![
+            stored_range(0, 2, 16),
+            on(CPU, stored_range(0, 2, 16)),
+            on(CPU, removed(101)),
+        ],
+    )
+    .await;
+    assert_eq!(held(&ctx, 16).await, (2, 0));
+
+    // With both GPU copies gone, the offload answers for block 0 alone.
+    apply(&ctx, &mut memory, vec![removed(101), removed(100)]).await;
+    assert_eq!(held(&ctx, 16).await, (0, 1));
+    assert!(has_line(
+        &registry,
+        "kinference_offload_blocks_removed_total 1"
+    ));
+    assert!(has_line(
+        &registry,
+        "kinference_index_blocks_removed_total 2"
+    ));
+}
+
+/// Without `self_describing_kv_events`, vLLM announces an offloaded block
+/// with no tokens. Ingest counts the event under its own reason, and applies
+/// the offload's removals to no index.
+#[tokio::test]
+async fn an_offload_placeholder_is_counted_under_its_own_reason() {
+    let (ctx, registry, _evictions) = context();
+    let mut memory = WorkerMemory::default();
+
+    apply(
+        &ctx,
+        &mut memory,
+        vec![
+            stored_range(0, 1, 16),
+            placeholder(100),
+            on(CPU, removed(100)),
+        ],
+    )
+    .await;
+
+    assert_eq!(held(&ctx, 16).await, (1, 0));
+    assert!(ctx.offload.all().is_empty());
+    assert!(has_line(
+        &registry,
+        "kinference_kv_events_skipped_total{reason=\"offload_placeholder\",workerset=\"set-a\"} 1"
+    ));
+    assert!(has_line(
+        &registry,
+        "kinference_kv_events_skipped_total{reason=\"nothing_stored\",workerset=\"set-a\"} 1"
+    ));
+    assert!(!render(&registry).contains("reason=\"implausible_block_size\""));
+}
+
+/// vLLM resets its offload along with its prefix cache, and names no medium
+/// in the `AllBlocksCleared` event.
+#[tokio::test]
+async fn a_cleared_event_empties_the_offload_index() {
+    let (ctx, _registry, _evictions) = context();
+    let mut memory = WorkerMemory::default();
+
+    apply(
+        &ctx,
+        &mut memory,
+        vec![
+            stored_range(0, 2, 16),
+            on(CPU, stored_range(0, 2, 16)),
+            removed(101),
+            removed(100),
+        ],
+    )
+    .await;
+    assert_eq!(held(&ctx, 16).await, (0, 2));
+
+    apply(
+        &ctx,
+        &mut memory,
+        vec![RawKvEvent::AllBlocksCleared { ownership: None }],
+    )
+    .await;
+    assert_eq!(held(&ctx, 16).await, (0, 0));
+}
+
+/// A larger block size replaces the worker's blocks in every index.
+#[tokio::test]
+async fn a_larger_block_size_clears_the_offload_index() {
+    let (ctx, _registry, _evictions) = context();
+    let mut memory = WorkerMemory::default();
+
+    apply(
+        &ctx,
+        &mut memory,
+        vec![
+            stored_range(0, 2, 16),
+            on(CPU, stored_range(0, 2, 16)),
+            removed(101),
+            removed(100),
+        ],
+    )
+    .await;
+    assert_eq!(held(&ctx, 16).await, (0, 2));
+
+    apply(&ctx, &mut memory, vec![stored_range(0, 1, 32)]).await;
+    assert_eq!(held(&ctx, 16).await, (0, 0));
+    assert_eq!(held(&ctx, 32).await, (1, 0));
+}
+
+/// Only GPU memory's events choose the worker's block size. An offloaded
+/// block at another block size, or before any block in GPU memory, is
+/// skipped and leaves the radix tree alone.
+#[tokio::test]
+async fn an_offloaded_block_never_chooses_the_block_size() {
+    let (ctx, registry, _evictions) = context();
+    let mut memory = WorkerMemory::default();
+
+    apply(&ctx, &mut memory, vec![on(CPU, stored_range(0, 1, 16))]).await;
+    assert!(memory.indexed.is_none());
+
+    apply(
+        &ctx,
+        &mut memory,
+        vec![stored_range(0, 2, 16), on(CPU, stored_range(0, 1, 64))],
+    )
+    .await;
+    assert_eq!(memory.indexed.map(|g| g.block_size), Some(16));
+    assert_eq!(held(&ctx, 16).await, (2, 0));
+    assert!(has_line(
+        &registry,
+        "kinference_kv_events_skipped_total{reason=\"offload_unindexed\",workerset=\"set-a\"} 2"
+    ));
 }
 
 #[test]

@@ -8,6 +8,7 @@ fn synthetic_record() -> PendingObservation {
         name: "qwen-vllm-1".to_string(),
         endpoint: "10.0.0.1:8000".to_string(),
         matched_blocks: 2,
+        offloaded_blocks: Default::default(),
         total_blocks: 4,
         queue_waiting: 2,
         queue_running: 1,

@@ -7,6 +7,10 @@
 
 use super::*;
 
+use dynamo_kv_router::protocols::StorageTier;
+
+use crate::picker::OffloadedBlocks;
+
 /// The read side of a pick: which pools serve a model, and each worker's
 /// scraped load and prefix overlap.
 pub(crate) struct Scoring {
@@ -93,6 +97,7 @@ impl Scoring {
                 &sample,
                 entry.block_size(),
                 0,
+                OffloadedBlocks::default(),
                 0,
                 input_tokens,
             ));
@@ -237,7 +242,18 @@ impl Scoring {
                 Some(block_size) => by_block.entry(block_size).or_default().push((w.0, &w.1)),
                 None => {
                     let sample = self.scrape.latest(w.0);
-                    out.insert(w.0, worker_score(&w.1, &sample, None, 0, 0, input_tokens));
+                    out.insert(
+                        w.0,
+                        worker_score(
+                            &w.1,
+                            &sample,
+                            None,
+                            0,
+                            OffloadedBlocks::default(),
+                            0,
+                            input_tokens,
+                        ),
+                    );
                 }
             }
         }
@@ -261,7 +277,12 @@ impl Scoring {
 
             side.hashes_by_block_size.insert(block_size, hashes_u64);
 
-            let overlap = match pool.indexer.find_matches(hashes).await {
+            // Only a lookup for an offloading worker needs a second copy
+            // of the hashes.
+            let offloading = pool.offload.offloading_workers();
+            let offload_hashes = (!offloading.is_empty()).then(|| hashes.clone());
+
+            let details = match pool.indexer.find_match_details(hashes).await {
                 Ok(o) => {
                     self.degraded.clear(&(pool.id, None, Degraded::PrefixIndex));
                     o
@@ -285,8 +306,44 @@ impl Scoring {
                 }
             };
 
+            // A worker's offload indexes continue its match from where the
+            // match in the tier above ends: GPU memory first, then host
+            // memory, then disk.
+            let mut offloaded: HashMap<u64, OffloadedBlocks> = HashMap::new();
+            if let Some(hashes) = offload_hashes {
+                for (worker_id, indexes) in offloading {
+                    let tiers = query_lower_tiers_with_options(
+                        &indexes,
+                        &hashes,
+                        &details,
+                        LowerTierQueryOptions::default(),
+                    );
+                    let mut blocks = OffloadedBlocks::default();
+                    for (tier, found) in &tiers {
+                        let hits: usize = found
+                            .hits
+                            .iter()
+                            .filter(|(worker, _)| worker.worker_id == worker_id)
+                            .map(|(_, hits)| *hits)
+                            .sum();
+                        let hits = hits.min(u32::MAX as usize) as u32;
+                        // Dynamo's router weighs external storage like disk.
+                        match tier {
+                            StorageTier::HostPinned => {
+                                blocks.host = blocks.host.saturating_add(hits)
+                            }
+                            StorageTier::Disk | StorageTier::External => {
+                                blocks.disk = blocks.disk.saturating_add(hits)
+                            }
+                            StorageTier::Device => {}
+                        }
+                    }
+                    offloaded.insert(worker_id, blocks);
+                }
+            }
+
             let mut matched: HashMap<u64, u32> = HashMap::new();
-            for (k, v) in overlap.scores {
+            for (k, v) in details.overlap_scores.scores {
                 *matched.entry(k.worker_id).or_insert(0) += v;
             }
 
@@ -296,6 +353,11 @@ impl Scoring {
                 // Raw radix-tree match; the pick path layers in expected
                 // overlap later, inside `pick_lock`.
                 let kv_match = matched.get(num).copied().unwrap_or(0);
+                // Host memory's blocks come before disk's in the prompt.
+                let mut offloaded_blocks = offloaded.get(num).copied().unwrap_or_default();
+                let left = total_blocks.saturating_sub(kv_match);
+                offloaded_blocks.host = offloaded_blocks.host.min(left);
+                offloaded_blocks.disk = offloaded_blocks.disk.min(left - offloaded_blocks.host);
 
                 out.insert(
                     *num,
@@ -304,6 +366,7 @@ impl Scoring {
                         &sample,
                         Some(block_size),
                         kv_match,
+                        offloaded_blocks,
                         total_blocks,
                         input_tokens,
                     ),

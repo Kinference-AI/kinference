@@ -29,7 +29,7 @@ use std::error::Error as StdError;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use dynamo_kv_router::indexer::{KvIndexer, KvIndexerMetrics};
+use dynamo_kv_router::indexer::{KvIndexer, KvIndexerMetrics, LowerTierIndexers};
 use kinference_policy::{PoolId, PoolKey};
 use tokio_util::sync::CancellationToken;
 
@@ -39,6 +39,7 @@ use crate::eviction::EvictionTx;
 use crate::inflight::{InflightPrefixes, InflightRegistry};
 use crate::metrics::FleetMetrics;
 use crate::models::ModelIndex;
+use crate::offload::OffloadIndexes;
 use crate::profile::{PickerConfig, PredictorConfig, TokenizeMode};
 use crate::sync::{read, write};
 use crate::workers::WorkerRegistry;
@@ -178,8 +179,11 @@ pub struct Pool {
     pub picker: PickerConfig,
     /// This pool's worker set + `by_model` index + homogeneity guard.
     pub registry: Arc<WorkerRegistry>,
-    /// This pool's KV radix-tree index.
+    /// This pool's KV radix-tree index. It holds the blocks that each worker
+    /// has in GPU memory.
     pub indexer: Arc<KvIndexer>,
+    /// The blocks that each worker has offloaded from GPU memory.
+    pub offload: Arc<OffloadIndexes>,
     /// Dispatched-but-not-yet-stored prefix tracker for this pool.
     pub inflight_prefixes: Arc<InflightPrefixes>,
     /// Per-endpoint shadow pick counter for this pool.
@@ -239,6 +243,7 @@ impl Pool {
             picker: spec.picker.clone(),
             registry: Arc::new(WorkerRegistry::new()),
             indexer,
+            offload: Arc::default(),
             inflight_prefixes: Arc::new(InflightPrefixes::new()),
             inflight: Arc::new(InflightRegistry::new()),
             pick_lock: Arc::new(Mutex::new(())),
@@ -269,6 +274,7 @@ impl Pool {
             // Shared, so the update keeps all live state.
             registry: self.registry.clone(),
             indexer: self.indexer.clone(),
+            offload: self.offload.clone(),
             inflight_prefixes: self.inflight_prefixes.clone(),
             inflight: self.inflight.clone(),
             pick_lock: self.pick_lock.clone(),
@@ -294,6 +300,8 @@ pub struct WorkerContext {
     pub pool_name: String,
     pub registry: Arc<WorkerRegistry>,
     pub indexer: Arc<KvIndexer>,
+    /// This worker's offload indexes.
+    pub offload: LowerTierIndexers,
     pub inflight_prefixes: Arc<InflightPrefixes>,
     pub prom: Arc<FleetMetrics>,
     pub models: Arc<ModelIndex>,
