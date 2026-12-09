@@ -11,6 +11,7 @@ use std::sync::Arc;
 use kinference_fleet::pool::{PoolMap, PoolRegistry};
 use kinference_fleet::workers::Membership;
 use kinference_policy::resolve::{PolicyIndex, ResolvedPool, UnresolvedReason};
+use kinference_policy::secrets::SecretIndex;
 use kinference_policy::store::PolicyStore;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -54,7 +55,8 @@ async fn run(
         let policy = handles.policy.snapshot();
         let pools = handles.pools.snapshot();
         if synced || listed(&cfg, &policy, &pools) {
-            let Ok(world) = translate(&cfg, &policy, &workers(&pools)) else {
+            let secrets = SecretIndex::listed_empty();
+            let Ok(world) = translate(&cfg, &policy, &workers(&pools), &secrets) else {
                 unreachable!("validate checked the gateway names");
             };
             state.publish(&world);
