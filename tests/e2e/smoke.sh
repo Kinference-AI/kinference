@@ -26,7 +26,8 @@ $K port-forward svc/kinference 19001:9001 >/dev/null 2>&1 &
 PF1=$!
 $K port-forward svc/dummy-vllm 18000:8000 >/dev/null 2>&1 &
 PF2=$!
-trap 'kill $PF1 $PF2 2>/dev/null || true' EXIT
+PF3=
+trap 'kill $PF1 $PF2 $PF3 2>/dev/null || true' EXIT
 poll 30 "kinference port-forward up" curl -sf localhost:19001/readyz
 poll 60 "dummy-vllm serving" bash -c 'curl -sf localhost:18000/v1/models | grep -q SmolLM2'
 
@@ -60,5 +61,35 @@ ACCEPTED=$($K get inferenceworkersets.kinference.buoyant.io dummy \
   -o jsonpath='{.status.conditions[?(@.type=="Accepted")].status}')
 [[ "$ACCEPTED" == "True" ]] || { echo "✗ workerset dummy not Accepted: '$ACCEPTED'" >&2; exit 1; }
 echo "✓ workerset Accepted=True"
+
+# The request path needs neither the Gateway API CRDs nor gateway-cp.
+CRDS=$($K get crd -o name)
+if grep -q 'gateway\.networking\.k8s\.io' <<<"$CRDS"; then
+  echo "✗ the cluster has Gateway API CRDs" >&2; exit 1
+fi
+echo "✓ no Gateway API CRDs"
+
+$K rollout status deployment/kinference-gatewayd --timeout=120s
+$K port-forward svc/kinference-gatewayd 18080:8080 >/dev/null 2>&1 &
+PF3=$!
+
+ok_picks() {
+  curl -sf localhost:19001/metrics \
+    | awk '/^kinference_picks_total\{api="chat_completions",outcome="ok"\} /{n=$2} END{print n+0}'
+}
+via_gatewayd() {
+  curl -sf localhost:18080/v1/chat/completions \
+    -H 'Content-Type: application/json' \
+    -d '{"model":"HuggingFaceTB/SmolLM2-135M-Instruct","max_tokens":8,
+         "messages":[{"role":"user","content":"hi"}]}' \
+    | grep -q '"choices"'
+}
+BEFORE=$(ok_picks)
+# gatewayd answers 404 without a pick until the pool's route arrives.
+poll 60 "chat completion served through gatewayd" via_gatewayd
+AFTER=$(ok_picks)
+(( AFTER == BEFORE + 1 )) \
+  || { echo "✗ ok picks went from $BEFORE to $AFTER, expected one more" >&2; exit 1; }
+echo "✓ kinference_picks_total rose by one"
 
 echo "smoke: all checks passed"

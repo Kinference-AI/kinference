@@ -29,6 +29,7 @@ lint-chart:
     helm lint charts/kinference-crds charts/kinference
     helm template charts/kinference-crds > /dev/null
     helm template charts/kinference > /dev/null
+    helm template charts/kinference -f tests/e2e/values.yaml > /dev/null
 
 [group('check')]
 lint: check-fmt clippy lint-chart
@@ -78,17 +79,19 @@ cli-bin target="":
 
 CLUSTER := "kinference-smoke"
 
-# build the image, create a kind cluster and install both charts
+# build the image, create a kind cluster and install both charts, with one gatewayd
 [group('e2e')]
 up: image
     kind create cluster --name {{CLUSTER}}
     kind load docker-image {{IMAGE}} --name {{CLUSTER}}
     helm install kinference-crds charts/kinference-crds --kube-context kind-{{CLUSTER}}
     helm install kinference charts/kinference --kube-context kind-{{CLUSTER}} \
+        -f tests/e2e/values.yaml \
         --set image.repository={{IMAGE_REPO}} --set image.tag={{IMAGE_TAG}}
     kubectl --context kind-{{CLUSTER}} wait --for=condition=available deployment/kinference --timeout=180s
+    kubectl --context kind-{{CLUSTER}} wait --for=condition=available deployment/kinference-gatewayd --timeout=180s
 
-# deploy a CPU dummy-weights vLLM and check discovery, KV ingest and CRD status
+# deploy a CPU dummy-weights vLLM and check discovery, KV ingest, CRD status and a request through gatewayd
 [group('e2e')]
 test-smoke:
     kubectl --context kind-{{CLUSTER}} apply -f tests/e2e/manifests
