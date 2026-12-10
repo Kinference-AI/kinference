@@ -591,7 +591,7 @@ use crate::tokenizer::test_support::{
     FakeRender, Render, WORDLEVEL_CHAT_TEMPLATE as TEMPLATE, chat_input as chat, exposition,
     mount_wordlevel, request, router_metrics, worker,
 };
-use kinference_fleet::scrape::MetricsRegistry;
+use kinference_fleet_state::samples::MetricsRegistry;
 
 /// A backend over a mount holding model `m` with `template`, and the
 /// registry its metrics land in.

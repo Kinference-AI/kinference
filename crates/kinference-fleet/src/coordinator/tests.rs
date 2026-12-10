@@ -2,7 +2,7 @@ use super::*;
 
 use crate::discovery::DiscoveryTask;
 use crate::pool::{test_pool, test_spec};
-use crate::scrape::MetricsSample;
+use kinference_fleet_state::samples::MetricsSample;
 
 struct Harness {
     coordinator: Arc<Coordinator>,

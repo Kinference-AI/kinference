@@ -4,8 +4,8 @@ use std::error::Error as StdError;
 use std::sync::Arc;
 
 use kinference_fleet::pool::{PoolManager, PoolRegistry};
-use kinference_fleet::scrape::MetricsRegistry;
 use kinference_fleet_state::profile::ProfileConfig;
+use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_policy::gateway_backends::GatewayBackendStore;
 use kinference_policy::provider_health::ProviderHealthStore;
 use kinference_policy::secrets::{SecretIndex, SecretStore};

@@ -24,6 +24,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 k8s-openapi.workspace = true
+kinference-fleet-state = { workspace = true, features = ["test-util"] }
 kinference-fleet = { workspace = true, features = ["test-util"] }
 kinference-policy = { workspace = true, features = ["test-util"] }
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }

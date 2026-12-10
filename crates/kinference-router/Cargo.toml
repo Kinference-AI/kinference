@@ -39,6 +39,7 @@ getrandom.workspace = true
 
 [dev-dependencies]
 kinference-policy = { workspace = true, features = ["test-util"] }
+kinference-fleet-state = { workspace = true, features = ["test-util"] }
 kinference-fleet = { workspace = true, features = ["test-util"] }
 # `net` and axum for the fake `/render` server.
 tokio = { workspace = true, features = ["net"] }

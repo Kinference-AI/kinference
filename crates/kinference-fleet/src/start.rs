@@ -10,8 +10,8 @@ use crate::discovery::DiscoveryFactory;
 use crate::error::Error;
 use crate::metrics::FleetMetrics;
 use crate::pool::{PoolManager, PoolRegistry, PoolSpec, ReapPolicy};
-use crate::scrape::MetricsRegistry;
 use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::Membership;
 
 /// The fleet's settings, from the server's config.

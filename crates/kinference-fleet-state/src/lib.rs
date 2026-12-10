@@ -5,6 +5,7 @@
 //! - [`metrics`][]: the helpers that register a family.
 //! - [`models`][]: `ModelIndex`.
 //! - [`profile`][]: the tuning of a pool.
+//! - [`samples`][]: `MetricsRegistry`, each worker's last load sample.
 //! - `sync`: lock helpers that recover from poisoning.
 //! - [`workers`][]: `WorkerRegistry` and its entries.
 
@@ -12,5 +13,6 @@ pub mod inflight;
 pub mod metrics;
 pub mod models;
 pub mod profile;
+pub mod samples;
 pub mod sync;
 pub mod workers;

@@ -148,6 +148,7 @@ workspace = true
 
 [dev-dependencies]
 kinference-policy = { workspace = true, features = ["test-util"] }
+kinference-fleet-state = { workspace = true, features = ["test-util"] }
 kinference-fleet = { workspace = true, features = ["test-util"] }
 k8s-openapi.workspace = true
 # `ServiceExt::oneshot`, to drive the admin router in tests.

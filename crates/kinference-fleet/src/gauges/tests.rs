@@ -4,7 +4,7 @@ use std::time::Instant as WallInstant;
 use prometheus::{Encoder, TextEncoder};
 
 use crate::pool::{Pool, PoolMap, test_pool};
-use crate::scrape::MetricsSample;
+use kinference_fleet_state::samples::MetricsSample;
 use kinference_fleet_state::workers::WorkerEntry;
 
 struct Harness {

@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use kinference_fleet::pool::PoolRegistry;
-use kinference_fleet::scrape::MetricsRegistry;
+use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_policy::store::PolicyStore;
 use kinference_router::picker::{self, WorkerScore};
 

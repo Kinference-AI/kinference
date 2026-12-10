@@ -19,8 +19,7 @@
 //!   block-size checks.
 //! - [`metrics`][]: `FleetMetrics`.
 //! - [`pool`][]: `Pool`, `WorkerContext`, `PoolRegistry` and `PoolManager`.
-//! - [`scrape`][]: the scrape of worker `/metrics` and `/v1/models`, and the
-//!   registry of samples.
+//! - [`scrape`][]: the scrape of worker `/metrics` and `/v1/models`.
 //! - [`start`][]: `Fleet`, which builds and runs the above.
 
 pub mod coordinator;

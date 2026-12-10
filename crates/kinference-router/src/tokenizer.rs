@@ -20,9 +20,9 @@ use tokio_util::sync::CancellationToken;
 use crate::error::Error;
 use crate::metrics::RouterMetrics;
 use kinference_fleet::pool::PoolRegistry;
-use kinference_fleet::scrape::MetricsRegistry;
 use kinference_fleet_state::models::ModelIndex;
 use kinference_fleet_state::profile::TokenizeMode;
+use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::WorkerEntry;
 use kinference_policy::ApiCall;
 

@@ -21,5 +21,6 @@ prometheus.workspace = true
 [dev-dependencies]
 kinference-policy = { workspace = true, features = ["test-util"] }
 
+
 [lints]
 workspace = true

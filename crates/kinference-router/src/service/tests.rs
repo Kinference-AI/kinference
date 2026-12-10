@@ -358,7 +358,7 @@ fn worker_score_maps_each_input_to_its_own_field() {
         instance_type: None,
     };
     // Distinct values throughout, so any swap changes the assertion that fails.
-    let sample = kinference_fleet::scrape::MetricsSample {
+    let sample = kinference_fleet_state::samples::MetricsSample {
         completion_rate_per_sec: 1.5,
         waiting: 11,
         running: 22,
@@ -684,7 +684,7 @@ async fn an_unscraped_worker_has_no_saturation_signals() {
     // Worker 2 was scraped and is idle; worker 1 never was.
     t.svc.scoring.scrape.record_sample_for_test(
         2,
-        kinference_fleet::scrape::MetricsSample {
+        kinference_fleet_state::samples::MetricsSample {
             scraped_at: Some(Instant::now()),
             ..Default::default()
         },
@@ -845,7 +845,7 @@ async fn shared_alias_fleet(busy: &str) -> TestService {
     };
     t.svc.scoring.scrape.record_sample_for_test(
         busy_worker,
-        kinference_fleet::scrape::MetricsSample {
+        kinference_fleet_state::samples::MetricsSample {
             waiting: 60,
             scraped_at: Some(Instant::now()),
             ..Default::default()
@@ -1605,7 +1605,7 @@ async fn two_pools_serving_one_model_pick_the_less_loaded() {
     // Worker 1 was scraped with a deep queue; worker 2 reads as idle.
     t.svc.scoring.scrape.record_sample_for_test(
         1,
-        kinference_fleet::scrape::MetricsSample {
+        kinference_fleet_state::samples::MetricsSample {
             waiting: 64,
             scraped_at: Some(Instant::now()),
             ..Default::default()
@@ -1828,7 +1828,7 @@ async fn a_token_count_pick_across_two_pools_makes_no_render_call() {
         .await;
     t.svc.scoring.scrape.record_sample_for_test(
         1,
-        kinference_fleet::scrape::MetricsSample {
+        kinference_fleet_state::samples::MetricsSample {
             waiting: 64,
             scraped_at: Some(Instant::now()),
             ..Default::default()
@@ -2114,7 +2114,7 @@ fn routed_locally_to(t: &TestService, set: &str) -> bool {
 fn make_busy(t: &TestService, id: u64) {
     t.svc.scoring.scrape.record_sample_for_test(
         id,
-        kinference_fleet::scrape::MetricsSample {
+        kinference_fleet_state::samples::MetricsSample {
             waiting: 60,
             scraped_at: Some(Instant::now()),
             ..Default::default()
@@ -2126,8 +2126,8 @@ fn make_busy(t: &TestService, id: u64) {
 fn set_context_window(t: &TestService, id: u64, model: &str, len: u32) {
     t.svc.scoring.scrape.record_models(
         id,
-        kinference_fleet::scrape::ModelsInfo {
-            models: vec![kinference_fleet::scrape::ModelEntry {
+        kinference_fleet_state::samples::ModelsInfo {
+            models: vec![kinference_fleet_state::samples::ModelEntry {
                 name: model.into(),
                 max_model_len: Some(len),
             }],

@@ -33,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 use crate::api::{ApiServer, Object};
 use crate::sync;
 use kinference_fleet::pool::Pool;
-use kinference_fleet::scrape::MetricsRegistry;
+use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_policy::store::PolicyStore;
 
 /// The controller identity written into `status.parents[].controllerName`.
