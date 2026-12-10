@@ -17,6 +17,8 @@ use serde::Deserialize;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use crate::workers::WorkerEntry;
+
 /// One discovery event, consumed by `fleet::coordinator`.
 // `Added(WorkerConfig)` dwarfs `Removed(u64)`, but discovery events are rare,
 // so boxing isn't worth it.
@@ -166,4 +168,44 @@ pub struct WorkerConfig {
     pub pod_ip: Option<String>,
     pub availability_zone: Option<String>,
     pub instance_type: Option<String>,
+}
+
+impl WorkerConfig {
+    /// The registry entry for this worker, with `model_name` as the hint.
+    pub fn entry(&self) -> WorkerEntry {
+        // See the `WorkerEntry::score_addr` field doc.
+        let score_addr = self
+            .endpoint
+            .clone()
+            .or_else(|| self.http_url.as_deref().and_then(host_port_from_http_url))
+            .unwrap_or_else(|| self.worker_id_str.clone());
+        let hint = (!self.model_name.is_empty()).then(|| self.model_name.clone());
+        WorkerEntry {
+            worker_id_str: self.worker_id_str.clone(),
+            model_name_hint: hint,
+            current_models: Vec::new(),
+            http_url: self.http_url.clone(),
+            indexed_group: None,
+            initial_sync_complete: false,
+            kv_events_observed: false,
+            score_addr,
+            engine: None,
+            pod_name: self.pod_name.clone(),
+            namespace: self.namespace.clone(),
+            node_name: self.node_name.clone(),
+            node_ip: self.node_ip.clone(),
+            pod_ip: self.pod_ip.clone(),
+            availability_zone: self.availability_zone.clone(),
+            instance_type: self.instance_type.clone(),
+        }
+    }
+}
+
+/// Extract `host:port` from an engine HTTP base URL.
+/// `http://127.0.0.1:8000/` → `127.0.0.1:8000`. Returns `None` if the
+/// authority can't be isolated.
+fn host_port_from_http_url(url: &str) -> Option<String> {
+    let after_scheme = url.split("://").nth(1).unwrap_or(url);
+    let authority = after_scheme.split('/').next().unwrap_or("");
+    (!authority.is_empty()).then(|| authority.to_string())
 }

@@ -123,9 +123,7 @@ async fn declared_models_seed_the_worker_and_mark_it_ready() {
 
     // Pin a disjoint set, as a stale pin from a `spec.models` edit would.
     let conflicted = pool_with_declared_models("b", &["mistral"]);
-    conflicted
-        .registry
-        .register(99, WorkerEntry::from_config(&worker(99, "")));
+    conflicted.registry.register(99, worker(99, "").entry());
     assert_eq!(
         conflicted
             .registry

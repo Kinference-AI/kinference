@@ -37,17 +37,7 @@ pub enum ServedModelsVerdict {
     },
 }
 
-use crate::discovery::WorkerConfig;
 use kinference_fleet_state::sync::lock;
-
-/// Extract `host:port` from an engine HTTP base URL.
-/// `http://127.0.0.1:8000/` → `127.0.0.1:8000`. Returns `None` if the
-/// authority can't be isolated.
-fn host_port_from_http_url(url: &str) -> Option<String> {
-    let after_scheme = url.split("://").nth(1).unwrap_or(url);
-    let authority = after_scheme.split('/').next().unwrap_or("");
-    (!authority.is_empty()).then(|| authority.to_string())
-}
 
 /// A pool's workers, keyed by the numeric `WorkerId` `dynamo-kv-router` uses.
 ///
@@ -173,36 +163,6 @@ impl WorkerEntry {
     /// The block size of the worker's indexed group.
     pub fn block_size(&self) -> Option<u32> {
         self.indexed_group.map(|g| g.block_size)
-    }
-
-    /// Build a `WorkerEntry` from a `WorkerConfig`, with `model_name` as the
-    /// hint.
-    pub fn from_config(w: &WorkerConfig) -> Self {
-        // See the `score_addr` field doc.
-        let score_addr = w
-            .endpoint
-            .clone()
-            .or_else(|| w.http_url.as_deref().and_then(host_port_from_http_url))
-            .unwrap_or_else(|| w.worker_id_str.clone());
-        let hint = (!w.model_name.is_empty()).then(|| w.model_name.clone());
-        Self {
-            worker_id_str: w.worker_id_str.clone(),
-            model_name_hint: hint,
-            current_models: Vec::new(),
-            http_url: w.http_url.clone(),
-            indexed_group: None,
-            initial_sync_complete: false,
-            kv_events_observed: false,
-            score_addr,
-            engine: None,
-            pod_name: w.pod_name.clone(),
-            namespace: w.namespace.clone(),
-            node_name: w.node_name.clone(),
-            node_ip: w.node_ip.clone(),
-            pod_ip: w.pod_ip.clone(),
-            availability_zone: w.availability_zone.clone(),
-            instance_type: w.instance_type.clone(),
-        }
     }
 }
 

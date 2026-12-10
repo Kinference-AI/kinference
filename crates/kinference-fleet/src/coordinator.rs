@@ -22,7 +22,7 @@ use crate::ingest::{self, IngestConfig};
 use crate::metrics::FleetMetrics;
 use crate::pool::{Pool, PoolHooks, PoolSpec, WorkerContext};
 use crate::scrape::{MetricsRegistry, spawn_metrics_poller, spawn_one_shot_warmup};
-use crate::workers::{Membership, ServedModelsVerdict, WorkerEntry};
+use crate::workers::{Membership, ServedModelsVerdict};
 use kinference_fleet_state::models::ModelIndex;
 
 /// Shared handles, built by `Fleet::new`.
@@ -191,7 +191,7 @@ impl Coordinator {
 
         // Seeded from config.model_name; `by_model` is updated by the
         // metrics poller and warmup.
-        let entry = WorkerEntry::from_config(&w);
+        let entry = w.entry();
         // The key the pick path uses for inflight state, which the ZMQ
         // listener also keys `on_stored` by.
         let endpoint_key = entry.score_addr.clone();
