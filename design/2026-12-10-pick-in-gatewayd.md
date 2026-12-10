@@ -64,11 +64,20 @@ drops the report, and the pick's in-flight state stays until the
   proto. The crate keeps the pick, the tokenizer, the observations and
   the pick's metrics, and imports `kinference-fleet-state` instead of
   the fleet.
-- `gateway-inference`, a new gateway crate, holds the fleet state that
-  gatewayd rebuilds, and imports `kinference-fleet-state`,
-  `kinference-router` and `kinference-policy`. `gateway-cp-client`
-  writes the fleet state. `gateway-runtime` reads the fleet state and
-  calls the pick. `gateway-state` stays as light as today.
+- `gateway-state` holds the fleet state that gatewayd rebuilds, in the
+  store that holds the config today. gatewayd then has one store, and
+  the store resolves a route's reference to an inference pool as it
+  resolves a reference to a backend. `gateway-state` imports
+  `kinference-fleet-state` and `kinference-policy`.
+- The store holds each pool as a handle to the pool type of
+  `kinference-fleet-state`, and that type has its own locks. A change
+  to a pool, a worker set or a worker takes the store's lock, as a
+  change to a route does. A block event or a load sample goes through
+  the pool's handle and does not take the store's lock.
+- `gateway-cp-client` writes the store. `gateway-runtime` reads the
+  store, imports `kinference-router` and calls the pick.
+  `gateway-runtime` also holds the pending observations and the health
+  of each provider, because both are types of `kinference-router`.
 - The server crate no longer starts the router, and Kinference opens no
   gRPC port for requests. The admin listener's policy API keeps its
   imports from the router, and explains a pick without requests in
@@ -185,12 +194,15 @@ dials the destination. A body over the limit gets a 413.
 
 ### Invariants
 
-- The gateway crates: `gateway-inference`, `gateway-cp-client` and
-  `gateway-runtime` may import `kinference-policy`,
-  `kinference-fleet-state` and `kinference-router`. No gateway crate
-  imports the fleet, the controller or the config stream. The gateway
-  crates then depend on `kube` only for the derive macro of the CRD
-  types, and hold no client.
+- The gateway crates: `gateway-state`, `gateway-cp-client` and
+  `gateway-runtime` may import `kinference-policy` and
+  `kinference-fleet-state`. Only `gateway-runtime` may import
+  `kinference-router`. No gateway crate imports the fleet, the
+  controller or the config stream. The gateway crates then depend on
+  `kube` only for the derive macro of the CRD types, and hold no
+  client.
+- Locking: a block event or a load sample never takes the lock of
+  gatewayd's store.
 - Import direction: `kinference-fleet-state` imports
   `kinference-policy`. The fleet and the router import
   `kinference-fleet-state`. The router no longer imports the fleet.
@@ -224,6 +236,13 @@ extension can therefore not hold the index.
 give the block events their own flow control and their own resync. The
 proposal reaches both with one queue for each stream and one dump for
 each worker, and gatewayd keeps one connection and one sync rule.
+
+**A gateway crate of its own for the fleet state.** `gateway-state`
+would keep its six small dependencies, and the crates that import it
+would not compile the index. gatewayd would then hold two stores, and
+a route's reference to an inference pool would cross from one store to
+the other. gatewayd works only with Kinference, so a store without the
+fleet state serves no second user.
 
 **Let gatewayd subscribe to the workers' KV events.** Dynamo's router
 does so. gatewayd would then need discovery and a ZMQ socket for each
@@ -304,10 +323,11 @@ release of both.
 
 - Move the fleet's read side into `kinference-fleet-state`. Done: the
   metrics and the smoke test show no change.
-- Add `gateway-inference`, and send inference pools, worker sets,
-  workers and the pick settings on the stream. Done: gatewayd's
-  `/metrics` serves `kinference_workers` with the same count as
-  Kinference's, and requests still go through the `Picker` service.
+- Hold the fleet state in `gateway-state`, and send inference pools,
+  worker sets, workers and the pick settings on the stream. Done:
+  gatewayd's `/metrics` serves `kinference_workers` with the same
+  count as Kinference's, and requests still go through the `Picker`
+  service.
 - Send cached blocks on the stream. Done: gatewayd's
   `kinference_index_blocks` follows Kinference's, and comes back to it
   after a restart of either process.
