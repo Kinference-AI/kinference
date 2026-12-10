@@ -72,6 +72,10 @@ what it is and where its design decisions are written down.
   policy controllers that stream endpoints and policy to the Linkerd
   proxy, in `controller/api/destination/` and `policy-controller/`.
   Bears on the config stream.
+- Kubernetes API, `kubernetes.io/docs/reference/using-api/api-concepts/`.
+  The list and watch protocol, with resource versions, bookmarks and
+  lists in chunks. Bears on how a stream sends a large initial state
+  and then changes.
 - Envoy AI Gateway, `envoyproxy/ai-gateway`. An Envoy-based gateway
   that translates between LLM API formats. Each backend declares its
   schema in `api/v1alpha1/`. Bears on API formats, on the provider
