@@ -20,7 +20,7 @@ pub mod models;
 pub mod pool;
 pub mod profile;
 pub mod samples;
-pub mod sync;
+mod sync;
 pub mod workers;
 
 pub use handles::FleetHandles;
