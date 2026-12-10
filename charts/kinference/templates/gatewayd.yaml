@@ -1,0 +1,95 @@
+{{- if .Values.gatewayd.enabled }}
+{{- $ports := include "kinference.gatewayd.ports" . | fromJsonArray }}
+# One replica: every call for one request must reach the same kinference
+# replica, and this gatewayd is the only caller.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "kinference.gatewayd.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kinference.gatewayd.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "kinference.gatewayd.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kinference.gatewayd.selectorLabels" . | nindent 8 }}
+    spec:
+      # gatewayd takes its whole config from the config stream.
+      automountServiceAccountToken: false
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: gatewayd
+          image: {{ include "kinference.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/gatewayd"]
+          args:
+            # The config stream is plaintext.
+            - --control-plane=http://{{ include "kinference.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.gatewayPort }}
+            - --client-id={{ .Values.gatewayd.clientId }}
+            - --admin-addr=0.0.0.0:{{ .Values.gatewayd.adminPort }}
+            - --log-format={{ .Values.gatewayd.logFormat }}
+          env:
+            - name: RUST_LOG
+              value: {{ .Values.gatewayd.logLevel | quote }}
+          ports:
+            - name: admin
+              containerPort: {{ .Values.gatewayd.adminPort }}
+              protocol: TCP
+            {{- range $port := $ports }}
+            - name: http-{{ $port }}
+              containerPort: {{ $port }}
+              protocol: TCP
+            {{- end }}
+          # Ready once gatewayd has applied the first sync of the stream.
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: admin
+            initialDelaySeconds: 1
+            periodSeconds: 5
+            failureThreshold: 3
+          # Catches hard hangs only.
+          livenessProbe:
+            tcpSocket:
+              port: admin
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.gatewayd.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kinference.gatewayd.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kinference.gatewayd.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.gatewayd.service.type }}
+  selector:
+    {{- include "kinference.gatewayd.selectorLabels" . | nindent 4 }}
+  ports:
+    {{- range $port := $ports }}
+    - name: http-{{ $port }}
+      port: {{ $port }}
+      targetPort: http-{{ $port }}
+      protocol: TCP
+    {{- end }}
+    - name: admin
+      port: {{ .Values.gatewayd.adminPort }}
+      targetPort: admin
+      protocol: TCP
+{{- end }}

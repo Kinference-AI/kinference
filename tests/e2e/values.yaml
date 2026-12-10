@@ -1,0 +1,12 @@
+# Chart values for `just up`: one gatewayd with a listener for the pool in
+# manifests/pool.yaml.
+config:
+  gateway:
+    enabled: true
+    gateways:
+      - name: default/smoke
+        listeners:
+          - {name: http, port: 8080, pool: default/smoke}
+gatewayd:
+  enabled: true
+  clientId: default/smoke

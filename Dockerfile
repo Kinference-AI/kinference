@@ -46,6 +46,7 @@ RUN --mount=type=cache,id=cargo-$TARGETARCH,target=/usr/local/cargo/registry \
     && mkdir -p /out/home \
     && cp "target/$target/release/kinference" /out/ \
     && cp "target/$target/release/kinfctl" /out/ \
+    && cp "target/$target/release/gatewayd" /out/ \
     && cp "target/$target/release/compute_hash" /out/
 
 FROM debian:trixie-slim
@@ -59,6 +60,8 @@ COPY --from=builder /out/kinference         /usr/local/bin/kinference
 #   docker run --rm -i --entrypoint kinfctl <image> check - < policy.yaml
 COPY --from=builder /out/kinfctl       /usr/local/bin/kinfctl
 COPY --from=builder /out/compute_hash  /usr/local/bin/compute_hash
+# The chart runs gatewayd from this image with `command`.
+COPY --from=builder /out/gatewayd      /usr/local/bin/gatewayd
 # The HuggingFace Hub tokenizer fallback caches under $HOME.
 COPY --from=builder --chown=10001:10001 /out/home /home/app
 ENV HOME=/home/app

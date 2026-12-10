@@ -24,13 +24,15 @@ just up
 The recipe builds `kinference:latest`, creates the kind cluster
 `kinference-smoke`, loads the image into the cluster, installs
 `charts/kinference-crds` and `charts/kinference` from source into the
-`default` namespace, and waits until the Deployment is Available. kind
+`default` namespace, and waits until both Deployments are Available. kind
 makes `kind-kinference-smoke` the current kubectl context.
 
-The recipe installs the chart with `extension.enabled` off, so you need
-no gateway. Without a gateway, nothing sends requests through Kinference;
-the section "See it work" lists what you can see anyway, and the section
-"A full request path" says how to put a gateway in front.
+The recipe installs the chart with
+[tests/e2e/values.yaml](../tests/e2e/values.yaml). Those values enable the
+config stream and one gatewayd, which listens on port 8080 for the
+`default/smoke` pool. The cluster needs no Gateway API CRDs and no other
+gateway. The section "A full request path" sends a request through
+gatewayd.
 
 ## Add a worker
 
@@ -55,8 +57,11 @@ The script then waits for the worker, port-forwards Kinference and the
 worker, checks that `/readyz` reports a ready endpoint, sends one long
 completion so that vLLM stores full blocks and publishes events, waits
 until `kinference_index_blocks` rises above zero, and checks that the
-worker set is `Accepted`. Every wait is bounded; when a step fails, the
-script says which step timed out.
+worker set is `Accepted`. The script then sends one chat completion to
+gatewayd's listener and checks that
+`kinference_picks_total{api="chat_completions",outcome="ok"}` rose by
+one. Every wait is bounded; when a step fails, the script says which step
+timed out.
 
 You can also apply the manifests yourself and do the rest by hand:
 
@@ -232,14 +237,26 @@ so a profile that still sets them runs on the per-token defaults.
 
 ## A full request path
 
-To send real requests, put Kinference behind the gateway as the
-`Picker` extension. The gateway repo's
-`documents/kinference-manual-verification.md` walks through it: that
-repo's `just up` brings up a kind cluster with the gateway; you load this
-repo's image into that cluster, install the chart with
-`extension.enabled=true`, apply the same worker set and pool as above,
-name the pool in an `HTTPRoute`, and `curl` the gateway. The request
-lands on the worker through a pick.
+`just up` deploys gatewayd next to Kinference, and gatewayd takes its
+config from Kinference's config stream. Once the worker set and the pool
+from "Add a worker" exist, Kinference sends gatewayd a route for the
+`smoke` pool. Send a request to gatewayd's listener:
+
+```sh
+kubectl port-forward svc/kinference-gatewayd 18080:8080 &
+curl -s localhost:18080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"HuggingFaceTB/SmolLM2-135M-Instruct","max_tokens":8,
+       "messages":[{"role":"user","content":"hi"}]}'
+```
+
+gatewayd asks Kinference's `Picker` service for a pick and forwards the
+request to the worker that the pick names. `kinference_picks_total`
+counts the pick.
+
+To put Kinference behind the Buoyant gateway and its control plane
+instead, follow `documents/kinference-manual-verification.md` in the
+gateway repo.
 
 ## Tear down
 

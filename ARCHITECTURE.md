@@ -254,7 +254,7 @@ that the test supplies, so no test needs a cluster. The router's tokenizer
 and service have `test_support` modules for the same reason.
 `tests/fake_vllm.py` publishes KV events for local runs, and
 `tests/e2e/smoke.sh` runs the real engine with dummy weights on a kind
-cluster.
+cluster and sends one request through gatewayd.
 
 ## Where new code goes
 
