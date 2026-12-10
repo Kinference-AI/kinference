@@ -334,13 +334,13 @@ fn an_observed_provider_carries_its_p95_as_both_signal_and_objective() {
 /// Five of its parameters are `u32`, so a transposition would type-check.
 #[test]
 fn worker_score_maps_each_input_to_its_own_field() {
-    let entry = kinference_fleet::workers::WorkerEntry {
+    let entry = kinference_fleet_state::workers::WorkerEntry {
         worker_id_str: "w-7".into(),
         model_name_hint: None,
         current_models: vec![],
         http_url: None,
         // Must not be what lands in the score.
-        indexed_group: Some(kinference_fleet::workers::IndexedGroup {
+        indexed_group: Some(kinference_fleet_state::workers::IndexedGroup {
             group_idx: 0,
             kind: None,
             block_size: 999,
@@ -421,7 +421,7 @@ async fn store_prefix(pool: &Pool, worker: u64, tokens: &[u32], block_size: u32,
     pool.indexer.apply_event(event).await;
     pool.registry.set_indexed_group(
         worker,
-        kinference_fleet::workers::IndexedGroup {
+        kinference_fleet_state::workers::IndexedGroup {
             group_idx: 0,
             kind: None,
             block_size,
@@ -1643,7 +1643,7 @@ async fn start_builds_from_empty_handles() {
         pools: PoolRegistry::new(),
         models: Arc::new(ModelIndex::new()),
         scrape: Arc::new(MetricsRegistry::new()),
-        membership: kinference_fleet::workers::Membership::default(),
+        membership: kinference_fleet_state::workers::Membership::default(),
     };
     let policy = PolicyHandles {
         store: None,

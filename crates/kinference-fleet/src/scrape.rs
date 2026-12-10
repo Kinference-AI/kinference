@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use crate::error::Error;
 use crate::pool::WorkerContext;
-use crate::workers::Engine;
 use dashmap::DashMap;
+use kinference_fleet_state::workers::Engine;
 
 // vLLM and SGLang prefix metric names with `<engine>:`, which
 // prometheus-parse 0.2.5 rejects. The scraped body is rewritten to `vllm_` /
@@ -428,7 +428,7 @@ pub fn spawn_one_shot_warmup(ctx: WorkerContext, samples: Arc<MetricsRegistry>) 
                 match workers.set_served_models(cfg.worker_id_num, &names) {
                     // Widened/Narrowed are routable, e.g. a LoRA adapter
                     // rollout: index what this worker serves rather than evict.
-                    crate::workers::ServedModelsVerdict::Widened { added } => {
+                    kinference_fleet_state::workers::ServedModelsVerdict::Widened { added } => {
                         tracing::info!(
                             worker_id = cfg.worker_id_str,
                             ?added,
@@ -436,7 +436,7 @@ pub fn spawn_one_shot_warmup(ctx: WorkerContext, samples: Arc<MetricsRegistry>) 
                         );
                         index.associate(pool_id, &pool_name, &names);
                     }
-                    crate::workers::ServedModelsVerdict::Narrowed { missing } => {
+                    kinference_fleet_state::workers::ServedModelsVerdict::Narrowed { missing } => {
                         tracing::info!(
                             worker_id = cfg.worker_id_str,
                             ?missing,
@@ -444,11 +444,14 @@ pub fn spawn_one_shot_warmup(ctx: WorkerContext, samples: Arc<MetricsRegistry>) 
                         );
                         index.associate(pool_id, &pool_name, &names);
                     }
-                    crate::workers::ServedModelsVerdict::Accepted
-                    | crate::workers::ServedModelsVerdict::Empty => {
+                    kinference_fleet_state::workers::ServedModelsVerdict::Accepted
+                    | kinference_fleet_state::workers::ServedModelsVerdict::Empty => {
                         index.associate(pool_id, &pool_name, &names);
                     }
-                    crate::workers::ServedModelsVerdict::Mismatch { expected, observed } => {
+                    kinference_fleet_state::workers::ServedModelsVerdict::Mismatch {
+                        expected,
+                        observed,
+                    } => {
                         let _ = eviction_tx.send(crate::eviction::EvictionRequest {
                             worker_id_num: cfg.worker_id_num,
                             reason: crate::eviction::EvictionReason::ModelMismatch {
@@ -567,7 +570,9 @@ pub fn spawn_metrics_poller(
                         let names: Vec<String> = models.iter().map(|m| m.name.clone()).collect();
                         match workers.set_served_models(cfg.worker_id_num, &names) {
                             // As in the warmup path: only a conflict is fatal.
-                            crate::workers::ServedModelsVerdict::Widened { added } => {
+                            kinference_fleet_state::workers::ServedModelsVerdict::Widened {
+                                added,
+                            } => {
                                 tracing::info!(
                                     worker_id = cfg.worker_id_str,
                                     ?added,
@@ -575,7 +580,9 @@ pub fn spawn_metrics_poller(
                                 );
                                 index.associate(pool_id, &pool_name, &names);
                             }
-                            crate::workers::ServedModelsVerdict::Narrowed { missing } => {
+                            kinference_fleet_state::workers::ServedModelsVerdict::Narrowed {
+                                missing,
+                            } => {
                                 tracing::info!(
                                     worker_id = cfg.worker_id_str,
                                     ?missing,
@@ -583,11 +590,11 @@ pub fn spawn_metrics_poller(
                                 );
                                 index.associate(pool_id, &pool_name, &names);
                             }
-                            crate::workers::ServedModelsVerdict::Accepted
-                            | crate::workers::ServedModelsVerdict::Empty => {
+                            kinference_fleet_state::workers::ServedModelsVerdict::Accepted
+                            | kinference_fleet_state::workers::ServedModelsVerdict::Empty => {
                                 index.associate(pool_id, &pool_name, &names);
                             }
-                            crate::workers::ServedModelsVerdict::Mismatch {
+                            kinference_fleet_state::workers::ServedModelsVerdict::Mismatch {
                                 expected,
                                 observed,
                             } => {

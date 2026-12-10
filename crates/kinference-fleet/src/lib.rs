@@ -22,8 +22,6 @@
 //! - [`scrape`][]: the scrape of worker `/metrics` and `/v1/models`, and the
 //!   registry of samples.
 //! - [`start`][]: `Fleet`, which builds and runs the above.
-//! - [`workers`][]: `WorkerRegistry`, per-worker entries, served models,
-//!   readiness.
 
 pub mod coordinator;
 pub mod discovery;
@@ -35,7 +33,6 @@ pub mod metrics;
 pub mod pool;
 pub mod scrape;
 pub mod start;
-pub mod workers;
 
 pub use error::Error;
 pub use start::{Fleet, FleetConfig, FleetHandles};

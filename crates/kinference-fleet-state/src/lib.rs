@@ -6,9 +6,11 @@
 //! - [`models`][]: `ModelIndex`.
 //! - [`profile`][]: the tuning of a pool.
 //! - `sync`: lock helpers that recover from poisoning.
+//! - [`workers`][]: `WorkerRegistry` and its entries.
 
 pub mod inflight;
 pub mod metrics;
 pub mod models;
 pub mod profile;
 pub mod sync;
+pub mod workers;

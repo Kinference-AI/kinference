@@ -9,8 +9,8 @@ use std::time::Duration;
 use crate::metrics::RouterMetrics;
 
 use super::{TokenizeInput, TokenizeRequest};
-use kinference_fleet::workers::WorkerEntry;
 use kinference_fleet_state::profile::TokenizeMode;
+use kinference_fleet_state::workers::WorkerEntry;
 
 /// What the fake `/render` answers.
 #[derive(Clone)]
@@ -185,7 +185,7 @@ pub(crate) fn worker(
         model_name_hint: Some(model.into()),
         current_models: vec![model.into()],
         http_url,
-        indexed_group: Some(kinference_fleet::workers::IndexedGroup {
+        indexed_group: Some(kinference_fleet_state::workers::IndexedGroup {
             group_idx: 0,
             kind: None,
             block_size: 16,

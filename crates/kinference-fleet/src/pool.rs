@@ -37,11 +37,11 @@ use crate::discovery::{DiscoveryConfig, WorkerConfig};
 use crate::error::Error;
 use crate::eviction::EvictionTx;
 use crate::metrics::FleetMetrics;
-use crate::workers::WorkerRegistry;
 use kinference_fleet_state::inflight::{InflightPrefixes, InflightRegistry};
 use kinference_fleet_state::models::ModelIndex;
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
 use kinference_fleet_state::sync::{read, write};
+use kinference_fleet_state::workers::WorkerRegistry;
 
 /// A worker set with its profile resolved: everything needed to build a
 /// `pool::Pool`, whether declared in the config or by an `InferenceWorkerSet`.

@@ -37,14 +37,14 @@ pub enum ServedModelsVerdict {
     },
 }
 
-use kinference_fleet_state::sync::lock;
+use crate::sync::lock;
 
 /// A pool's workers, keyed by the numeric `WorkerId` `dynamo-kv-router` uses.
 ///
 /// `by_model` is populated from each worker's `/v1/models` scrape (via
 /// [`Self::set_served_models`]); a worker may serve several models (LoRA
-/// adapters). A non-empty `WorkerConfig.model_name` is an initial hint,
-/// routable until the first scrape replaces it.
+/// adapters). A `model_name_hint` is routable until the first scrape
+/// replaces it.
 #[derive(Debug, Default)]
 pub struct WorkerRegistry {
     by_num: DashMap<u64, WorkerEntry>,
@@ -113,8 +113,8 @@ pub struct IndexedGroup {
 #[derive(Debug, Clone)]
 pub struct WorkerEntry {
     pub worker_id_str: String,
-    /// Bootstrap hint from `WorkerConfig.model_name`,
-    /// superseded by `current_models` once `/v1/models` lands.
+    /// Bootstrap hint from the worker's config, superseded by
+    /// `current_models` once `/v1/models` lands.
     pub model_name_hint: Option<String>,
     /// Models this worker is currently serving, as reported by the latest
     /// `/v1/models` scrape. Empty until the first successful scrape.
@@ -134,11 +134,7 @@ pub struct WorkerEntry {
     /// `status.kvEvents.subscribedEndpoints`; not part of readiness.
     pub kv_events_observed: bool,
     /// The endpoint returned to callers. Must be `ip:port`, since gateways
-    /// route to it verbatim without resolving hostnames:
-    ///
-    /// 1. `WorkerConfig.endpoint` if set, for when `http_url` is a hostname.
-    /// 2. Else `host:port` from `http_url` (the pod IP).
-    /// 3. Else `worker_id_str`, to keep it non-empty.
+    /// route to it verbatim without resolving hostnames.
     pub score_addr: String,
     /// Engine identity, from `/v1/models` `owned_by`. Diagnostics only.
     pub engine: Option<Engine>,
@@ -330,7 +326,7 @@ impl WorkerRegistry {
     }
 
     /// How many workers currently serve `model`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn by_model_len(&self, model: &str) -> usize {
         lock(&self.by_model).get(model).map_or(0, |s| s.len())
     }

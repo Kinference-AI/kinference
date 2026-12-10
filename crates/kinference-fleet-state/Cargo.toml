@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# Fixtures for other crates' tests.
+test-util = []
+
 [dependencies]
 kinference-policy.workspace = true
 tokio = { workspace = true, features = ["sync"] }

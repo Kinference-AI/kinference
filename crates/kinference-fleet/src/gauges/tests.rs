@@ -5,7 +5,7 @@ use prometheus::{Encoder, TextEncoder};
 
 use crate::pool::{Pool, PoolMap, test_pool};
 use crate::scrape::MetricsSample;
-use crate::workers::WorkerEntry;
+use kinference_fleet_state::workers::WorkerEntry;
 
 struct Harness {
     pools: Arc<PoolRegistry>,
@@ -72,7 +72,7 @@ fn entry(num: u64, models: &[&str]) -> WorkerEntry {
         model_name_hint: None,
         current_models: models.iter().map(|m| m.to_string()).collect(),
         http_url: None,
-        indexed_group: Some(crate::workers::IndexedGroup {
+        indexed_group: Some(kinference_fleet_state::workers::IndexedGroup {
             group_idx: 0,
             kind: None,
             block_size: 16,

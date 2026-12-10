@@ -11,8 +11,8 @@ use crate::error::Error;
 use crate::metrics::FleetMetrics;
 use crate::pool::{PoolManager, PoolRegistry, PoolSpec, ReapPolicy};
 use crate::scrape::MetricsRegistry;
-use crate::workers::Membership;
 use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::workers::Membership;
 
 /// The fleet's settings, from the server's config.
 pub struct FleetConfig {

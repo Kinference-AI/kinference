@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::*;
-use kinference_fleet::workers::WorkerEntry;
+use kinference_fleet_state::workers::WorkerEntry;
 
 #[test]
 fn parse_render_response_single_object_extracts_token_ids() {

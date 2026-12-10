@@ -515,7 +515,7 @@ pub(super) fn candidate_block_size(
             .and_then(|(_, e)| e.block_size())
     });
     named.or_else(|| {
-        kinference_fleet::workers::most_common_block_size(workers.iter().map(|(_, e)| e))
+        kinference_fleet_state::workers::most_common_block_size(workers.iter().map(|(_, e)| e))
     })
 }
 

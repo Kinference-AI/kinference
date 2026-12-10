@@ -17,7 +17,7 @@ use serde::Deserialize;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::workers::WorkerEntry;
+use kinference_fleet_state::workers::WorkerEntry;
 
 /// One discovery event, consumed by `fleet::coordinator`.
 // `Added(WorkerConfig)` dwarfs `Removed(u64)`, but discovery events are rare,
@@ -173,7 +173,9 @@ pub struct WorkerConfig {
 impl WorkerConfig {
     /// The registry entry for this worker, with `model_name` as the hint.
     pub fn entry(&self) -> WorkerEntry {
-        // See the `WorkerEntry::score_addr` field doc.
+        // `endpoint` if set, for when `http_url` is a hostname. Else
+        // `host:port` from `http_url`, the pod IP. Else `worker_id_str`, to
+        // keep `score_addr` non-empty.
         let score_addr = self
             .endpoint
             .clone()

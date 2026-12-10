@@ -22,8 +22,8 @@ use crate::ingest::{self, IngestConfig};
 use crate::metrics::FleetMetrics;
 use crate::pool::{Pool, PoolHooks, PoolSpec, WorkerContext};
 use crate::scrape::{MetricsRegistry, spawn_metrics_poller, spawn_one_shot_warmup};
-use crate::workers::{Membership, ServedModelsVerdict};
 use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::workers::{Membership, ServedModelsVerdict};
 
 /// Shared handles, built by `Fleet::new`.
 pub struct Handles {

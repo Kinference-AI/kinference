@@ -1,5 +1,5 @@
 use super::*;
-use kinference_fleet::workers::WorkerEntry;
+use kinference_fleet_state::workers::WorkerEntry;
 
 use kinference_fleet::pool::test_pool as pool;
 
@@ -9,7 +9,7 @@ fn ready_entry() -> WorkerEntry {
         model_name_hint: Some("gemma".into()),
         current_models: vec!["gemma".into()],
         http_url: Some("http://10.0.0.1:8000/".into()),
-        indexed_group: Some(kinference_fleet::workers::IndexedGroup {
+        indexed_group: Some(kinference_fleet_state::workers::IndexedGroup {
             group_idx: 0,
             kind: None,
             block_size: 16,
@@ -34,9 +34,9 @@ fn entry_at(addr: &str, block_size: Option<u32>) -> WorkerEntry {
         worker_id_str: addr.into(),
         http_url: Some(format!("http://{addr}/")),
         score_addr: addr.into(),
-        indexed_group: block_size.map(|block_size| kinference_fleet::workers::IndexedGroup {
+        indexed_group: block_size.map(|block_size| kinference_fleet_state::workers::IndexedGroup {
             group_idx: 0,
-            kind: Some(kinference_fleet::workers::AttentionKind::Full),
+            kind: Some(kinference_fleet_state::workers::AttentionKind::Full),
             block_size,
         }),
         ..ready_entry()
