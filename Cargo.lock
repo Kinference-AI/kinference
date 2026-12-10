@@ -2121,7 +2121,6 @@ dependencies = [
  "dynamo-kv-router",
  "futures",
  "getrandom 0.4.3",
- "kinference-fleet",
  "kinference-fleet-state",
  "kinference-policy",
  "minijinja",

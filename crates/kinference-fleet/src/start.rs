@@ -10,6 +10,7 @@ use crate::discovery::DiscoveryFactory;
 use crate::error::Error;
 use crate::metrics::FleetMetrics;
 use crate::pool::{PoolManager, ReapPolicy, WorkerSetSpec};
+use kinference_fleet_state::FleetHandles;
 use kinference_fleet_state::models::ModelIndex;
 use kinference_fleet_state::pool::PoolRegistry;
 use kinference_fleet_state::samples::MetricsRegistry;
@@ -21,15 +22,6 @@ pub struct FleetConfig {
     pub specs: Vec<WorkerSetSpec>,
     pub workers: WorkerTaskSettings,
     pub reap: ReapPolicy,
-}
-
-/// What the router and the control plane read from the fleet.
-#[derive(Clone)]
-pub struct FleetHandles {
-    pub pools: Arc<PoolRegistry>,
-    pub models: Arc<ModelIndex>,
-    pub scrape: Arc<MetricsRegistry>,
-    pub membership: Membership,
 }
 
 /// The fleet before it runs: the handles exist and the coordinator and the

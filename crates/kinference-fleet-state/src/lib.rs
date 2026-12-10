@@ -2,6 +2,7 @@
 //! into. The crate spawns no task and depends on no `zmq` or HTTP client.
 //!
 //! - [`gauges`][]: the collector for worker and index gauges.
+//! - [`handles`][]: `FleetHandles`.
 //! - [`inflight`][]: picks and prefixes not yet observed.
 //! - [`metrics`][]: the helpers that register a family.
 //! - [`models`][]: `ModelIndex`.
@@ -12,6 +13,7 @@
 //! - [`workers`][]: `WorkerRegistry` and its entries.
 
 pub mod gauges;
+pub mod handles;
 pub mod inflight;
 pub mod metrics;
 pub mod models;
@@ -20,3 +22,5 @@ pub mod profile;
 pub mod samples;
 pub mod sync;
 pub mod workers;
+
+pub use handles::FleetHandles;

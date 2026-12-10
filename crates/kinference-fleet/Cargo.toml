@@ -1,14 +1,10 @@
 [package]
 name = "kinference-fleet"
-description = "Which workers exist and what state they are in: pools, discovery, the scrape of engine metrics, ZMQ ingest and the model index"
+description = "The write side of the fleet: discovery, the pool manager, the scrape of engine metrics and ZMQ ingest"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-
-[features]
-# Fixtures for other crates' tests.
-test-util = []
 
 [dependencies]
 kinference-policy.workspace = true

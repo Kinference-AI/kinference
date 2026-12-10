@@ -22,7 +22,7 @@ use crate::observations::{Observations, Qos, RequestMeta};
 use crate::picker::WorkerScore;
 use crate::tokenizer::{self, TokenizeConfig, TokenizeInput};
 use crate::warn_once::WarnOnce;
-use kinference_fleet::FleetHandles;
+use kinference_fleet_state::FleetHandles;
 use kinference_fleet_state::models::ModelIndex;
 use kinference_fleet_state::pool::Pool;
 use kinference_fleet_state::samples::MetricsRegistry;

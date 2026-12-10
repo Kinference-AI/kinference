@@ -3,7 +3,7 @@
 //! A worker set resolves to a `WorkerSetSpec`; a `Pool` is its runtime
 //! state. The coordinator adds and drops workers from discovery and
 //! eviction events, and each worker gets a scrape task and a ZMQ ingest
-//! task. [`Fleet`] builds it all and [`FleetHandles`] is what the router and
+//! task. [`Fleet`] builds it all and `FleetHandles` is what the router and
 //! the control plane read. The fleet holds no Kubernetes client: discovery
 //! is a task the server supplies through [`discovery::DiscoveryFactory`].
 //!
@@ -32,4 +32,4 @@ pub mod scrape;
 pub mod start;
 
 pub use error::Error;
-pub use start::{Fleet, FleetConfig, FleetHandles};
+pub use start::{Fleet, FleetConfig};
