@@ -152,7 +152,7 @@ struct RecordingHooks {
 }
 
 impl PoolHooks for RecordingHooks {
-    fn on_create(&self, pool: &Arc<Pool>, _spec: &PoolSpec) -> Result<(), Error> {
+    fn on_create(&self, pool: &Arc<Pool>, _spec: &WorkerSetSpec) -> Result<(), Error> {
         if self.fail_on.lock().unwrap().as_deref() == Some(pool.name.as_str()) {
             return Err(Error::KubeDiscoveryUnavailable);
         }
@@ -201,8 +201,8 @@ fn eager() -> ReapPolicy {
     }
 }
 
-fn spec(name: &str) -> PoolSpec {
-    crate::pool::test_spec(name)
+fn spec(name: &str) -> WorkerSetSpec {
+    test_worker_set(name)
 }
 
 fn worker_cfg(num: u64) -> crate::discovery::WorkerConfig {
@@ -365,7 +365,7 @@ async fn a_changed_spec_does_not_resurrect() {
     h.mgr.reconcile(Vec::new());
 
     let mut changed = spec("a");
-    changed.profile = "other-profile".to_string();
+    changed.pool.profile = "other-profile".to_string();
     let report = h.mgr.reconcile(vec![changed]);
     assert_eq!(report.created, vec![PoolKey::local("a")]);
     assert!(report.resurrected.is_empty());
@@ -406,7 +406,7 @@ async fn a_tuning_change_is_copy_on_write() {
     let snapshot_before = h.registry.snapshot();
 
     let mut next = spec("a");
-    next.predictor.base_ms = 999.0;
+    next.pool.predictor.base_ms = 999.0;
     let report = h.mgr.reconcile(vec![next]);
     assert_eq!(report.updated, vec![PoolKey::local("a")]);
 
@@ -432,7 +432,7 @@ async fn a_tuning_change_is_copy_on_write() {
 async fn changing_the_declared_model_list_reseeds_the_live_workers() {
     let mut h = harness(eager());
     let mut first = spec("a");
-    first.static_models = Some(vec!["old".to_string()]);
+    first.pool.static_models = Some(vec!["old".to_string()]);
     h.mgr.reconcile(vec![first]);
 
     let pool = h.mgr.live_pool(&PoolKey::local("a")).unwrap().clone();
@@ -441,7 +441,7 @@ async fn changing_the_declared_model_list_reseeds_the_live_workers() {
     h.models.associate(pool.id, "a", &["old".to_string()]);
 
     let mut next = spec("a");
-    next.static_models = Some(vec!["new".to_string()]);
+    next.pool.static_models = Some(vec!["new".to_string()]);
     let report = h.mgr.reconcile(vec![next]);
     assert_eq!(report.updated, vec![PoolKey::local("a")]);
 

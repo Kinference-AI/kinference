@@ -20,7 +20,7 @@ use crate::error::Error;
 use crate::eviction::{self, EvictionReason};
 use crate::ingest::{self, IngestConfig};
 use crate::metrics::FleetMetrics;
-use crate::pool::{Pool, PoolHooks, PoolSpec, WorkerContext};
+use crate::pool::{Pool, PoolHooks, WorkerContext, WorkerSetSpec};
 use crate::scrape::{spawn_metrics_poller, spawn_one_shot_warmup};
 use kinference_fleet_state::models::ModelIndex;
 use kinference_fleet_state::samples::MetricsRegistry;
@@ -364,7 +364,7 @@ impl Coordinator {
 }
 
 impl PoolHooks for Coordinator {
-    fn on_create(&self, pool: &Arc<Pool>, spec: &PoolSpec) -> Result<(), Error> {
+    fn on_create(&self, pool: &Arc<Pool>, spec: &WorkerSetSpec) -> Result<(), Error> {
         let build = self
             .kubernetes
             .as_ref()

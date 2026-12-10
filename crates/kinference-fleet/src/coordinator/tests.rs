@@ -1,7 +1,7 @@
 use super::*;
 
 use crate::discovery::DiscoveryTask;
-use crate::pool::{test_pool, test_spec};
+use crate::pool::{test_pool, test_spec, test_worker_set};
 use kinference_fleet_state::samples::MetricsSample;
 
 struct Harness {
@@ -196,7 +196,7 @@ async fn retire_stops_discovery_and_drops_every_worker() {
     let h = harness();
     let pool = test_pool("a");
     h.coordinator
-        .on_create(&pool, &test_spec("a"))
+        .on_create(&pool, &test_worker_set("a"))
         .expect("discovery starts");
     let discovery = h
         .coordinator

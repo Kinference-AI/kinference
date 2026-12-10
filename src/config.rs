@@ -15,7 +15,7 @@ use kinference_fleet::FleetConfig;
 use kinference_fleet::coordinator::WorkerTaskSettings;
 use kinference_fleet::discovery::DiscoveryConfig;
 use kinference_fleet::ingest::{DEFAULT_REPLAY_TIMEOUT, IngestConfig};
-use kinference_fleet::pool::{PoolSpec, ReapPolicy};
+use kinference_fleet::pool::{PoolSpec, ReapPolicy, WorkerSetSpec};
 use kinference_fleet_state::profile::ProfileConfig;
 use kinference_router::body_store::BodyLimits;
 use kinference_router::metrics::MetricsConfig;
@@ -114,7 +114,7 @@ pub struct Config {
 }
 
 /// A `workerset` entry: one config-declared worker set. The Kubernetes equivalent is an
-/// `InferenceWorkerSet`; both reduce to a [`PoolSpec`].
+/// `InferenceWorkerSet`; both reduce to a [`WorkerSetSpec`].
 #[derive(Debug, Clone, Deserialize)]
 pub struct WorkerSetConfig {
     /// Must be unique.
@@ -213,7 +213,7 @@ impl Config {
 
     /// Resolve every `workerset` entry against its profile. An unknown
     /// profile is an error listing the defined ones.
-    pub fn pool_specs(&self) -> Result<Vec<PoolSpec>> {
+    pub fn worker_set_specs(&self) -> Result<Vec<WorkerSetSpec>> {
         let by_name: std::collections::HashMap<&str, &ProfileConfig> =
             self.profiles.iter().map(|p| (p.name.as_str(), p)).collect();
         self.worker_sets
@@ -231,18 +231,20 @@ impl Config {
                         defined.join(", ")
                     )
                 })?;
-                Ok(PoolSpec {
-                    key: PoolKey::local(&ws.name),
-                    name: ws.name.clone(),
-                    profile: profile.name.clone(),
-                    predictor: profile.predictor.clone(),
-                    picker: profile.picker.clone(),
-                    tokenize_mode: profile.tokenize.mode,
-                    render_base_url: ws.render_base_url.clone(),
+                Ok(WorkerSetSpec {
+                    pool: PoolSpec {
+                        key: PoolKey::local(&ws.name),
+                        name: ws.name.clone(),
+                        profile: profile.name.clone(),
+                        predictor: profile.predictor.clone(),
+                        picker: profile.picker.clone(),
+                        tokenize_mode: profile.tokenize.mode,
+                        render_base_url: ws.render_base_url.clone(),
+                        // Only CRs can set these.
+                        models_refresh_secs: None,
+                        static_models: None,
+                    },
                     discovery: ws.discovery.clone(),
-                    // Only CRs can set these.
-                    models_refresh_secs: None,
-                    static_models: None,
                 })
             })
             .collect()
@@ -285,7 +287,7 @@ impl Config {
     pub fn fleet(&self) -> Result<FleetConfig> {
         let observation_ttl = self.observation_ttl();
         Ok(FleetConfig {
-            specs: self.pool_specs()?,
+            specs: self.worker_set_specs()?,
             workers: WorkerTaskSettings {
                 poll_ms: self.metrics_poll_ms.unwrap_or(1000),
                 models_refresh_secs: self.models_refresh_secs.unwrap_or(30),
@@ -339,14 +341,14 @@ impl Config {
                 anyhow::bail!("duplicate profile name: {}", p.name);
             }
         }
-        let specs = self.pool_specs()?;
+        let specs = self.worker_set_specs()?;
         let mut seen_set_names = std::collections::HashSet::new();
         for spec in &specs {
-            if spec.name.trim().is_empty() {
+            if spec.pool.name.trim().is_empty() {
                 anyhow::bail!("every workerset must have a non-empty `name`");
             }
-            if !seen_set_names.insert(spec.name.clone()) {
-                anyhow::bail!("duplicate workerset name: {}", spec.name);
+            if !seen_set_names.insert(spec.pool.name.clone()) {
+                anyhow::bail!("duplicate workerset name: {}", spec.pool.name);
             }
             if spec
                 .discovery
@@ -357,7 +359,7 @@ impl Config {
             {
                 anyhow::bail!(
                     "workerset {}: discovery.service_name is required",
-                    spec.name
+                    spec.pool.name
                 );
             }
         }

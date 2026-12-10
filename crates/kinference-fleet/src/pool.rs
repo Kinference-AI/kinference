@@ -45,9 +45,6 @@ use kinference_fleet_state::workers::WorkerRegistry;
 
 /// A worker set with its profile resolved: everything needed to build a
 /// `pool::Pool`, whether declared in the config or by an `InferenceWorkerSet`.
-///
-/// Reconciles compare specs with `PartialEq` to decide whether a pool needs
-/// updating, and to decide whether a retired pool can be resurrected.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PoolSpec {
     pub key: PoolKey,
@@ -57,7 +54,6 @@ pub struct PoolSpec {
     pub picker: PickerConfig,
     pub tokenize_mode: TokenizeMode,
     pub render_base_url: Option<String>,
-    pub discovery: DiscoveryConfig,
     /// Per-set `/v1/models` refresh interval
     /// (`spec.modelDiscovery.interval`). `None` uses the fleet-wide
     /// `models_refresh_secs`.
@@ -65,6 +61,14 @@ pub struct PoolSpec {
     /// A fixed model list (`spec.modelDiscovery.mode: Static`); `/v1/models`
     /// is not polled. Lets engines that don't serve `/v1/models` be routable.
     pub static_models: Option<Vec<String>>,
+}
+
+/// What a reconcile takes for one worker set. A reconcile compares two
+/// with `PartialEq` to decide on an update or a resurrection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkerSetSpec {
+    pub pool: PoolSpec,
+    pub discovery: DiscoveryConfig,
 }
 
 /// An immutable view of the fleet's pools.
@@ -311,7 +315,7 @@ pub trait PoolHooks: Send + Sync {
     /// channel.
     ///
     /// On `Err` the pool is not published.
-    fn on_create(&self, pool: &Arc<Pool>, spec: &PoolSpec) -> Result<(), Error>;
+    fn on_create(&self, pool: &Arc<Pool>, spec: &WorkerSetSpec) -> Result<(), Error>;
 
     /// Drop every fleet-wide trace of this pool's workers: metrics samples,
     /// per-worker tasks.
@@ -353,7 +357,7 @@ enum CreateOutcome {
 
 struct Retired {
     pool: Arc<Pool>,
-    spec: PoolSpec,
+    spec: WorkerSetSpec,
     at: Instant,
 }
 
@@ -403,7 +407,7 @@ impl ReconcileReport {
 pub struct PoolManager {
     registry: Arc<PoolRegistry>,
     /// The live set, ordered so replicas publish pools in the same order.
-    live: BTreeMap<PoolKey, (Arc<Pool>, PoolSpec)>,
+    live: BTreeMap<PoolKey, (Arc<Pool>, WorkerSetSpec)>,
     retired: Vec<Retired>,
     hooks: Arc<dyn PoolHooks>,
     /// Process-wide token; every pool takes a child of it.
@@ -435,10 +439,12 @@ impl PoolManager {
     ///
     /// An empty `desired` retires everything, so the caller must not reconcile
     /// before its watch has listed.
-    pub fn reconcile(&mut self, desired: Vec<PoolSpec>) -> ReconcileReport {
+    pub fn reconcile(&mut self, desired: Vec<WorkerSetSpec>) -> ReconcileReport {
         let mut report = ReconcileReport::default();
-        let wanted: BTreeMap<PoolKey, PoolSpec> =
-            desired.into_iter().map(|s| (s.key.clone(), s)).collect();
+        let wanted: BTreeMap<PoolKey, WorkerSetSpec> = desired
+            .into_iter()
+            .map(|s| (s.pool.key.clone(), s))
+            .collect();
 
         let going: Vec<PoolKey> = self
             .live
@@ -457,26 +463,26 @@ impl PoolManager {
                 Some((pool, live_spec)) => {
                     // A declared model list is per-worker state in the shared
                     // registry, so push a change into the existing workers.
-                    if live_spec.static_models != spec.static_models {
+                    if live_spec.pool.static_models != spec.pool.static_models {
                         let touched = pool
                             .registry
-                            .reset_declared_models(spec.static_models.as_deref());
+                            .reset_declared_models(spec.pool.static_models.as_deref());
                         self.models.release(pool.id, &pool.name);
-                        if let Some(models) = spec.static_models.as_deref() {
+                        if let Some(models) = spec.pool.static_models.as_deref() {
                             self.models.associate(pool.id, &pool.name, models);
                         }
                         tracing::info!(
                             workerset = %key,
                             workers = touched,
-                            models = ?spec.static_models,
+                            models = ?spec.pool.static_models,
                             "declared models changed"
                         );
                     }
                     // Copy-on-write: new values, same id, same warm cache.
-                    let next = Arc::new(pool.with_spec(&spec));
+                    let next = Arc::new(pool.with_spec(&spec.pool));
                     tracing::info!(
                         workerset = %key,
-                        profile = %spec.profile,
+                        profile = %spec.pool.profile,
                         "worker set updated"
                     );
                     self.live.insert(key.clone(), (next, spec));
@@ -542,18 +548,18 @@ impl PoolManager {
 
     /// Bring a worker set into service, reusing a retired pool when one matches
     /// exactly.
-    fn create(&mut self, spec: PoolSpec) -> CreateOutcome {
+    fn create(&mut self, spec: WorkerSetSpec) -> CreateOutcome {
         let (pool, resurrected) = match self.take_resurrectable(&spec) {
             Some(pool) => (pool, true),
             None => (
-                Arc::new(Pool::from_spec(PoolId::next(), &spec, &self.parent)),
+                Arc::new(Pool::from_spec(PoolId::next(), &spec.pool, &self.parent)),
                 false,
             ),
         };
         // Hooks before publishing, so a published pool is fully wired.
         if let Err(err) = self.hooks.on_create(&pool, &spec) {
             tracing::error!(
-                workerset = %spec.key,
+                workerset = %spec.pool.key,
                 error = &err as &dyn StdError,
                 "failed to start the worker set's discovery"
             );
@@ -568,12 +574,12 @@ impl PoolManager {
             return CreateOutcome::Failed;
         }
         tracing::info!(
-            workerset = %spec.key,
-            profile = %spec.profile,
+            workerset = %spec.pool.key,
+            profile = %spec.pool.profile,
             resurrected,
             "worker set created"
         );
-        self.live.insert(spec.key.clone(), (pool, spec));
+        self.live.insert(spec.pool.key.clone(), (pool, spec));
         self.publish();
         if resurrected {
             CreateOutcome::Resurrected
@@ -586,11 +592,11 @@ impl PoolManager {
     ///
     /// A changed spec doesn't resurrect: the retired pool's indexer and
     /// registry belong to the old one.
-    fn take_resurrectable(&mut self, spec: &PoolSpec) -> Option<Arc<Pool>> {
+    fn take_resurrectable(&mut self, spec: &WorkerSetSpec) -> Option<Arc<Pool>> {
         let idx = self
             .retired
             .iter()
-            .position(|r| r.pool.key == spec.key && r.spec == *spec)?;
+            .position(|r| r.pool.key == spec.pool.key && r.spec == *spec)?;
         Some(self.retired.remove(idx).pool)
     }
 
@@ -644,9 +650,17 @@ pub fn test_spec(name: &str) -> PoolSpec {
         picker: PickerConfig::default(),
         tokenize_mode: TokenizeMode::default(),
         render_base_url: None,
-        discovery: DiscoveryConfig::default(),
         models_refresh_secs: None,
         static_models: None,
+    }
+}
+
+/// A minimal worker set for the fleet's tests.
+#[cfg(test)]
+pub(crate) fn test_worker_set(name: &str) -> WorkerSetSpec {
+    WorkerSetSpec {
+        pool: test_spec(name),
+        discovery: DiscoveryConfig::default(),
     }
 }
 
