@@ -20,9 +20,10 @@ use crate::error::Error;
 use crate::eviction::{self, EvictionReason};
 use crate::ingest::{self, IngestConfig};
 use crate::metrics::FleetMetrics;
-use crate::pool::{Pool, PoolHooks, WorkerContext, WorkerSetSpec};
+use crate::pool::{PoolHooks, WorkerContext, WorkerSetSpec};
 use crate::scrape::{spawn_metrics_poller, spawn_one_shot_warmup};
 use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::pool::Pool;
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::{Membership, ServedModelsVerdict};
 

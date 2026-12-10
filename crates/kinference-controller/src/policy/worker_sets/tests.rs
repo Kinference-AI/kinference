@@ -483,13 +483,13 @@ fn watcher_with(
     profiles: Vec<ProfileConfig>,
 ) -> (
     WorkerSetWatcher,
-    std::sync::Arc<kinference_fleet::pool::PoolRegistry>,
+    std::sync::Arc<kinference_fleet_state::pool::PoolRegistry>,
 ) {
     let (store, mut writer) = reflector::store::<InferenceWorkerSet>();
     for s in sets {
         writer.apply_watcher_event(&watcher::Event::Apply(s.clone()));
     }
-    let registry = kinference_fleet::pool::PoolRegistry::new();
+    let registry = kinference_fleet_state::pool::PoolRegistry::new();
     let manager = kinference_fleet::pool::PoolManager::new(
         registry.clone(),
         std::sync::Arc::new(NoopHooks),
@@ -525,12 +525,12 @@ struct NoopHooks;
 impl kinference_fleet::pool::PoolHooks for NoopHooks {
     fn on_create(
         &self,
-        _pool: &std::sync::Arc<kinference_fleet::pool::Pool>,
+        _pool: &std::sync::Arc<kinference_fleet_state::pool::Pool>,
         _spec: &WorkerSetSpec,
     ) -> Result<(), kinference_fleet::error::Error> {
         Ok(())
     }
-    fn on_retire(&self, _pool: &std::sync::Arc<kinference_fleet::pool::Pool>) {}
+    fn on_retire(&self, _pool: &std::sync::Arc<kinference_fleet_state::pool::Pool>) {}
 }
 
 #[tokio::test]

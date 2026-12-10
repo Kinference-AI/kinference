@@ -2085,10 +2085,12 @@ name = "kinference-fleet-state"
 version = "0.1.0"
 dependencies = [
  "dashmap",
+ "dynamo-kv-router",
  "kinference-policy",
  "prometheus",
  "serde",
  "tokio",
+ "tokio-util",
  "tracing",
 ]
 

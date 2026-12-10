@@ -18,8 +18,8 @@ use prometheus::proto::MetricFamily;
 use prometheus::{GaugeVec, IntGauge, IntGaugeVec, Opts, Registry};
 use tokio::time::Instant;
 
-use crate::pool::PoolRegistry;
 use kinference_fleet_state::metrics::family;
+use kinference_fleet_state::pool::PoolRegistry;
 use kinference_fleet_state::samples::MetricsRegistry;
 
 /// How long one tree dump serves `kinference_index_blocks` and

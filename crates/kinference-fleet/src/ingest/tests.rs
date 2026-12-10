@@ -10,8 +10,8 @@ use tokio_util::sync::CancellationToken;
 use crate::discovery::WorkerConfig;
 use crate::eviction::{self, EvictionRx};
 use crate::metrics::FleetMetrics;
-use crate::pool::{Pool, test_pool};
 use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::pool::{Pool, test_pool};
 
 const FULL: Option<KvCacheSpecKind> = Some(KvCacheSpecKind::FullAttention);
 

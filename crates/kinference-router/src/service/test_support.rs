@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 use super::*;
 pub(crate) use crate::tokenizer::test_support::Render;
 use crate::tokenizer::test_support::{FakeRender, worker};
-use kinference_fleet::pool::{PoolMap, PoolRegistry, test_spec};
+use kinference_fleet_state::pool::{PoolMap, PoolRegistry, test_spec};
 use kinference_policy::crd::{
     InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet,
 };

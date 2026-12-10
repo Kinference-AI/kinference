@@ -27,7 +27,8 @@ use tokio_util::sync::CancellationToken;
 use crate::api::ApiServer;
 use crate::sync;
 use kinference_fleet::discovery::{DiscoveryConfig, DiscoveryDefaults, PortRef, PortRefs};
-use kinference_fleet::pool::{PoolSpec, WorkerSetSpec};
+use kinference_fleet::pool::WorkerSetSpec;
+use kinference_fleet_state::pool::PoolSpec;
 use kinference_fleet_state::profile::ProfileConfig;
 
 /// Worker sets that produced no pool, published for the status writer. A

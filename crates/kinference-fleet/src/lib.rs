@@ -1,6 +1,6 @@
 //! The fleet: which workers exist and what state they are in.
 //!
-//! A worker set resolves to a `WorkerSetSpec`; a [`pool::Pool`] is its runtime
+//! A worker set resolves to a `WorkerSetSpec`; a `Pool` is its runtime
 //! state. The coordinator adds and drops workers from discovery and
 //! eviction events, and each worker gets a scrape task and a ZMQ ingest
 //! task. [`Fleet`] builds it all and [`FleetHandles`] is what the router and
@@ -18,7 +18,8 @@
 //! - [`ingest`][]: the ZMQ KV-event listener per worker, replay, and
 //!   block-size checks.
 //! - [`metrics`][]: `FleetMetrics`.
-//! - [`pool`][]: `Pool`, `WorkerContext`, `PoolRegistry` and `PoolManager`.
+//! - [`pool`][]: `WorkerSetSpec`, `WorkerContext`, `PoolHooks` and
+//!   `PoolManager`.
 //! - [`scrape`][]: the scrape of worker `/metrics` and `/v1/models`.
 //! - [`start`][]: `Fleet`, which builds and runs the above.
 

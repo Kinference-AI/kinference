@@ -9,8 +9,9 @@ use crate::coordinator::{Coordinator, Handles, Inbox, WorkerTaskSettings};
 use crate::discovery::DiscoveryFactory;
 use crate::error::Error;
 use crate::metrics::FleetMetrics;
-use crate::pool::{PoolManager, PoolRegistry, ReapPolicy, WorkerSetSpec};
+use crate::pool::{PoolManager, ReapPolicy, WorkerSetSpec};
 use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::pool::PoolRegistry;
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::Membership;
 

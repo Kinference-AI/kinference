@@ -2,7 +2,7 @@ use super::*;
 use crate::service::test_support::{Render, ServiceBuilder, TestService};
 use std::time::Duration;
 
-use kinference_fleet::pool::{PoolRegistry, test_pool};
+use kinference_fleet_state::pool::{PoolRegistry, test_pool};
 
 fn score(endpoint: &str, queue_waiting: u32) -> WorkerScore {
     WorkerScore {
@@ -493,7 +493,7 @@ async fn scoring_cuts_the_prompt_at_each_workers_block_size() {
 #[tokio::test]
 async fn scoring_counts_no_blocks_when_no_worker_has_a_block_size() {
     let t = ServiceBuilder::new().build().await;
-    let pool = kinference_fleet::pool::test_pool("cold-ws");
+    let pool = kinference_fleet_state::pool::test_pool("cold-ws");
     for (id, addr) in [(1, "10.0.0.1:8000"), (2, "10.0.0.2:8000")] {
         let unlearned = WorkerEntry {
             indexed_group: None,

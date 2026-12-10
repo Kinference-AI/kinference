@@ -1,7 +1,8 @@
 use super::*;
 
 use crate::discovery::DiscoveryTask;
-use crate::pool::{test_pool, test_spec, test_worker_set};
+use crate::pool::test_worker_set;
+use kinference_fleet_state::pool::{test_pool, test_spec};
 use kinference_fleet_state::samples::MetricsSample;
 
 struct Harness {

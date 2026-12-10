@@ -75,7 +75,7 @@ pub struct InflightHandles {
 }
 
 impl InflightHandles {
-    pub fn of(pool: &kinference_fleet::pool::Pool) -> Self {
+    pub fn of(pool: &kinference_fleet_state::pool::Pool) -> Self {
         Self {
             inflight: pool.inflight.clone(),
             prefixes: pool.inflight_prefixes.clone(),

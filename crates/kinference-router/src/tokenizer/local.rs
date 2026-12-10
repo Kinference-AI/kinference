@@ -51,8 +51,8 @@ use super::{TokenizeInput, TokenizeOutcome, TokenizeRequest};
 use crate::error::Error;
 use crate::metrics::RouterMetrics;
 use crate::warn_once::WarnOnce;
-use kinference_fleet::pool::{Pool, PoolRegistry};
 use kinference_fleet_state::models::ModelClaim;
+use kinference_fleet_state::pool::{Pool, PoolRegistry};
 use kinference_fleet_state::profile::TokenizeMode;
 
 /// `tokenize.local`. See `tokenizer::local`.

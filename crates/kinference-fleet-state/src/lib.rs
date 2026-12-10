@@ -4,6 +4,7 @@
 //! - [`inflight`][]: picks and prefixes not yet observed.
 //! - [`metrics`][]: the helpers that register a family.
 //! - [`models`][]: `ModelIndex`.
+//! - [`pool`][]: `PoolSpec`, `Pool`, `PoolMap` and `PoolRegistry`.
 //! - [`profile`][]: the tuning of a pool.
 //! - [`samples`][]: `MetricsRegistry`, each worker's last load sample.
 //! - `sync`: lock helpers that recover from poisoning.
@@ -12,6 +13,7 @@
 pub mod inflight;
 pub mod metrics;
 pub mod models;
+pub mod pool;
 pub mod profile;
 pub mod samples;
 pub mod sync;

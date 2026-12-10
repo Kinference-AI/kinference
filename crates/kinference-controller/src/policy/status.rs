@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::api::{ApiServer, Object};
 use crate::sync;
-use kinference_fleet::pool::Pool;
+use kinference_fleet_state::pool::Pool;
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_policy::store::PolicyStore;
 
@@ -849,7 +849,7 @@ fn cache_key(kind: &'static str, ns: &str, name: &str, uid: Option<&str>) -> Cac
 /// The live state the status writer reads, built once in `server`.
 pub struct StatusHandles {
     pub store: Arc<PolicyStore>,
-    pub pools: Arc<kinference_fleet::pool::PoolRegistry>,
+    pub pools: Arc<kinference_fleet_state::pool::PoolRegistry>,
     /// Worker sets that produced no pool, which appear in no `PolicyIndex`.
     pub rejections: Arc<super::worker_sets::RejectionStore>,
     pub metrics: Arc<MetricsRegistry>,
@@ -866,7 +866,7 @@ pub struct StatusHandles {
 pub struct StatusWriter<A: ApiServer> {
     api: A,
     store: Arc<PolicyStore>,
-    pools: Arc<kinference_fleet::pool::PoolRegistry>,
+    pools: Arc<kinference_fleet_state::pool::PoolRegistry>,
     rejections: Arc<super::worker_sets::RejectionStore>,
     metrics: Arc<MetricsRegistry>,
     provider_health: Arc<kinference_policy::provider_health::ProviderHealthStore>,

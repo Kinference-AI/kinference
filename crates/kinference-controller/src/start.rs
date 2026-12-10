@@ -3,7 +3,8 @@
 use std::error::Error as StdError;
 use std::sync::Arc;
 
-use kinference_fleet::pool::{PoolManager, PoolRegistry};
+use kinference_fleet::pool::PoolManager;
+use kinference_fleet_state::pool::PoolRegistry;
 use kinference_fleet_state::profile::ProfileConfig;
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_policy::gateway_backends::GatewayBackendStore;

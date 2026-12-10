@@ -12,6 +12,8 @@ test-util = []
 
 [dependencies]
 kinference-policy.workspace = true
+dynamo-kv-router.workspace = true
+tokio-util.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 serde.workspace = true
 tracing.workspace = true
@@ -21,6 +23,8 @@ prometheus.workspace = true
 [dev-dependencies]
 kinference-policy = { workspace = true, features = ["test-util"] }
 
+
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 
 [lints]
 workspace = true
