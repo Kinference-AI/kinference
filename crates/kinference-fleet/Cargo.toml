@@ -12,6 +12,7 @@ test-util = []
 
 [dependencies]
 kinference-policy.workspace = true
+kinference-fleet-state.workspace = true
 dynamo-kv-router.workspace = true
 # `net` for `AsyncFd` around the ZMQ socket fd.
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }

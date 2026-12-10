@@ -1,5 +1,5 @@
 use super::*;
-use kinference_fleet::profile::{
+use kinference_fleet_state::profile::{
     PickerConfig, PredictorConfig, ProfileTokenizeConfig, TokenizeMode,
 };
 use kinference_policy::crd::{InferenceWorkerSetSpec, KvEvents, ServiceRef};
@@ -494,7 +494,7 @@ fn watcher_with(
         registry.clone(),
         std::sync::Arc::new(NoopHooks),
         CancellationToken::new(),
-        std::sync::Arc::new(kinference_fleet::models::ModelIndex::new()),
+        std::sync::Arc::new(kinference_fleet_state::models::ModelIndex::new()),
         kinference_fleet::pool::ReapPolicy {
             linger: Duration::ZERO,
             backstop: Duration::from_secs(600),

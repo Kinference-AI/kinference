@@ -16,7 +16,7 @@ use kinference_fleet::coordinator::WorkerTaskSettings;
 use kinference_fleet::discovery::DiscoveryConfig;
 use kinference_fleet::ingest::{DEFAULT_REPLAY_TIMEOUT, IngestConfig};
 use kinference_fleet::pool::{PoolSpec, ReapPolicy};
-use kinference_fleet::profile::ProfileConfig;
+use kinference_fleet_state::profile::ProfileConfig;
 use kinference_router::body_store::BodyLimits;
 use kinference_router::metrics::MetricsConfig;
 use kinference_router::service::RouterConfig;

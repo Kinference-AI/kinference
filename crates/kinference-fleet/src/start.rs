@@ -9,10 +9,10 @@ use crate::coordinator::{Coordinator, Handles, Inbox, WorkerTaskSettings};
 use crate::discovery::DiscoveryFactory;
 use crate::error::Error;
 use crate::metrics::FleetMetrics;
-use crate::models::ModelIndex;
 use crate::pool::{PoolManager, PoolRegistry, PoolSpec, ReapPolicy};
 use crate::scrape::MetricsRegistry;
 use crate::workers::Membership;
+use kinference_fleet_state::models::ModelIndex;
 
 /// The fleet's settings, from the server's config.
 pub struct FleetConfig {

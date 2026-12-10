@@ -10,6 +10,7 @@ license.workspace = true
 gateway-cp-proto.workspace = true
 gateway-state.workspace = true
 http.workspace = true
+kinference-fleet-state.workspace = true
 kinference-fleet.workspace = true
 kinference-policy.workspace = true
 parking_lot.workspace = true

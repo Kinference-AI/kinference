@@ -20,10 +20,10 @@ use crate::error::Error;
 use crate::eviction::{self, EvictionReason};
 use crate::ingest::{self, IngestConfig};
 use crate::metrics::FleetMetrics;
-use crate::models::ModelIndex;
 use crate::pool::{Pool, PoolHooks, PoolSpec, WorkerContext};
 use crate::scrape::{MetricsRegistry, spawn_metrics_poller, spawn_one_shot_warmup};
 use crate::workers::{Membership, ServedModelsVerdict, WorkerEntry};
+use kinference_fleet_state::models::ModelIndex;
 
 /// Shared handles, built by `Fleet::new`.
 pub struct Handles {

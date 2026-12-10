@@ -9,8 +9,8 @@ use std::time::Duration;
 use crate::metrics::RouterMetrics;
 
 use super::{TokenizeInput, TokenizeRequest};
-use kinference_fleet::profile::TokenizeMode;
 use kinference_fleet::workers::WorkerEntry;
+use kinference_fleet_state::profile::TokenizeMode;
 
 /// What the fake `/render` answers.
 #[derive(Clone)]

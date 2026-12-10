@@ -914,7 +914,7 @@ async fn each_candidate_is_predicted_with_its_own_worker_sets_model() {
 
     let c = body["effectiveCandidates"].as_array().unwrap();
     let ttft = |i: usize| c[i]["predictedTtftMs"].as_f64().unwrap();
-    let p = kinference_fleet::profile::PredictorConfig::default();
+    let p = kinference_fleet_state::profile::PredictorConfig::default();
     let cold = p.base_ms
         + p.attention_uncached_token_ms * 4096.0
         + p.attention_uncached_per_every_token_ms * 4096.0 * 4096.0;

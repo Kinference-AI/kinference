@@ -36,12 +36,12 @@ use tokio_util::sync::CancellationToken;
 use crate::discovery::{DiscoveryConfig, WorkerConfig};
 use crate::error::Error;
 use crate::eviction::EvictionTx;
-use crate::inflight::{InflightPrefixes, InflightRegistry};
 use crate::metrics::FleetMetrics;
-use crate::models::ModelIndex;
-use crate::profile::{PickerConfig, PredictorConfig, TokenizeMode};
-use crate::sync::{read, write};
 use crate::workers::WorkerRegistry;
+use kinference_fleet_state::inflight::{InflightPrefixes, InflightRegistry};
+use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
+use kinference_fleet_state::sync::{read, write};
 
 /// A worker set with its profile resolved: everything needed to build a
 /// `pool::Pool`, whether declared in the config or by an `InferenceWorkerSet`.

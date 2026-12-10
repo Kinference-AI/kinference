@@ -38,7 +38,7 @@ pub enum ServedModelsVerdict {
 }
 
 use crate::discovery::WorkerConfig;
-use crate::sync::lock;
+use kinference_fleet_state::sync::lock;
 
 /// Extract `host:port` from an engine HTTP base URL.
 /// `http://127.0.0.1:8000/` → `127.0.0.1:8000`. Returns `None` if the

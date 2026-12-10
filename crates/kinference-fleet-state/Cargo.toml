@@ -1,0 +1,21 @@
+[package]
+name = "kinference-fleet-state"
+description = "The read side of the fleet: pools, the worker registry, the model index, load samples and the in-flight trackers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+kinference-policy.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+serde.workspace = true
+tracing.workspace = true
+dashmap.workspace = true
+prometheus.workspace = true
+
+[dev-dependencies]
+kinference-policy = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

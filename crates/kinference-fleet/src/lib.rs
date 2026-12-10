@@ -15,19 +15,13 @@
 //! - [`eviction`][]: the channel that asks the coordinator to drop a worker.
 //! - [`gauges`][]: the Prometheus collector for worker health, saturation and
 //!   index size, computed at gather.
-//! - [`inflight`][]: per-endpoint picks not yet observed, and prefixes
-//!   dispatched but not yet in the index.
 //! - [`ingest`][]: the ZMQ KV-event listener per worker, replay, and
 //!   block-size checks.
-//! - [`metrics`][]: `FleetMetrics`, and the helpers every crate registers its
-//!   families with.
-//! - [`models`][]: `ModelIndex`, which pools serve each model.
+//! - [`metrics`][]: `FleetMetrics`.
 //! - [`pool`][]: `Pool`, `WorkerContext`, `PoolRegistry` and `PoolManager`.
-//! - [`profile`][]: the tuning a pool carries, as data only.
 //! - [`scrape`][]: the scrape of worker `/metrics` and `/v1/models`, and the
 //!   registry of samples.
 //! - [`start`][]: `Fleet`, which builds and runs the above.
-//! - `sync`: lock helpers that recover from poisoning.
 //! - [`workers`][]: `WorkerRegistry`, per-worker entries, served models,
 //!   readiness.
 
@@ -36,15 +30,11 @@ pub mod discovery;
 pub mod error;
 pub mod eviction;
 pub mod gauges;
-pub mod inflight;
 pub mod ingest;
 pub mod metrics;
-pub mod models;
 pub mod pool;
-pub mod profile;
 pub mod scrape;
 pub mod start;
-mod sync;
 pub mod workers;
 
 pub use error::Error;

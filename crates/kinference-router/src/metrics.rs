@@ -10,7 +10,7 @@ use prometheus::{
 };
 use serde::Deserialize;
 
-use kinference_fleet::metrics::{histogram_vec, int_counter, int_counter_vec, int_gauge};
+use kinference_fleet_state::metrics::{histogram_vec, int_counter, int_counter_vec, int_gauge};
 use kinference_policy::ApiCall;
 
 /// `metrics`: labelling of the metrics kinference publishes.

@@ -2,6 +2,7 @@
 members = [
     ".",
     "crates/kinference-policy",
+    "crates/kinference-fleet-state",
     "crates/kinference-fleet",
     "crates/kinference-router",
     "crates/kinference-controller",
@@ -20,6 +21,7 @@ members = [
 default-members = [
     ".",
     "crates/kinference-policy",
+    "crates/kinference-fleet-state",
     "crates/kinference-fleet",
     "crates/kinference-router",
     "crates/kinference-controller",
@@ -47,6 +49,7 @@ publish = false
 
 [workspace.dependencies]
 kinference-policy = { path = "crates/kinference-policy" }
+kinference-fleet-state = { path = "crates/kinference-fleet-state" }
 kinference-fleet = { path = "crates/kinference-fleet" }
 kinference-router = { path = "crates/kinference-router" }
 kinference-controller = { path = "crates/kinference-controller" }
@@ -118,6 +121,7 @@ license.workspace = true
 
 [dependencies]
 kinference-policy.workspace = true
+kinference-fleet-state.workspace = true
 kinference-fleet.workspace = true
 kinference-router.workspace = true
 kinference-controller.workspace = true

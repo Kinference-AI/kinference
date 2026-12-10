@@ -1,0 +1,14 @@
+//! The read side of the fleet: the state that a pick reads and commits
+//! into. The crate spawns no task and depends on no `zmq` or HTTP client.
+//!
+//! - [`inflight`][]: picks and prefixes not yet observed.
+//! - [`metrics`][]: the helpers that register a family.
+//! - [`models`][]: `ModelIndex`.
+//! - [`profile`][]: the tuning of a pool.
+//! - `sync`: lock helpers that recover from poisoning.
+
+pub mod inflight;
+pub mod metrics;
+pub mod models;
+pub mod profile;
+pub mod sync;

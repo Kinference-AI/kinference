@@ -23,10 +23,10 @@ use crate::picker::WorkerScore;
 use crate::tokenizer::{self, TokenizeConfig, TokenizeInput};
 use crate::warn_once::WarnOnce;
 use kinference_fleet::FleetHandles;
-use kinference_fleet::models::ModelIndex;
 use kinference_fleet::pool::Pool;
 use kinference_fleet::scrape::MetricsRegistry;
 use kinference_fleet::workers::{WorkerEntry, most_common_block_size};
+use kinference_fleet_state::models::ModelIndex;
 use kinference_policy::provider_health::ProviderHealthStore;
 use kinference_policy::store::PolicyStore;
 use prometheus::Registry;
@@ -733,7 +733,7 @@ fn best_group(
             .scores
             .iter()
             .map(|s| {
-                let summaries: Vec<kinference_fleet::inflight::InflightSummary> = group
+                let summaries: Vec<kinference_fleet_state::inflight::InflightSummary> = group
                     .pool
                     .inflight_prefixes
                     .dispatches_for(&s.endpoint)

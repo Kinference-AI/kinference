@@ -15,7 +15,7 @@ use dashmap::DashMap;
 use crate::metrics::RouterMetrics;
 use crate::picker::WaitPrediction;
 use crate::picker::WorkerScore;
-use kinference_fleet::profile::{PickerConfig, PredictorConfig};
+use kinference_fleet_state::profile::{PickerConfig, PredictorConfig};
 use kinference_policy::ApiCall;
 
 /// Quality-of-service class for a request, mapped from the proto
@@ -70,8 +70,8 @@ impl Qos {
 /// two small maps outlive it, for as long as an observation needs them.
 #[derive(Clone)]
 pub struct InflightHandles {
-    pub inflight: std::sync::Arc<kinference_fleet::inflight::InflightRegistry>,
-    pub prefixes: std::sync::Arc<kinference_fleet::inflight::InflightPrefixes>,
+    pub inflight: std::sync::Arc<kinference_fleet_state::inflight::InflightRegistry>,
+    pub prefixes: std::sync::Arc<kinference_fleet_state::inflight::InflightPrefixes>,
 }
 
 impl InflightHandles {
