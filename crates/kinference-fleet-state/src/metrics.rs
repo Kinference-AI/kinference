@@ -9,7 +9,7 @@ use prometheus::{
 /// Unwrap a family's construction. Names and label sets are static
 /// literals, so a failure is a typo that every test building the family
 /// catches.
-pub fn family<C>(built: prometheus::Result<C>) -> C {
+pub(crate) fn family<C>(built: prometheus::Result<C>) -> C {
     built.expect("metric names and label sets are static literals")
 }
 

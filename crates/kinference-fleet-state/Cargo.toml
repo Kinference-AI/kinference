@@ -14,7 +14,7 @@ test-util = []
 kinference-policy.workspace = true
 dynamo-kv-router.workspace = true
 tokio-util.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 serde.workspace = true
 tracing.workspace = true
 dashmap.workspace = true

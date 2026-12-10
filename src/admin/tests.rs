@@ -102,7 +102,10 @@ async fn the_first_scrape_shows_the_fleet_gauges_with_no_task_running() {
     let p = pool("warm");
     p.registry.register(1, ready_entry());
     p.indexer
-        .apply_event(kinference_fleet::gauges::test_stored_event(1, &[1, 2]))
+        .apply_event(kinference_fleet_state::gauges::test_stored_event(
+            1,
+            &[1, 2],
+        ))
         .await;
     registry.publish(Arc::new(kinference_fleet_state::pool::PoolMap::from_pools(
         vec![p],

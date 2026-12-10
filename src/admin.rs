@@ -20,7 +20,7 @@ use axum::{
 use tokio_util::sync::CancellationToken;
 
 use crate::metrics;
-use kinference_fleet::gauges::FleetGauges;
+use kinference_fleet_state::gauges::FleetGauges;
 use kinference_fleet_state::pool::PoolRegistry;
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_policy::store::PolicyStore;

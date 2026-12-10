@@ -13,8 +13,6 @@
 //!   factory the server supplies.
 //! - [`error`][]: the fleet's error type.
 //! - [`eviction`][]: the channel that asks the coordinator to drop a worker.
-//! - [`gauges`][]: the Prometheus collector for worker health, saturation and
-//!   index size, computed at gather.
 //! - [`ingest`][]: the ZMQ KV-event listener per worker, replay, and
 //!   block-size checks.
 //! - [`metrics`][]: `FleetMetrics`.
@@ -27,7 +25,6 @@ pub mod coordinator;
 pub mod discovery;
 pub mod error;
 pub mod eviction;
-pub mod gauges;
 pub mod ingest;
 pub mod metrics;
 pub mod pool;

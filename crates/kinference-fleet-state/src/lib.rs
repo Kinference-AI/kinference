@@ -1,6 +1,7 @@
 //! The read side of the fleet: the state that a pick reads and commits
 //! into. The crate spawns no task and depends on no `zmq` or HTTP client.
 //!
+//! - [`gauges`][]: the collector for worker and index gauges.
 //! - [`inflight`][]: picks and prefixes not yet observed.
 //! - [`metrics`][]: the helpers that register a family.
 //! - [`models`][]: `ModelIndex`.
@@ -10,6 +11,7 @@
 //! - `sync`: lock helpers that recover from poisoning.
 //! - [`workers`][]: `WorkerRegistry` and its entries.
 
+pub mod gauges;
 pub mod inflight;
 pub mod metrics;
 pub mod models;
