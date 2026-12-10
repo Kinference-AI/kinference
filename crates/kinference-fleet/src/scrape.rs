@@ -321,6 +321,32 @@ impl MetricsRegistry {
         ((qs / n) as f32, ((ks / n) as f32).clamp(0.0, 1.0))
     }
 
+    /// Fills the windowed fields of `sample`, then stores it as the latest.
+    pub fn record(&self, worker_id_num: u64, mut sample: MetricsSample) {
+        if let Some(now) = sample.scraped_at {
+            let (qm, km) = self.record_and_compute_means(
+                worker_id_num,
+                now,
+                sample.waiting,
+                sample.kv_cache_usage,
+            );
+            sample.waiting_mean = qm;
+            sample.kv_cache_usage_mean = km;
+            sample.completion_rate_per_sec =
+                self.record_and_compute_rate(worker_id_num, now, sample.completions_total);
+            // The counter pair uses our window, so it wins over the gauge.
+            if sample.prefix_cache_queries_total > 0 {
+                sample.prefix_cache_hit_rate = self.record_and_compute_hit_rate(
+                    worker_id_num,
+                    now,
+                    sample.prefix_cache_hits_total,
+                    sample.prefix_cache_queries_total,
+                );
+            }
+        }
+        self.by_worker.insert(worker_id_num, sample);
+    }
+
     pub fn latest(&self, worker_id_num: u64) -> MetricsSample {
         self.sample(worker_id_num).unwrap_or_default()
     }
@@ -338,9 +364,7 @@ impl MetricsRegistry {
         self.by_worker.insert(worker_id_num, sample);
     }
 
-    /// Record `info` as this worker's served-models list. Test-only.
-    #[cfg(any(test, feature = "test-util"))]
-    pub fn record_models_for_test(&self, worker_id_num: u64, info: ModelsInfo) {
+    pub fn record_models(&self, worker_id_num: u64, info: ModelsInfo) {
         self.models_by_worker.insert(worker_id_num, info);
     }
 
@@ -465,9 +489,7 @@ pub fn spawn_one_shot_warmup(ctx: WorkerContext, samples: Arc<MetricsRegistry>) 
                 if let Some(eng) = detected_engine {
                     workers.set_engine(cfg.worker_id_num, eng);
                 }
-                samples
-                    .models_by_worker
-                    .insert(cfg.worker_id_num, ModelsInfo { models });
+                samples.record_models(cfg.worker_id_num, ModelsInfo { models });
             }
             Err(err) => {
                 tracing::debug!(
@@ -618,9 +640,7 @@ pub fn spawn_metrics_poller(
                         } else {
                             String::new()
                         };
-                        samples
-                            .models_by_worker
-                            .insert(cfg.worker_id_num, ModelsInfo { models });
+                        samples.record_models(cfg.worker_id_num, ModelsInfo { models });
                         warned_about_models = false;
                     }
                     Err(err) => {
@@ -649,36 +669,9 @@ pub fn spawn_metrics_poller(
             )
             .await
             {
-                Ok(mut sample) => {
+                Ok(sample) => {
                     first_scrape = false;
-                    // Record this scrape and read back the windowed values.
-                    if let Some(now) = sample.scraped_at {
-                        let (qm, km) = samples.record_and_compute_means(
-                            cfg.worker_id_num,
-                            now,
-                            sample.waiting,
-                            sample.kv_cache_usage,
-                        );
-                        sample.waiting_mean = qm;
-                        sample.kv_cache_usage_mean = km;
-                        sample.completion_rate_per_sec = samples.record_and_compute_rate(
-                            cfg.worker_id_num,
-                            now,
-                            sample.completions_total,
-                        );
-                        // The vLLM counter pair, when present, takes
-                        // precedence over a gauge value, since it uses our
-                        // window.
-                        if sample.prefix_cache_queries_total > 0 {
-                            sample.prefix_cache_hit_rate = samples.record_and_compute_hit_rate(
-                                cfg.worker_id_num,
-                                now,
-                                sample.prefix_cache_hits_total,
-                                sample.prefix_cache_queries_total,
-                            );
-                        }
-                    }
-                    samples.by_worker.insert(cfg.worker_id_num, sample);
+                    samples.record(cfg.worker_id_num, sample);
                     warned_about_scrape = false;
                 }
                 Err(err) => {

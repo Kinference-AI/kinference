@@ -2124,7 +2124,7 @@ fn make_busy(t: &TestService, id: u64) {
 
 /// Gives worker `id` a context window of `len` tokens for `model`.
 fn set_context_window(t: &TestService, id: u64, model: &str, len: u32) {
-    t.svc.scoring.scrape.record_models_for_test(
+    t.svc.scoring.scrape.record_models(
         id,
         kinference_fleet::scrape::ModelsInfo {
             models: vec![kinference_fleet::scrape::ModelEntry {
