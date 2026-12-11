@@ -118,6 +118,7 @@ fn apply_upsert(store: &Store, upsert: pb::Upsert, out: &mut Affected) -> Result
             store.set_pick_settings(Some(fleet::pick_settings(s)?));
             out.pick_settings = true;
         }
+        pb::upsert::Body::WorkerLoad(_) => {}
     }
     Ok(())
 }
