@@ -175,6 +175,11 @@ sent. The stream registers one block sink, sends a worker's blocks as one
 dump, and then sends the worker's events in batches. A worker whose events
 overflow the stream's queue gets a new dump on the open stream.
 
+Each open stream also sends the load of the workers that it has sent. The
+stream registers one load sink, keeps the latest sample of each worker,
+and sends the changed samples in one update, at most once a second. The
+publisher and the snapshot hold no load.
+
 **Invariants.** Only the server crate imports this crate. `tonic` stays in
 the `server` module. `Watch` sends nothing before the publisher's first
 publish, which waits until the policy snapshot, the `GatewayBackend` watch,

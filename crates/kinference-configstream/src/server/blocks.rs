@@ -1,4 +1,5 @@
-//! The block events of one `Watch` stream.
+//! One `Watch` stream: its config updates, its block events and its
+//! worker load.
 //!
 //! A stream sends a worker's cached blocks as one dump and then as the
 //! worker's events. The dump names the sequence number that it reflects,
@@ -27,6 +28,8 @@ use tokio::sync::{Notify, broadcast, mpsc};
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 use tonic::Status;
+
+use super::load::{LoadSource, StreamLoad};
 
 /// Events that one stream holds between two batches. A full queue costs
 /// the worker of the next event a dump.
@@ -170,9 +173,10 @@ impl BlockSink for StreamSink {
     }
 }
 
-/// One stream's config updates and block events.
+/// One stream's config updates, block events and worker load.
 pub(super) struct BlockStream {
     source: BlockSource,
+    load: StreamLoad,
     sink: Arc<StreamSink>,
     events: mpsc::Receiver<BlockEvent>,
     /// The worker set of each worker that the stream has sent.
@@ -186,8 +190,8 @@ pub(super) struct BlockStream {
 
 impl BlockStream {
     /// `bootstrap` is the stream's first update. Each worker in it gets a
-    /// dump after it.
-    pub(super) fn new(source: BlockSource, bootstrap: &pb::ConfigUpdate) -> Self {
+    /// dump and its stored load after it.
+    pub(super) fn new(source: BlockSource, load: LoadSource, bootstrap: &pb::ConfigUpdate) -> Self {
         let (tx, events) = mpsc::channel(source.queue_capacity);
         let sink = Arc::new(StreamSink {
             tx,
@@ -198,6 +202,7 @@ impl BlockStream {
         source.sinks.add(&as_sink);
         let mut stream = Self {
             source,
+            load: StreamLoad::new(load),
             sink,
             events,
             workers: HashMap::new(),
@@ -223,6 +228,8 @@ impl BlockStream {
     ) {
         let mut tick = tokio::time::interval(BLOCK_BATCH_INTERVAL);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut load_tick = tokio::time::interval(self.load.interval());
+        load_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let sink = self.sink.clone();
         loop {
             tokio::select! {
@@ -246,6 +253,15 @@ impl BlockStream {
                     }
                     Err(broadcast::error::RecvError::Closed) => return,
                 },
+                // Before the chunks, so that a long dump does not hold the
+                // load back.
+                _ = load_tick.tick() => {
+                    if let Some(update) = self.load.take(&self.workers)
+                        && tx.send(Ok(update)).await.is_err()
+                    {
+                        return;
+                    }
+                }
                 permit = tx.reserve(), if !self.chunks.is_empty() => {
                     let Ok(permit) = permit else { return };
                     let chunk = self.chunks.pop_front().expect("checked by the guard");
@@ -271,7 +287,7 @@ impl BlockStream {
     }
 
     /// Follows the workers of `update`. A worker that the stream has not
-    /// sent under its worker set needs a dump.
+    /// sent under its worker set needs a dump and its stored load.
     fn observe(&mut self, update: &pb::ConfigUpdate, reason: DumpReason) {
         for upsert in &update.upserts {
             let Some(pb::upsert::Body::Worker(worker)) = &upsert.body else {
@@ -290,6 +306,7 @@ impl BlockStream {
             self.workers.insert(worker.worker_id, key);
             self.sent.remove(&worker.worker_id);
             self.sink.need_dump(worker.worker_id, reason);
+            self.load.seed(worker.worker_id);
         }
         for remove in &update.removes {
             let Some(pb::remove::Key::Worker(worker)) = &remove.key else {
@@ -299,6 +316,7 @@ impl BlockStream {
             self.workers.remove(&id);
             self.sent.remove(&id);
             self.sink.forget(id);
+            self.load.forget(id);
             self.chunks.retain(|chunk| chunk.worker_id != id);
         }
     }

@@ -10,7 +10,7 @@ use k8s_openapi::ByteString;
 use k8s_openapi::api::core::v1::Secret;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kinference_configstream::config::GatewayConfig;
-use kinference_configstream::server::{BlockSource, Listener, ServerState, spawn};
+use kinference_configstream::server::{BlockSource, Listener, LoadSource, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
 use kinference_configstream::translate::{Fleet, translate};
 use kinference_policy::crd::{GatewayBackend, InferencePool, InferenceProvider};
@@ -39,7 +39,13 @@ async fn hello_gets_an_empty_sync_and_cancel_ends_the_stream() {
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr = listener.local_addr().unwrap();
     let cancel = CancellationToken::new();
-    let server = spawn(listener, state, BlockSource::default(), cancel.clone());
+    let server = spawn(
+        listener,
+        state,
+        BlockSource::default(),
+        LoadSource::default(),
+        cancel.clone(),
+    );
 
     let mut client = ConfigStreamClient::connect(format!("http://{addr}"))
         .await
@@ -101,7 +107,13 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr = listener.local_addr().unwrap();
     let cancel = CancellationToken::new();
-    let _server = spawn(listener, state, BlockSource::default(), cancel.clone());
+    let _server = spawn(
+        listener,
+        state,
+        BlockSource::default(),
+        LoadSource::default(),
+        cancel.clone(),
+    );
 
     let mut client = ConfigStreamClient::connect(format!("http://{addr}"))
         .await
@@ -239,7 +251,13 @@ async fn hello_gets_the_dialable_backend_and_the_credential_of_a_provider() {
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr = listener.local_addr().unwrap();
     let cancel = CancellationToken::new();
-    let _server = spawn(listener, state, BlockSource::default(), cancel.clone());
+    let _server = spawn(
+        listener,
+        state,
+        BlockSource::default(),
+        LoadSource::default(),
+        cancel.clone(),
+    );
 
     let mut client = ConfigStreamClient::connect(format!("http://{addr}"))
         .await
@@ -299,6 +317,7 @@ async fn hello_gets_nothing_before_the_first_publish() {
         listener,
         state.clone(),
         BlockSource::default(),
+        LoadSource::default(),
         cancel.clone(),
     );
 
@@ -341,6 +360,7 @@ async fn malformed_client_id_is_invalid_argument() {
         listener,
         Arc::new(ServerState::new()),
         BlockSource::default(),
+        LoadSource::default(),
         cancel.clone(),
     );
 
