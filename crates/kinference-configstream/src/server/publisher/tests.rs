@@ -3,6 +3,7 @@ use std::time::Duration;
 use gateway_cp_proto::v1 as pb;
 use kinference_fleet::discovery::WorkerConfig;
 use kinference_fleet_state::pool::{Pool, test_pool};
+use kinference_fleet_state::samples::{ModelEntry, ModelsInfo};
 use kinference_policy::secrets::SecretIndex;
 
 use super::*;
@@ -178,20 +179,50 @@ fn listed_waits_for_a_worker_set_that_has_no_pool_yet() {
     assert!(!listed(&cfg(), &policy, &PoolMap::default()));
 }
 
+/// `fleet` reads a worker's context length from the load samples and its
+/// block size from the registry.
 #[test]
-fn workers_leaves_out_an_address_that_is_not_ip_and_port() {
+fn fleet_holds_each_worker_with_its_models_and_block_size() {
     let a = test_pool("a");
     register(&a, 1, "pod-a", "10.0.0.1:8000");
-    register(&a, 2, "pod-b", "vllm.example.com:8000");
-
-    let workers = workers(&PoolMap::from_pools(vec![a.clone()]));
-    assert_eq!(
-        workers[&a.id],
-        [Worker {
-            name: "pod-a".to_string(),
-            addr: "10.0.0.1:8000".parse().unwrap(),
-        }],
+    a.registry.set_served_models(1, &["qwen".to_string()]);
+    let scrape = MetricsRegistry::new();
+    scrape.record_models(
+        1,
+        ModelsInfo {
+            models: vec![ModelEntry {
+                name: "qwen".to_string(),
+                max_model_len: Some(4096),
+            }],
+        },
     );
+
+    let fleet = fleet(
+        &PoolMap::from_pools(vec![a.clone()]),
+        &scrape,
+        &PickSettings::default(),
+    );
+    let set = &fleet.worker_sets[&a.id];
+    assert_eq!(set.key, a.key);
+    assert_eq!(set.predictor, a.predictor);
+    let [worker] = set.workers.as_slice() else {
+        panic!("one worker: {:?}", set.workers);
+    };
+    assert_eq!(worker.id, 1);
+    assert_eq!(worker.score_addr, "10.0.0.1:8000");
+    assert_eq!(worker.models, [("qwen".to_string(), Some(4096))]);
+    assert_eq!(fleet.pick_settings, Some(PickSettings::default()));
+}
+
+fn worker_ids(update: &pb::ConfigUpdate) -> Vec<u64> {
+    update
+        .upserts
+        .iter()
+        .filter_map(|u| match u.body.as_ref()? {
+            pb::upsert::Body::Worker(w) => Some(w.worker_id),
+            _ => None,
+        })
+        .collect()
 }
 
 fn backend_endpoints(update: &pb::ConfigUpdate) -> Vec<(String, Vec<String>)> {
@@ -223,6 +254,8 @@ async fn publishes_after_the_first_list_and_on_each_worker_change() {
         membership: Membership::default(),
         backends: listed_backends(&[]),
         secrets: listed_secrets(&[]),
+        scrape: Arc::new(MetricsRegistry::new()),
+        pick_settings: PickSettings::default(),
     };
     handles.policy.publish(Arc::new(chat_over(&a)));
     let (policy, membership) = (handles.policy.clone(), handles.membership.clone());
@@ -256,7 +289,9 @@ async fn publishes_after_the_first_list_and_on_each_worker_change() {
         .expect("an update for the new worker")
         .expect("the channel is open");
     assert!(!update.sync_complete);
-    assert_eq!(update.upserts.len(), 1, "{:?}", update.upserts);
+    // The backend with its new endpoint, and the worker.
+    assert_eq!(update.upserts.len(), 2, "{:?}", update.upserts);
+    assert_eq!(worker_ids(&update), [2]);
     assert_eq!(
         backend_endpoints(&update),
         [(
@@ -290,6 +325,8 @@ async fn publishes_after_the_secrets_list_and_on_each_secret_change() {
         membership: Membership::default(),
         backends: listed_backends(&[]),
         secrets: SecretStore::new(),
+        scrape: Arc::new(MetricsRegistry::new()),
+        pick_settings: PickSettings::default(),
     };
     handles
         .policy
@@ -342,7 +379,7 @@ fn missing_certificates_names_each_ref_without_a_secret_on_the_stream() {
         translate(
             &cfg,
             &PolicyIndex::listed_empty(),
-            &Workers::default(),
+            &Fleet::default(),
             &GatewayBackendIndex::listed_empty(),
             secrets,
         )
@@ -366,6 +403,8 @@ async fn publishes_after_the_gateway_backends_list_and_on_each_change() {
         membership: Membership::default(),
         backends: GatewayBackendStore::new(),
         secrets: listed_secrets(&[]),
+        scrape: Arc::new(MetricsRegistry::new()),
+        pick_settings: PickSettings::default(),
     };
     handles.policy.publish(Arc::new(chat_over_a_provider()));
     let backends = handles.backends.clone();
@@ -421,7 +460,7 @@ fn provider_world(
     translate(
         &cfg(),
         &chat_over_a_provider(),
-        &Workers::default(),
+        &Fleet::default(),
         backends,
         secrets,
     )

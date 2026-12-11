@@ -2,13 +2,17 @@
 //! between two snapshots.
 //!
 //! `diff` orders its passes bind, backend, secret, extension, listener,
-//! route. The order is a convention: the data plane's store accepts the
-//! kinds in any order.
+//! route, worker set, worker, inference pool, pick settings. The order is
+//! a convention: the data plane's store accepts the kinds in any order.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{BackendKey, BindKey, ExtensionKey, ListenerKey, RouteKey, SecretKey};
+use gateway_state::{
+    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey,
+};
+use kinference_policy::PoolKey;
 
 use crate::error::Error;
 
@@ -36,6 +40,21 @@ pub struct Snapshot {
     pub backends: HashMap<BackendKey, pb::BackendUpsert>,
     pub secrets: HashMap<SecretKey, pb::SecretUpsert>,
     pub extensions: HashMap<ExtensionKey, pb::ExtensionUpsert>,
+    pub inference_pools: HashMap<InferencePoolKey, pb::InferencePoolUpsert>,
+    pub worker_sets: HashMap<PoolKey, pb::WorkerSetUpsert>,
+    pub workers: HashMap<u64, pb::WorkerUpsert>,
+    pub pick_settings: Option<pb::PickSettingsUpsert>,
+}
+
+impl Snapshot {
+    /// Every resource as an upsert, in the order of `diff`.
+    pub fn upserts(&self) -> Vec<pb::Upsert> {
+        let mut upserts = Vec::new();
+        let mut removes = Vec::new();
+        diff_into(&Self::default(), self, &mut upserts, &mut removes);
+        debug_assert!(removes.is_empty());
+        upserts
+    }
 }
 
 /// The one update that moves a data plane from `prev` to `next`, or `None`
@@ -43,13 +62,7 @@ pub struct Snapshot {
 pub fn diff(prev: &Snapshot, next: &Snapshot) -> Option<pb::ConfigUpdate> {
     let mut upserts: Vec<pb::Upsert> = Vec::new();
     let mut removes: Vec<pb::Remove> = Vec::new();
-
-    diff_binds(prev, next, &mut upserts, &mut removes);
-    diff_backends(prev, next, &mut upserts, &mut removes);
-    diff_secrets(prev, next, &mut upserts, &mut removes);
-    diff_extensions(prev, next, &mut upserts, &mut removes);
-    diff_listeners(prev, next, &mut upserts, &mut removes);
-    diff_routes(prev, next, &mut upserts, &mut removes);
+    diff_into(prev, next, &mut upserts, &mut removes);
 
     if upserts.is_empty() && removes.is_empty() {
         return None;
@@ -59,6 +72,75 @@ pub fn diff(prev: &Snapshot, next: &Snapshot) -> Option<pb::ConfigUpdate> {
         removes,
         sync_complete: false,
     })
+}
+
+fn diff_into(
+    prev: &Snapshot,
+    next: &Snapshot,
+    upserts: &mut Vec<pb::Upsert>,
+    removes: &mut Vec<pb::Remove>,
+) {
+    use pb::remove::Key;
+    use pb::upsert::Body;
+
+    diff_binds(prev, next, upserts, removes);
+    diff_backends(prev, next, upserts, removes);
+    diff_secrets(prev, next, upserts, removes);
+    diff_extensions(prev, next, upserts, removes);
+    diff_listeners(prev, next, upserts, removes);
+    diff_routes(prev, next, upserts, removes);
+
+    let (ups, rms) = diff_map(&prev.worker_sets, &next.worker_sets);
+    upserts.extend(ups.map(|s| upsert(Body::WorkerSet(s.clone()))));
+    removes.extend(rms.map(|k| remove(Key::WorkerSet(worker_set_key(k)))));
+
+    let (ups, rms) = diff_map(&prev.workers, &next.workers);
+    upserts.extend(ups.map(|w| upsert(Body::Worker(w.clone()))));
+    removes.extend(rms.map(|id| remove(Key::Worker(pb::WorkerKey { worker_id: *id }))));
+
+    let (ups, rms) = diff_map(&prev.inference_pools, &next.inference_pools);
+    upserts.extend(ups.map(|p| upsert(Body::InferencePool(p.clone()))));
+    removes.extend(rms.map(|k| {
+        remove(Key::InferencePool(pb::InferencePoolKey {
+            namespace: k.namespace.clone(),
+            name: k.name.clone(),
+        }))
+    }));
+
+    match (&prev.pick_settings, &next.pick_settings) {
+        (p, n) if p == n => {}
+        (_, Some(n)) => upserts.push(upsert(Body::PickSettings(n.clone()))),
+        (_, None) => removes.push(remove(Key::PickSettings(pb::PickSettingsKey {}))),
+    }
+}
+
+fn upsert(body: pb::upsert::Body) -> pb::Upsert {
+    pb::Upsert { body: Some(body) }
+}
+
+fn remove(key: pb::remove::Key) -> pb::Remove {
+    pb::Remove { key: Some(key) }
+}
+
+pub(crate) fn worker_set_key(key: &PoolKey) -> pb::WorkerSetKey {
+    pb::WorkerSetKey {
+        namespace: key.namespace.clone(),
+        name: key.name.clone(),
+    }
+}
+
+/// The values of `next` that `prev` lacks or holds with another value, and
+/// the keys of `prev` that `next` lacks.
+fn diff_map<'a, K: Eq + Hash, V: PartialEq>(
+    prev: &'a HashMap<K, V>,
+    next: &'a HashMap<K, V>,
+) -> (impl Iterator<Item = &'a V>, impl Iterator<Item = &'a K>) {
+    let upserts = next
+        .iter()
+        .filter(|(k, v)| prev.get(k) != Some(v))
+        .map(|(_, v)| v);
+    let removes = prev.keys().filter(|k| !next.contains_key(k));
+    (upserts, removes)
 }
 
 fn diff_binds(

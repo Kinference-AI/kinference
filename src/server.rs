@@ -123,7 +123,7 @@ pub async fn run() -> Result<()> {
                 pools: handles.pools.clone(),
                 policy: policy_store.clone(),
                 registry: registry.clone(),
-                scrape: handles.scrape,
+                scrape: handles.scrape.clone(),
             },
             cancel.clone(),
         );
@@ -144,6 +144,8 @@ pub async fn run() -> Result<()> {
                         membership: handles.membership.clone(),
                         backends,
                         secrets,
+                        scrape: handles.scrape.clone(),
+                        pick_settings: cfg.pick_settings(),
                     },
                     state.clone(),
                     cancel.clone(),

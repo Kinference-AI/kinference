@@ -250,46 +250,8 @@ async fn read_hello(stream: &mut Streaming<pb::ConfigRequest>) -> Result<Gateway
 
 /// One update with every resource of `snap`, in the order of `diff`.
 fn snapshot_to_bootstrap(snap: &Snapshot) -> pb::ConfigUpdate {
-    let mut upserts = Vec::with_capacity(
-        snap.binds.len()
-            + snap.backends.len()
-            + snap.secrets.len()
-            + snap.extensions.len()
-            + snap.listeners.len()
-            + snap.routes.len(),
-    );
-    for b in snap.binds.values() {
-        upserts.push(pb::Upsert {
-            body: Some(pb::upsert::Body::Bind(b.clone())),
-        });
-    }
-    for b in snap.backends.values() {
-        upserts.push(pb::Upsert {
-            body: Some(pb::upsert::Body::Backend(b.clone())),
-        });
-    }
-    for s in snap.secrets.values() {
-        upserts.push(pb::Upsert {
-            body: Some(pb::upsert::Body::Secret(s.clone())),
-        });
-    }
-    for e in snap.extensions.values() {
-        upserts.push(pb::Upsert {
-            body: Some(pb::upsert::Body::Extension(e.clone())),
-        });
-    }
-    for l in snap.listeners.values() {
-        upserts.push(pb::Upsert {
-            body: Some(pb::upsert::Body::Listener(l.clone())),
-        });
-    }
-    for r in snap.routes.values() {
-        upserts.push(pb::Upsert {
-            body: Some(pb::upsert::Body::HttpRoute(r.clone())),
-        });
-    }
     pb::ConfigUpdate {
-        upserts,
+        upserts: snap.upserts(),
         removes: Vec::new(),
         sync_complete: true,
     }

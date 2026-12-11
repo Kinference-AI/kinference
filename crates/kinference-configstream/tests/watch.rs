@@ -12,7 +12,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kinference_configstream::config::GatewayConfig;
 use kinference_configstream::server::{Listener, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
-use kinference_configstream::translate::{Workers, translate};
+use kinference_configstream::translate::{Fleet, translate};
 use kinference_policy::crd::{GatewayBackend, InferencePool, InferenceProvider};
 use kinference_policy::gateway_backends::GatewayBackendIndex;
 use kinference_policy::resolve::{PolicyIndex, PoolIndex, RejectionIndex, resolve};
@@ -92,7 +92,7 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
         &translate(
             &cfg,
             &PolicyIndex::listed_empty(),
-            &Workers::default(),
+            &Fleet::default(),
             &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
@@ -230,7 +230,7 @@ async fn hello_gets_the_dialable_backend_and_the_credential_of_a_provider() {
         &translate(
             &cfg,
             &policy,
-            &Workers::default(),
+            &Fleet::default(),
             &GatewayBackendIndex::build(&[backend]),
             &SecretIndex::build(&[secret]),
         )
