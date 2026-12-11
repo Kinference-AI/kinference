@@ -208,6 +208,31 @@ impl WorkerRegistry {
         true
     }
 
+    /// Registers the worker, or swaps the entry of a registered worker.
+    /// `by_model` follows the new entry, and the worker never leaves
+    /// `by_num` in between.
+    ///
+    /// For a registry that mirrors another one. It skips the check against
+    /// the canonical models, which `set_served_models` makes for a scrape.
+    pub fn replace(&self, worker_id_num: u64, entry: WorkerEntry) {
+        {
+            let mut by_model = lock(&self.by_model);
+            by_model.retain(|_model, set| {
+                set.remove(&worker_id_num);
+                !set.is_empty()
+            });
+            let models = if entry.current_models.is_empty() {
+                entry.model_name_hint.as_slice()
+            } else {
+                entry.current_models.as_slice()
+            };
+            for m in models {
+                by_model.entry(m.clone()).or_default().insert(worker_id_num);
+            }
+        }
+        self.by_num.insert(worker_id_num, entry);
+    }
+
     /// Remove a worker from the registry and drop its membership from every
     /// model bucket. Safe to call on a worker that was never registered
     /// (returns `false`).
