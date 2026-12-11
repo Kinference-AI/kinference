@@ -109,14 +109,17 @@ Pools and the pool registry, the worker registry, the model index, the
 store of load samples, the in-flight trackers, the profile types, the
 fleet's gauges, and the helpers that register a metric family. Each pool
 also owns a block feed, which numbers every block event in its worker's
-sequence and offers the event to the fleet's block sinks.
+sequence and offers the event to the fleet's block sinks. The store of
+load samples offers each sample that the scrape records to its load
+sinks.
 
 **Invariants.** The crate spawns no task, and depends on neither `zmq` nor
 an HTTP client. Fleet-wide state uses the worker id as its key, and the
 first pool that registers a worker owns it. Pools are independent and
 share no radix trees. In Kinference, a pool's block feed is the only
 writer of the pool's index. A block sink must not block, because it runs
-on the ingest task.
+on the ingest task. A load sink must not block, because it runs on the
+scrape task.
 
 ### `kinference-fleet`, in `crates/kinference-fleet`
 

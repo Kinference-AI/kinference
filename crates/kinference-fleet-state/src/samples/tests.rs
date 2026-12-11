@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use super::*;
 
 /// The mean damps a spike; the raw gauge does not. One spike in thirty idle
@@ -117,4 +119,66 @@ fn record_models_reports_a_change() {
     assert!(!registry.record_models(1, info(Some(4096))));
     assert!(registry.record_models(1, info(Some(8192))));
     assert_eq!(registry.models(1), info(Some(8192)));
+}
+
+#[derive(Default)]
+struct Recorder(Mutex<Vec<(u64, MetricsSample)>>);
+
+impl LoadSink for Recorder {
+    fn stored(&self, worker_id: u64, sample: &MetricsSample) {
+        self.0.lock().unwrap().push((worker_id, *sample));
+    }
+}
+
+/// A sink receives each recorded sample as the registry stored it, with
+/// the windowed means filled.
+#[test]
+fn a_sink_receives_the_stored_sample() {
+    let registry = MetricsRegistry::new();
+    let recorder = Arc::new(Recorder::default());
+    let sink: Arc<dyn LoadSink> = recorder.clone();
+    registry.add_sink(&sink);
+
+    let t0 = Instant::now();
+    let scrape = |at, waiting| MetricsSample {
+        waiting,
+        kv_cache_usage: 0.5,
+        scraped_at: Some(at),
+        ..Default::default()
+    };
+    registry.record(7, scrape(t0, 2));
+    registry.record(7, scrape(t0 + Duration::from_secs(1), 4));
+
+    let seen = recorder.0.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    let (worker, last) = seen[1];
+    assert_eq!(worker, 7);
+    assert_eq!(last.waiting, 4);
+    assert_eq!(last.waiting_mean, 3.0);
+    assert_eq!(last.kv_cache_usage_mean, 0.5);
+    assert_eq!(registry.sample(7).map(|s| s.waiting_mean), Some(3.0));
+}
+
+/// The registry holds a sink weakly, and a record after the sink's drop
+/// reaches the sinks that are left.
+#[test]
+fn a_dropped_sink_receives_nothing() {
+    let registry = MetricsRegistry::new();
+    let dropped: Arc<dyn LoadSink> = Arc::new(Recorder::default());
+    registry.add_sink(&dropped);
+    drop(dropped);
+    let recorder = Arc::new(Recorder::default());
+    let sink: Arc<dyn LoadSink> = recorder.clone();
+    registry.add_sink(&sink);
+
+    registry.record(
+        1,
+        MetricsSample {
+            scraped_at: Some(Instant::now()),
+            ..Default::default()
+        },
+    );
+
+    assert_eq!(recorder.0.lock().unwrap().len(), 1);
+    assert_eq!(read(&registry.sinks).len(), 1);
 }
