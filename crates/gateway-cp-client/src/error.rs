@@ -56,6 +56,14 @@ pub enum Error {
         source: serde_json::Error,
     },
 
+    /// `expected` is `None` before the worker's dump of this session.
+    #[error("block event {got} of worker {worker_id} is not the next one ({expected:?})")]
+    BlockGap {
+        worker_id: u64,
+        expected: Option<u64>,
+        got: u64,
+    },
+
     #[error(transparent)]
     Store(#[from] gateway_state::StoreError),
 

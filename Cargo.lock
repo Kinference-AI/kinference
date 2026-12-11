@@ -1192,6 +1192,7 @@ dependencies = [
 name = "gateway-cp-client"
 version = "0.0.0"
 dependencies = [
+ "dynamo-kv-router",
  "gateway-config",
  "gateway-cp-proto",
  "gateway-state",
@@ -2033,6 +2034,7 @@ name = "kinference-configstream"
 version = "0.1.0"
 dependencies = [
  "dynamo-kv-router",
+ "gateway-cp-client",
  "gateway-cp-proto",
  "gateway-state",
  "http",

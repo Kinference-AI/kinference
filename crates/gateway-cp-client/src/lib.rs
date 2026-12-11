@@ -3,6 +3,7 @@
 //! via its existing incremental API.
 
 pub mod apply;
+mod blocks;
 pub mod client;
 pub mod convert;
 pub mod error;
