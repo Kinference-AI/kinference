@@ -12,6 +12,7 @@ use crate::eviction::{self, EvictionRx};
 use crate::metrics::FleetMetrics;
 use kinference_fleet_state::models::ModelIndex;
 use kinference_fleet_state::pool::{Pool, test_pool};
+use kinference_fleet_state::workers::Membership;
 
 const FULL: Option<KvCacheSpecKind> = Some(KvCacheSpecKind::FullAttention);
 
@@ -30,6 +31,7 @@ fn worker_context(pool: &Pool, num: u64, prom: &Arc<FleetMetrics>) -> (WorkerCon
         pool_id: pool.id,
         pool_name: pool.name.clone(),
         registry: pool.registry.clone(),
+        membership: Membership::default(),
         indexer: pool.indexer.clone(),
         inflight_prefixes: pool.inflight_prefixes.clone(),
         prom: prom.clone(),
@@ -250,6 +252,37 @@ async fn a_larger_block_size_clears_the_worker_and_takes_over() {
         &registry,
         "kinference_index_events_total{kind=\"cleared\"} 1"
     ));
+}
+
+/// A new block size wakes the readers of `Membership`. A stored event at
+/// the same block size wakes none.
+#[tokio::test]
+async fn a_block_size_change_bumps_membership() {
+    let (ctx, _registry, _evictions) = context();
+    let mut changes = ctx.membership.subscribe();
+    let mut memory = WorkerMemory::default();
+
+    apply(&ctx, &mut memory, vec![stored_in(1, 0, 16, Some(0), FULL)]).await;
+    assert!(changes.has_changed().unwrap());
+    changes.mark_unchanged();
+
+    apply(&ctx, &mut memory, vec![stored_in(2, 16, 16, Some(0), FULL)]).await;
+    assert!(!changes.has_changed().unwrap());
+}
+
+/// The first sync wakes the readers of `Membership`, and a second one after
+/// a reconnect does not.
+#[tokio::test]
+async fn only_the_first_sync_bumps_membership() {
+    let (ctx, _registry, _evictions) = context();
+    let mut changes = ctx.membership.subscribe();
+
+    mark_synced(&ctx);
+    assert!(changes.has_changed().unwrap());
+    changes.mark_unchanged();
+
+    mark_synced(&ctx);
+    assert!(!changes.has_changed().unwrap());
 }
 
 /// The first `BlockStored` event of a group with a lower index makes that

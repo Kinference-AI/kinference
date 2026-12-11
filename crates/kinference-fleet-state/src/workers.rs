@@ -59,8 +59,9 @@ pub struct WorkerRegistry {
     listed: AtomicBool,
 }
 
-/// Bumped when a worker registers or unregisters in any worker set, and
-/// when a worker set's discovery completes its first list.
+/// Bumped when a worker registers or unregisters in any worker set, when a
+/// worker's models, readiness or block size change, and when a worker set's
+/// discovery completes its first list.
 #[derive(Clone)]
 pub struct Membership(Arc<watch::Sender<u64>>);
 

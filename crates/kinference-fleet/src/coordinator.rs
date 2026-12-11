@@ -263,6 +263,7 @@ impl Coordinator {
             pool_id: pool.id,
             pool_name: pool.name.clone(),
             registry: registry.clone(),
+            membership: self.membership.clone(),
             indexer: pool.indexer.clone(),
             inflight_prefixes: pool.inflight_prefixes.clone(),
             prom: self.prom.clone(),
