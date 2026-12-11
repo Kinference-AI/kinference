@@ -156,7 +156,8 @@ pub async fn run() -> Result<()> {
                     handles.block_sinks.clone(),
                     &registry,
                 );
-                let server = configstream::spawn(listener, state, blocks, cancel.clone());
+                let load = configstream::LoadSource::new(handles.scrape.clone());
+                let server = configstream::spawn(listener, state, blocks, load, cancel.clone());
                 [publisher, server]
             });
 

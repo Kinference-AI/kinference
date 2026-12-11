@@ -1,9 +1,12 @@
 //! The store of load samples: each worker's last scrape of `/metrics`, the
 //! windowed values over the scrapes, and the worker's served models.
 
+use std::sync::{Arc, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
+
+use crate::sync::{read, write};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MetricsSample {
@@ -98,6 +101,13 @@ struct GaugeHistory {
 /// every 10s registers (~0.1 req/s), short enough to track load changes.
 const COMPLETION_RATE_WINDOW: Duration = Duration::from_secs(30);
 
+/// A reader of every sample that the scrape stores.
+pub trait LoadSink: Send + Sync {
+    /// Runs on the task that stored `sample`, with the windowed fields
+    /// filled. Must not block.
+    fn stored(&self, worker_id: u64, sample: &MetricsSample);
+}
+
 pub struct MetricsRegistry {
     by_worker: DashMap<u64, MetricsSample>,
     /// `/v1/models` data, refreshed less often than `by_worker`. Cloned out on
@@ -109,6 +119,7 @@ pub struct MetricsRegistry {
     prefix_cache_history: DashMap<u64, PrefixCacheHistory>,
     /// Saturation gauge history, for the windowed means.
     gauge_history: DashMap<u64, GaugeHistory>,
+    sinks: RwLock<Vec<Weak<dyn LoadSink>>>,
     startup: Instant,
 }
 
@@ -126,8 +137,16 @@ impl MetricsRegistry {
             completion_history: DashMap::new(),
             prefix_cache_history: DashMap::new(),
             gauge_history: DashMap::new(),
+            sinks: RwLock::default(),
             startup: Instant::now(),
         }
+    }
+
+    /// The sink receives samples until its last `Arc` drops.
+    pub fn add_sink(&self, sink: &Arc<dyn LoadSink>) {
+        let mut sinks = write(&self.sinks);
+        sinks.retain(|s| s.strong_count() > 0);
+        sinks.push(Arc::downgrade(sink));
     }
 
     /// Push the latest scrape sample into the per-worker history and return
@@ -233,7 +252,8 @@ impl MetricsRegistry {
         ((qs / n) as f32, ((ks / n) as f32).clamp(0.0, 1.0))
     }
 
-    /// Fills the windowed fields of `sample`, then stores it as the latest.
+    /// Fills the windowed fields of `sample`, stores it as the latest and
+    /// offers it to the sinks.
     pub fn record(&self, worker_id_num: u64, mut sample: MetricsSample) {
         if let Some(now) = sample.scraped_at {
             let (qm, km) = self.record_and_compute_means(
@@ -256,6 +276,16 @@ impl MetricsRegistry {
                 );
             }
         }
+        self.by_worker.insert(worker_id_num, sample);
+        for sink in read(&self.sinks).iter().filter_map(Weak::upgrade) {
+            sink.stored(worker_id_num, &sample);
+        }
+    }
+
+    /// Stores `sample` as given, for a process that receives its samples
+    /// instead of scraping them. Fills no windowed field and offers the
+    /// sample to no sink.
+    pub fn put(&self, worker_id_num: u64, sample: MetricsSample) {
         self.by_worker.insert(worker_id_num, sample);
     }
 

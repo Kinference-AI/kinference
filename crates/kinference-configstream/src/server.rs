@@ -7,7 +7,8 @@
 //! a later update instead of being lost.
 //!
 //! After its first update, a stream also sends the cached blocks of each
-//! worker that it has sent. `blocks` holds that part.
+//! worker that it has sent, and those workers' load. `blocks` holds the
+//! stream's loop, and `load` holds the load.
 //!
 //! A handler sends nothing before the first `publish`. The data plane
 //! removes every resource that its first sync omits, so the first sync must
@@ -34,10 +35,12 @@ use tonic::{Request, Response, Status, Streaming};
 use crate::snapshot::{GatewayId, Snapshot, diff, parse_gateway_id};
 
 mod blocks;
+mod load;
 mod publisher;
 
 pub use blocks::BlockSource;
 use blocks::BlockStream;
+pub use load::LoadSource;
 pub use publisher::{PublisherHandles, spawn_publisher};
 
 const BROADCAST_CAPACITY: usize = 64;
@@ -152,11 +155,13 @@ pub fn spawn(
     listener: Listener,
     state: Arc<ServerState>,
     blocks: BlockSource,
+    load: LoadSource,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     let service = ConfigStreamService {
         state,
         blocks,
+        load,
         cancel: cancel.clone(),
     };
     tokio::spawn(async move {
@@ -175,6 +180,7 @@ pub fn spawn(
 struct ConfigStreamService {
     state: Arc<ServerState>,
     blocks: BlockSource,
+    load: LoadSource,
     cancel: CancellationToken,
 }
 
@@ -203,7 +209,7 @@ impl ConfigStream for ConfigStreamService {
         let rx = self.state.subscribe(&gw_id);
         let bootstrap = self.state.bootstrap(&gw_id);
 
-        let stream = BlockStream::new(self.blocks.clone(), &bootstrap);
+        let stream = BlockStream::new(self.blocks.clone(), self.load.clone(), &bootstrap);
 
         let (tx, rx_out) = mpsc::channel::<Result<pb::ConfigUpdate, Status>>(CLIENT_QUEUE_CAPACITY);
         if tx.send(Ok(bootstrap)).await.is_ok() {

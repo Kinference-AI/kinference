@@ -6,6 +6,7 @@ use gateway_state::{BackendKey, BindKey, ListenerKey, RouteKey, SecretKey};
 fn idle_stream() -> BlockStream {
     BlockStream::new(
         BlockSource::default(),
+        LoadSource::default(),
         &snapshot_to_bootstrap(&Snapshot::default()),
     )
 }

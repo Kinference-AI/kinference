@@ -12,7 +12,7 @@ use dynamo_kv_router::protocols::{
 };
 use gateway_cp_proto::v1 as pb;
 use gateway_state::Store;
-use kinference_configstream::server::{BlockSource, Listener, ServerState, spawn};
+use kinference_configstream::server::{BlockSource, Listener, LoadSource, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
 use kinference_fleet_state::blocks::BlockSinks;
 use kinference_fleet_state::pool::{Pool, PoolRegistry, test_spec};
@@ -146,7 +146,13 @@ async fn gatewayds_index_follows_kinferences() {
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr = listener.local_addr().unwrap();
     let first = CancellationToken::new();
-    let server = spawn(listener, state.clone(), source.clone(), first.clone());
+    let server = spawn(
+        listener,
+        state.clone(),
+        source.clone(),
+        LoadSource::default(),
+        first.clone(),
+    );
 
     let store = Store::new();
     let (ready, _ready) = tokio::sync::watch::channel(false);
@@ -175,7 +181,13 @@ async fn gatewayds_index_follows_kinferences() {
 
     let listener = Listener::bind(addr).unwrap();
     let second = CancellationToken::new();
-    let _server = spawn(listener, state, source, second.clone());
+    let _server = spawn(
+        listener,
+        state,
+        source,
+        LoadSource::default(),
+        second.clone(),
+    );
     gatewayd_holds(&store, &[3, 4, 5]).await;
     assert_eq!(blocks(&pool).await, [3, 4, 5]);
 

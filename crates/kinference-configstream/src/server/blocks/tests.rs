@@ -121,7 +121,7 @@ fn stream(source: impl FnOnce(BlockSource) -> BlockSource, workers: &[u64]) -> H
     let (config, rx) = broadcast::channel(16);
     let (tx, updates) = mpsc::channel(64);
     let cancel = CancellationToken::new();
-    let stream = BlockStream::new(source.clone(), &bootstrap);
+    let stream = BlockStream::new(source.clone(), LoadSource::default(), &bootstrap);
     tokio::spawn(stream.run(rx, tx, "edge/llm".to_string(), cancel.clone()));
     Harness {
         pool,
@@ -273,12 +273,14 @@ async fn a_large_dump_arrives_in_chunks() {
     let (_config, rx) = broadcast::channel(16);
     let (tx, mut updates) = mpsc::channel(64);
     let cancel = CancellationToken::new();
-    tokio::spawn(BlockStream::new(source, &bootstrap).run(
-        rx,
-        tx,
-        "edge/llm".to_string(),
-        cancel.clone(),
-    ));
+    tokio::spawn(
+        BlockStream::new(source, LoadSource::default(), &bootstrap).run(
+            rx,
+            tx,
+            "edge/llm".to_string(),
+            cancel.clone(),
+        ),
+    );
 
     let (chunks, seq) = next_dump(&mut updates, 7).await;
     assert_eq!(seq, 50);

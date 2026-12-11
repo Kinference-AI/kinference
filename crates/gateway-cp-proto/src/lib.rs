@@ -236,6 +236,22 @@ mod tests {
     }
 
     #[test]
+    fn worker_load_constructs() {
+        let load = v1::upsert::Body::WorkerLoad(v1::WorkerLoadUpsert {
+            worker_id: 7,
+            waiting: 2,
+            running: 3,
+            swapped: 0,
+            kv_cache_usage: 0.5,
+            waiting_mean: 1.5,
+            kv_cache_usage_mean: 0.4,
+            completion_rate_per_sec: 0.2,
+            age_ms: 120,
+        });
+        assert!(matches!(load, v1::upsert::Body::WorkerLoad(l) if l.worker_id == 7));
+    }
+
+    #[test]
     fn block_batch_constructs() {
         let event = |seq, kind| v1::BlockEvent {
             seq,

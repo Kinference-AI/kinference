@@ -106,6 +106,7 @@ message Upsert {
     WorkerSetUpsert     worker_set     = 17;
     WorkerUpsert        worker         = 18;
     PickSettingsUpsert  pick_settings  = 19;
+    WorkerLoadUpsert    worker_load    = 20;
   }
 }
 
@@ -566,6 +567,28 @@ message WorkerUpsert {
 message WorkerModel {
   string name = 1;
   optional uint32 context_length = 2;
+}
+
+// -------- Worker load --------
+
+// The control plane sends a worker's load only after the worker's
+// WorkerUpsert, and never in the bootstrap. The Remove of a worker also
+// removes its load.
+message WorkerLoadUpsert {
+  uint64 worker_id = 1;
+  // Requests in each state at the last scrape.
+  uint32 waiting = 2;
+  uint32 running = 3;
+  uint32 swapped = 4;
+  // 0..1.
+  float kv_cache_usage = 5;
+  // Means over the last 30 seconds.
+  float waiting_mean = 6;
+  float kv_cache_usage_mean = 7;
+  // Completions per second over the last 30 seconds.
+  float completion_rate_per_sec = 8;
+  // The age of the scrape when the control plane sent the message.
+  uint32 age_ms = 9;
 }
 
 // -------- Pick settings --------
