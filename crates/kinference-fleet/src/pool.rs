@@ -10,7 +10,7 @@ use dynamo_kv_router::indexer::KvIndexer;
 use kinference_fleet_state::inflight::InflightPrefixes;
 use kinference_fleet_state::models::ModelIndex;
 use kinference_fleet_state::pool::{Pool, PoolMap, PoolRegistry, PoolSpec};
-use kinference_fleet_state::workers::WorkerRegistry;
+use kinference_fleet_state::workers::{Membership, WorkerRegistry};
 use kinference_policy::{PoolId, PoolKey};
 use tokio_util::sync::CancellationToken;
 
@@ -43,6 +43,9 @@ pub struct WorkerContext {
     pub pool_id: PoolId,
     pub pool_name: String,
     pub registry: Arc<WorkerRegistry>,
+    /// Bump it after a change to the worker's entry that the config stream
+    /// sends.
+    pub membership: Membership,
     pub indexer: Arc<KvIndexer>,
     pub inflight_prefixes: Arc<InflightPrefixes>,
     pub prom: Arc<FleetMetrics>,

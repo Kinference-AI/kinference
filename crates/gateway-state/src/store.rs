@@ -13,6 +13,7 @@ use gateway_config::filter::HttpFilter;
 use gateway_config::listener::{Listener, TlsMode};
 use gateway_config::route::HttpRoute;
 use gateway_config::secret::{OpaqueSecret, Secret, TlsSecret};
+use kinference_policy::PoolKey;
 
 use crate::active::{
     ActiveBackend, ActiveBackendAuth, ActiveBackendKind, ActiveBackendRef, ActiveBackendTls,
@@ -21,8 +22,10 @@ use crate::active::{
 };
 use crate::error::{ApplyReport, StoreError};
 use crate::event::BindEvent;
+use crate::fleet::{Fleet, FleetView, InferencePool, PickSettings, Worker, WorkerSet};
 use crate::key::{
-    BackendKey, BindKey, ExtensionKey, ListenerKey, RegisteredKeys, RouteKey, SecretKey,
+    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RegisteredKeys, RouteKey,
+    SecretKey,
 };
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -30,6 +33,8 @@ const EVENT_CHANNEL_CAPACITY: usize = 256;
 pub struct Store {
     inner: Arc<RwLock<Inner>>,
     events: broadcast::Sender<BindEvent>,
+    /// The handles of `Inner::fleet`, readable without the lock.
+    fleet: FleetView,
 }
 
 impl Clone for Store {
@@ -37,6 +42,7 @@ impl Clone for Store {
         Self {
             inner: Arc::clone(&self.inner),
             events: self.events.clone(),
+            fleet: self.fleet.clone(),
         }
     }
 }
@@ -113,6 +119,9 @@ struct Inner {
     /// originate TLS against, and (once they carry them) the
     /// credentials they authenticate with.
     backends_by_secret: HashMap<SecretKey, HashSet<BackendKey>>,
+
+    /// The fleet state. No bind depends on it, so a change emits no event.
+    fleet: Fleet,
 }
 
 /// Every secret a resolved backend depends on.
@@ -207,10 +216,49 @@ impl Store {
     pub fn new() -> Self {
         //TODO: reconsider chan choie
         let (events, _rx) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
+        let inner = Inner::default();
         Self {
-            inner: Arc::new(RwLock::new(Inner::default())),
+            fleet: inner.fleet.view().clone(),
+            inner: Arc::new(RwLock::new(inner)),
             events,
         }
+    }
+
+    /// The fleet's handles. Reading through them takes no lock of the
+    /// store.
+    pub fn fleet(&self) -> &FleetView {
+        &self.fleet
+    }
+
+    pub fn upsert_inference_pool(&self, pool: InferencePool) {
+        self.inner.write().fleet.upsert_inference_pool(pool);
+    }
+
+    pub fn remove_inference_pool(&self, key: &InferencePoolKey) {
+        self.inner.write().fleet.remove_inference_pool(key);
+    }
+
+    /// Builds the worker set's pool, or gives a known pool its new tuning.
+    /// Must run inside a Tokio runtime.
+    pub fn upsert_worker_set(&self, set: WorkerSet) {
+        self.inner.write().fleet.upsert_worker_set(set);
+    }
+
+    pub fn remove_worker_set(&self, key: &PoolKey) {
+        self.inner.write().fleet.remove_worker_set(key);
+    }
+
+    /// A worker whose worker set is missing waits for the worker set.
+    pub fn upsert_worker(&self, worker: Worker) {
+        self.inner.write().fleet.upsert_worker(worker);
+    }
+
+    pub fn remove_worker(&self, id: u64) {
+        self.inner.write().fleet.remove_worker(id);
+    }
+
+    pub fn set_pick_settings(&self, settings: Option<PickSettings>) {
+        self.inner.write().fleet.set_pick_settings(settings);
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<BindEvent> {
@@ -346,6 +394,37 @@ impl Store {
         for k in &stale_secrets {
             self.remove_secret(k);
         }
+        self.retain_fleet(keep);
+    }
+
+    fn retain_fleet(&self, keep: &RegisteredKeys) {
+        let (stale_pools, stale_workers, stale_sets, stale_settings) = {
+            let read = self.read();
+            (
+                read.registered_inference_pool_keys()
+                    .filter(|k| !keep.inference_pools.contains(k))
+                    .collect::<Vec<_>>(),
+                read.registered_worker_ids()
+                    .filter(|id| !keep.workers.contains(id))
+                    .collect::<Vec<_>>(),
+                read.registered_worker_set_keys()
+                    .filter(|k| !keep.worker_sets.contains(k))
+                    .collect::<Vec<_>>(),
+                read.has_pick_settings() && !keep.pick_settings,
+            )
+        };
+        for k in &stale_pools {
+            self.remove_inference_pool(k);
+        }
+        for id in stale_workers {
+            self.remove_worker(id);
+        }
+        for k in &stale_sets {
+            self.remove_worker_set(k);
+        }
+        if stale_settings {
+            self.set_pick_settings(None);
+        }
     }
 
     fn dispatch(&self, events: Vec<BindEvent>) {
@@ -428,6 +507,24 @@ impl StoreRead<'_> {
 
     pub fn registered_extension_keys(&self) -> impl Iterator<Item = ExtensionKey> + '_ {
         self.guard.extensions.keys().cloned()
+    }
+
+    pub fn registered_inference_pool_keys(&self) -> impl Iterator<Item = InferencePoolKey> + '_ {
+        self.guard.fleet.inference_pool_keys()
+    }
+
+    pub fn registered_worker_set_keys(&self) -> impl Iterator<Item = PoolKey> + '_ {
+        self.guard.fleet.worker_set_keys()
+    }
+
+    /// Every worker that the control plane sent, with or without its
+    /// worker set.
+    pub fn registered_worker_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.guard.fleet.worker_ids()
+    }
+
+    pub fn has_pick_settings(&self) -> bool {
+        self.guard.fleet.has_pick_settings()
     }
 }
 
@@ -2398,6 +2495,7 @@ gatewayConfig:
             backends: [backendkey("be")].into_iter().collect(),
             secrets: HashSet::default(),
             extensions: HashSet::new(),
+            ..RegisteredKeys::default()
         };
         store.retain(&keep);
 
@@ -2423,6 +2521,7 @@ gatewayConfig:
             backends: HashSet::default(),
             secrets: HashSet::default(),
             extensions: HashSet::new(),
+            ..RegisteredKeys::default()
         };
         store.retain(&keep);
 

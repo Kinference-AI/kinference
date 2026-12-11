@@ -364,3 +364,33 @@ fn canonical_models_cleared_when_registry_becomes_empty() {
     reg.unregister(1);
     assert!(reg.canonical_models.lock().unwrap().is_none());
 }
+
+/// `replace` registers an unknown worker, and moves a known worker from
+/// its old models to its new ones.
+#[test]
+fn replace_registers_a_worker_and_follows_its_models() {
+    let reg = WorkerRegistry::new();
+    reg.replace(1, entry(1, "qwen"));
+    reg.register(2, entry(2, "qwen"));
+    assert_eq!(reg.by_model_len("qwen"), 2);
+
+    let mut moved = entry(1, "llama");
+    moved.initial_sync_complete = true;
+    reg.replace(1, moved);
+
+    assert_eq!(reg.len(), 2);
+    assert_eq!(reg.by_model_len("qwen"), 1);
+    assert_eq!(reg.by_model_len("llama"), 1);
+    assert!(reg.lookup(1).unwrap().is_ready());
+}
+
+/// A model that only the replaced worker served leaves `by_model`.
+#[test]
+fn replace_drops_a_model_that_no_worker_serves() {
+    let reg = WorkerRegistry::new();
+    reg.replace(1, entry(1, "qwen"));
+    reg.replace(1, entry(1, "llama"));
+
+    assert!(!reg.has_model("qwen"));
+    assert!(reg.has_model("llama"));
+}

@@ -102,6 +102,7 @@ pub fn spawn_one_shot_warmup(ctx: WorkerContext, samples: Arc<MetricsRegistry>) 
     let WorkerContext {
         cfg,
         registry: workers,
+        membership,
         eviction_tx,
         models: index,
         pool_id,
@@ -178,7 +179,9 @@ pub fn spawn_one_shot_warmup(ctx: WorkerContext, samples: Arc<MetricsRegistry>) 
                 if let Some(eng) = detected_engine {
                     workers.set_engine(cfg.worker_id_num, eng);
                 }
-                samples.record_models(cfg.worker_id_num, ModelsInfo { models });
+                if samples.record_models(cfg.worker_id_num, ModelsInfo { models }) {
+                    membership.bump();
+                }
             }
             Err(err) => {
                 tracing::debug!(
@@ -203,6 +206,7 @@ pub fn spawn_metrics_poller(
     let WorkerContext {
         cfg,
         registry: workers,
+        membership,
         eviction_tx,
         models: index,
         pool_id,
@@ -329,7 +333,9 @@ pub fn spawn_metrics_poller(
                         } else {
                             String::new()
                         };
-                        samples.record_models(cfg.worker_id_num, ModelsInfo { models });
+                        if samples.record_models(cfg.worker_id_num, ModelsInfo { models }) {
+                            membership.bump();
+                        }
                         warned_about_models = false;
                     }
                     Err(err) => {

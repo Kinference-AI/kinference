@@ -13,8 +13,11 @@ gateway-config.workspace = true
 gateway-cp-proto.workspace = true
 gateway-state.workspace = true
 http.workspace = true
+kinference-fleet-state.workspace = true
+kinference-policy.workspace = true
 rand.workspace = true
 regex.workspace = true
+serde_json.workspace = true
 serde_yaml.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

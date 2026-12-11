@@ -9,24 +9,62 @@
 //! one thing that does is shutdown, so a draining pod leaves the
 //! Service endpoints while in-flight work finishes.
 //!
-//! `GET /metrics` renders the registry in `OpenMetrics` text.
+//! `GET /metrics` renders the registry in `OpenMetrics` text, followed by
+//! the fleet's gauges.
 
 use std::convert::Infallible;
+use std::error::Error as StdError;
 use std::pin::pin;
 use std::sync::Arc;
 
 use gateway_runtime::drain;
+use gateway_state::FleetView;
 use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use kinference_fleet_state::gauges::FleetGauges;
+use prometheus::Encoder;
 use prometheus_client::registry::Registry;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 const OPENMETRICS_CONTENT_TYPE: &str = "application/openmetrics-text; version=1.0.0; charset=utf-8";
+/// The last line of an `OpenMetrics` body.
+const EOF: &str = "# EOF\n";
+
+/// The fleet's gauges, in the `prometheus` registry that the Kinference
+/// crates of this process record into.
+///
+/// The registry may hold only gauges. A gauge has the same lines in the
+/// Prometheus text format and in `OpenMetrics`, and a counter does not.
+#[derive(Clone)]
+pub struct FleetMetrics {
+    registry: prometheus::Registry,
+    gauges: FleetGauges,
+}
+
+impl FleetMetrics {
+    pub fn new(fleet: &FleetView) -> Self {
+        let registry = prometheus::Registry::new();
+        let gauges = FleetGauges::new(
+            fleet.handles.pools.clone(),
+            fleet.handles.scrape.clone(),
+            &registry,
+        );
+        Self { registry, gauges }
+    }
+
+    /// The families in the Prometheus text format.
+    async fn encode(&self) -> Result<String, prometheus::Error> {
+        self.gauges.refresh_index().await;
+        let mut out = Vec::new();
+        prometheus::TextEncoder::new().encode(&self.registry.gather(), &mut out)?;
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+}
 
 /// Accept loop on an already-bound listener (binding stays in
 /// `main` so a bad `--admin-addr` fails startup instead of leaving
@@ -37,6 +75,7 @@ pub async fn serve(
     listener: TcpListener,
     ready: watch::Receiver<bool>,
     registry: Arc<Registry>,
+    fleet: FleetMetrics,
     drain: drain::Watch,
 ) {
     let mut stop = pin!(drain.clone().signaled());
@@ -54,16 +93,19 @@ pub async fn serve(
                 };
                 let ready = ready.clone();
                 let registry = Arc::clone(&registry);
+                let fleet = fleet.clone();
                 let drain = drain.clone();
                 tokio::spawn(async move {
                     let service = service_fn(move |req| {
-                        let response = respond(
-                            req.method(),
-                            req.uri().path(),
-                            *ready.borrow(),
-                            &registry,
-                        );
-                        async move { Ok::<_, Infallible>(response) }
+                        let ready = *ready.borrow();
+                        let registry = Arc::clone(&registry);
+                        let fleet = fleet.clone();
+                        async move {
+                            let response =
+                                respond(req.method(), req.uri().path(), ready, &registry, &fleet)
+                                    .await;
+                            Ok::<_, Infallible>(response)
+                        }
                     });
                     let conn = http1::Builder::new()
                         .serve_connection(TokioIo::new(stream), service);
@@ -86,7 +128,13 @@ pub async fn serve(
     }
 }
 
-fn respond(method: &Method, path: &str, ready: bool, registry: &Registry) -> Response<Full<Bytes>> {
+async fn respond(
+    method: &Method,
+    path: &str,
+    ready: bool,
+    registry: &Registry,
+    fleet: &FleetMetrics,
+) -> Response<Full<Bytes>> {
     if *method != Method::GET && *method != Method::HEAD {
         return static_response(StatusCode::NOT_FOUND, "not found\n");
     }
@@ -98,22 +146,36 @@ fn respond(method: &Method, path: &str, ready: bool, registry: &Registry) -> Res
                 static_response(StatusCode::SERVICE_UNAVAILABLE, "not ready\n")
             }
         }
-        "/metrics" => {
-            let mut out = String::new();
-            match prometheus_client::encoding::text::encode(&mut out, registry) {
-                Ok(()) => Response::builder()
-                    .status(StatusCode::OK)
-                    .header(hyper::header::CONTENT_TYPE, OPENMETRICS_CONTENT_TYPE)
-                    .body(Full::new(Bytes::from(out)))
-                    .expect("encoded metrics response is well-formed"),
-                Err(e) => {
-                    tracing::warn!(error = %e, "metrics encoding failed");
-                    static_response(StatusCode::INTERNAL_SERVER_ERROR, "encoding failed\n")
-                }
+        "/metrics" => match metrics_body(registry, fleet).await {
+            Ok(out) => Response::builder()
+                .status(StatusCode::OK)
+                .header(hyper::header::CONTENT_TYPE, OPENMETRICS_CONTENT_TYPE)
+                .body(Full::new(Bytes::from(out)))
+                .expect("encoded metrics response is well-formed"),
+            Err(e) => {
+                tracing::warn!(error = &*e as &dyn StdError, "metrics encoding failed");
+                static_response(StatusCode::INTERNAL_SERVER_ERROR, "encoding failed\n")
             }
-        }
+        },
         _ => static_response(StatusCode::NOT_FOUND, "not found\n"),
     }
+}
+
+/// The registry's families, then the fleet's families, then one `# EOF`
+/// line.
+async fn metrics_body(
+    registry: &Registry,
+    fleet: &FleetMetrics,
+) -> Result<String, Box<dyn StdError + Send + Sync>> {
+    let mut out = String::new();
+    prometheus_client::encoding::text::encode(&mut out, registry)?;
+    let fleet = fleet.encode().await?;
+    if out.ends_with(EOF) {
+        out.truncate(out.len() - EOF.len());
+    }
+    out.push_str(&fleet);
+    out.push_str(EOF);
+    Ok(out)
 }
 
 fn static_response(status: StatusCode, body: &'static str) -> Response<Full<Bytes>> {
@@ -138,10 +200,24 @@ mod tests {
         ready: watch::Receiver<bool>,
         registry: Arc<Registry>,
     ) -> (std::net::SocketAddr, drain::Signal) {
+        spawn_admin_over(ready, registry, &gateway_state::Store::new()).await
+    }
+
+    async fn spawn_admin_over(
+        ready: watch::Receiver<bool>,
+        registry: Arc<Registry>,
+        store: &gateway_state::Store,
+    ) -> (std::net::SocketAddr, drain::Signal) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (signal, watch) = drain::channel();
-        tokio::spawn(serve(listener, ready, registry, watch));
+        tokio::spawn(serve(
+            listener,
+            ready,
+            registry,
+            FleetMetrics::new(store.fleet()),
+            watch,
+        ));
         (addr, signal)
     }
 
@@ -205,5 +281,72 @@ mod tests {
         );
         // OpenMetrics bodies are EOF-terminated.
         assert!(response.trim_end().ends_with("# EOF"), "{response}");
+        assert_eq!(response.matches("# EOF").count(), 1, "{response}");
+        // The fleet's gauges follow the gateway's families.
+        assert!(
+            response.contains("# TYPE kinference_workers gauge"),
+            "{response}"
+        );
+    }
+
+    /// The sum of `kinference_workers` over its `state` label.
+    fn workers(body: &str) -> u64 {
+        body.lines()
+            .filter(|l| l.starts_with("kinference_workers{"))
+            .map(|l| l.rsplit(' ').next().unwrap().parse::<u64>().unwrap())
+            .sum()
+    }
+
+    /// `/metrics` counts the workers that the store holds.
+    #[tokio::test]
+    async fn metrics_count_the_workers_of_the_store() {
+        use gateway_state::{Worker, WorkerSet};
+        use kinference_fleet_state::pool::test_spec;
+        use kinference_fleet_state::workers::WorkerEntry;
+
+        let store = gateway_state::Store::new();
+        let spec = test_spec("a");
+        let key = spec.key.clone();
+        store.upsert_worker_set(WorkerSet {
+            spec,
+            labels: Default::default(),
+            aliases: Vec::new(),
+            service_name: "a".into(),
+            kv_events_declared: false,
+        });
+        for id in [1, 2] {
+            store.upsert_worker(Worker {
+                id,
+                worker_set: key.clone(),
+                entry: WorkerEntry {
+                    worker_id_str: format!("prod/pod-{id}"),
+                    score_addr: format!("10.0.0.{id}:8000"),
+                    model_name_hint: None,
+                    current_models: Vec::new(),
+                    http_url: None,
+                    indexed_group: None,
+                    initial_sync_complete: true,
+                    kv_events_observed: false,
+                    engine: None,
+                    pod_name: None,
+                    namespace: None,
+                    node_name: None,
+                    node_ip: None,
+                    pod_ip: None,
+                    availability_zone: None,
+                    instance_type: None,
+                },
+                models: Vec::new(),
+            });
+        }
+        let (_tx, rx) = watch::channel(true);
+        let (addr, _stop) = spawn_admin_over(rx, Arc::new(Registry::default()), &store).await;
+
+        assert_eq!(workers(&get(addr, "/metrics").await), 2);
+
+        store.remove_worker(1);
+        let response = get(addr, "/metrics").await;
+        assert_eq!(workers(&response), 1, "{response}");
+        assert_eq!(response.matches("# EOF").count(), 1, "{response}");
     }
 }

@@ -49,7 +49,7 @@ pub struct MetricsSample {
 }
 
 /// One entry from `/v1/models`'s `data[]`, with only the fields we use.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelEntry {
     /// `data[*].id`.
     pub name: String,
@@ -59,7 +59,7 @@ pub struct ModelEntry {
 }
 
 /// Worker-scoped cache of the engine's `/v1/models` response.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelsInfo {
     pub models: Vec<ModelEntry>,
 }
@@ -276,8 +276,16 @@ impl MetricsRegistry {
         self.by_worker.insert(worker_id_num, sample);
     }
 
-    pub fn record_models(&self, worker_id_num: u64, info: ModelsInfo) {
-        self.models_by_worker.insert(worker_id_num, info);
+    /// Returns whether the worker's list changed.
+    pub fn record_models(&self, worker_id_num: u64, info: ModelsInfo) -> bool {
+        let changed = self
+            .models_by_worker
+            .get(&worker_id_num)
+            .is_none_or(|prev| *prev != info);
+        if changed {
+            self.models_by_worker.insert(worker_id_num, info);
+        }
+        changed
     }
 
     /// Snapshot of the worker's served-models list. Empty `Default` when

@@ -106,6 +106,7 @@ fn pool(dests: Vec<ResolvedDestination>) -> ResolvedPool {
         resource_version: "100".into(),
         generation: Some(3),
         policy: Arc::new(CompiledPolicy::serve_as_asked("<implicit>")),
+        policy_source: None,
         dangling_policy: None,
         destinations: dests,
         unresolved: Vec::new(),

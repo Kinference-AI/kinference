@@ -49,6 +49,13 @@ pub enum Error {
         source: gateway_config::secret::SecretError,
     },
 
+    #[error("invalid policy of inference pool `{pool}`: {source}")]
+    InvalidPolicy {
+        pool: String,
+        #[source]
+        source: serde_json::Error,
+    },
+
     #[error(transparent)]
     Store(#[from] gateway_state::StoreError),
 

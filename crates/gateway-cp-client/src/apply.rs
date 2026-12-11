@@ -2,10 +2,14 @@
 //! translation; no caching, no network.
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{BackendKey, BindKey, ExtensionKey, ListenerKey, RouteKey, SecretKey, Store};
+use gateway_state::{
+    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey, Store,
+};
+use kinference_policy::PoolKey;
 
 use crate::convert;
 use crate::error::Error;
+use crate::fleet;
 
 /// Keys touched by one [`apply_update`] call. The stream loop uses
 /// it to maintain its known-set without re-walking the proto.
@@ -23,6 +27,10 @@ pub struct Affected {
     pub backends: Vec<BackendKey>,
     pub secrets: Vec<SecretKey>,
     pub extensions: Vec<ExtensionKey>,
+    pub inference_pools: Vec<InferencePoolKey>,
+    pub worker_sets: Vec<PoolKey>,
+    pub workers: Vec<u64>,
+    pub pick_settings: bool,
 }
 
 /// Apply one batched `ConfigUpdate`. Upserts first, then removes.
@@ -88,6 +96,28 @@ fn apply_upsert(store: &Store, upsert: pb::Upsert, out: &mut Affected) -> Result
             store.upsert_extension(ext);
             out.extensions.push(key);
         }
+        pb::upsert::Body::InferencePool(p) => {
+            let pool = fleet::inference_pool(p)?;
+            let key = pool.key.clone();
+            store.upsert_inference_pool(pool);
+            out.inference_pools.push(key);
+        }
+        pb::upsert::Body::WorkerSet(s) => {
+            let set = fleet::worker_set(s)?;
+            let key = set.spec.key.clone();
+            store.upsert_worker_set(set);
+            out.worker_sets.push(key);
+        }
+        pb::upsert::Body::Worker(w) => {
+            let worker = fleet::worker(w)?;
+            let id = worker.id;
+            store.upsert_worker(worker);
+            out.workers.push(id);
+        }
+        pb::upsert::Body::PickSettings(s) => {
+            store.set_pick_settings(Some(fleet::pick_settings(s)?));
+            out.pick_settings = true;
+        }
     }
     Ok(())
 }
@@ -127,6 +157,24 @@ fn apply_remove(store: &Store, remove: pb::Remove, out: &mut Affected) {
             let k = convert::extension_key(k);
             store.remove_extension(&k);
             out.extensions.push(k);
+        }
+        pb::remove::Key::InferencePool(k) => {
+            let k = fleet::inference_pool_key(k);
+            store.remove_inference_pool(&k);
+            out.inference_pools.push(k);
+        }
+        pb::remove::Key::WorkerSet(k) => {
+            let k = fleet::worker_set_key(k);
+            store.remove_worker_set(&k);
+            out.worker_sets.push(k);
+        }
+        pb::remove::Key::Worker(k) => {
+            store.remove_worker(k.worker_id);
+            out.workers.push(k.worker_id);
+        }
+        pb::remove::Key::PickSettings(pb::PickSettingsKey {}) => {
+            store.set_pick_settings(None);
+            out.pick_settings = true;
         }
     }
 }

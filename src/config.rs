@@ -7,6 +7,7 @@ use kinference_policy::PoolKey;
 use serde::Deserialize;
 
 use kinference_configstream::config::GatewayConfig;
+use kinference_configstream::translate::{PickSettings, TenantLabels as StreamTenantLabels};
 use kinference_controller::ControllerConfig;
 use kinference_controller::leader::{self, LeaderElectionConfig};
 use kinference_controller::policy::PolicyConfig;
@@ -19,7 +20,7 @@ use kinference_fleet::pool::{ReapPolicy, WorkerSetSpec};
 use kinference_fleet_state::pool::PoolSpec;
 use kinference_fleet_state::profile::ProfileConfig;
 use kinference_router::body_store::BodyLimits;
-use kinference_router::metrics::MetricsConfig;
+use kinference_router::metrics::{MetricsConfig, TenantLabels};
 use kinference_router::service::RouterConfig;
 use kinference_router::tokenizer::TokenizeConfig;
 
@@ -281,6 +282,31 @@ impl Config {
                 idle_timeout: Duration::from_secs(self.body_idle_timeout_secs.unwrap_or(30)),
             },
             observation_ttl: self.observation_ttl(),
+        }
+    }
+
+    /// The settings of a pick that the config stream sends to each gatewayd.
+    pub fn pick_settings(&self) -> PickSettings {
+        let router = self.router();
+        PickSettings {
+            tokenizer_mount_dir: router
+                .tokenize
+                .local
+                .mount_dir
+                .map(|dir| dir.to_string_lossy().into_owned()),
+            tokenizer_warmup: router.tokenize.local.warmup,
+            render_pool_max_idle_per_host: router
+                .tokenize
+                .pool_max_idle_per_host
+                .map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+            body_max_request_bytes: router.bodies.max_request_bytes,
+            body_max_total_bytes: router.bodies.max_total_bytes,
+            tenant_labels: match router.metrics.tenant_labels {
+                TenantLabels::None => StreamTenantLabels::None,
+                TenantLabels::All => StreamTenantLabels::All,
+                TenantLabels::Allow(tenants) => StreamTenantLabels::Allow(tenants),
+            },
+            observation_ttl_secs: router.observation_ttl.as_secs(),
         }
     }
 

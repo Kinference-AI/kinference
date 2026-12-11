@@ -1196,8 +1196,11 @@ dependencies = [
  "gateway-cp-proto",
  "gateway-state",
  "http",
+ "kinference-fleet-state",
+ "kinference-policy",
  "rand 0.10.4",
  "regex",
+ "serde_json",
  "serde_yaml",
  "thiserror",
  "tokio",
@@ -1305,9 +1308,12 @@ version = "0.0.0"
 dependencies = [
  "gateway-config",
  "http",
+ "kinference-fleet-state",
+ "kinference-policy",
  "parking_lot 0.13.0",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tracing",
 ]
 
@@ -1325,6 +1331,8 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "kinference-fleet-state",
+ "prometheus",
  "prometheus-client",
  "tokio",
  "tonic",

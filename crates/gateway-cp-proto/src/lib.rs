@@ -189,6 +189,52 @@ mod tests {
     }
 
     #[test]
+    fn fleet_kinds_construct() {
+        let set = v1::WorkerSetKey {
+            namespace: Some("demo".into()),
+            name: "h100".into(),
+        };
+        let upserts = [
+            v1::upsert::Body::InferencePool(v1::InferencePoolUpsert {
+                key: Some(v1::InferencePoolKey {
+                    namespace: "demo".into(),
+                    name: "chat".into(),
+                }),
+                resource_version: "1".into(),
+                destinations: vec![v1::Destination {
+                    kind: Some(v1::destination::Kind::WorkerSet(set.clone())),
+                }],
+                policy: Some(v1::inference_pool_upsert::Policy::ServeAsAsked(
+                    "<implicit>".into(),
+                )),
+            }),
+            v1::upsert::Body::WorkerSet(v1::WorkerSetUpsert {
+                key: Some(set.clone()),
+                predictor: Some(v1::Predictor::default()),
+                picker: Some(v1::Picker::default()),
+                tokenize_mode: v1::TokenizeMode::Render as i32,
+                ..Default::default()
+            }),
+            v1::upsert::Body::Worker(v1::WorkerUpsert {
+                worker_id: 7,
+                worker_set: Some(set.clone()),
+                ..Default::default()
+            }),
+            v1::upsert::Body::PickSettings(v1::PickSettingsUpsert {
+                tenant_label_mode: v1::TenantLabelMode::None as i32,
+                ..Default::default()
+            }),
+        ];
+        let removes = [
+            v1::remove::Key::InferencePool(v1::InferencePoolKey::default()),
+            v1::remove::Key::WorkerSet(set),
+            v1::remove::Key::Worker(v1::WorkerKey { worker_id: 7 }),
+            v1::remove::Key::PickSettings(v1::PickSettingsKey {}),
+        ];
+        assert_eq!(upserts.len(), removes.len());
+    }
+
+    #[test]
     fn empty_sync_complete_constructs() {
         // Empty initial snapshot for a Gateway that doesn't exist yet.
         let update = v1::ConfigUpdate {

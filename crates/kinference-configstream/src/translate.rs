@@ -1,4 +1,4 @@
-//! From the `gateway` section, the policy snapshot, the registered workers,
+//! From the `gateway` section, the policy snapshot, the fleet's worker sets,
 //! the watched `GatewayBackend` objects and the watched Secrets to one
 //! snapshot for each configured gateway. Pure: it takes data and returns
 //! data.
@@ -12,18 +12,22 @@ use std::collections::{BTreeSet, HashMap};
 use std::net::{Ipv4Addr, SocketAddr};
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{BackendKey, BindKey, ExtensionKey, ListenerKey, RouteKey, SecretKey};
-use kinference_policy::PoolId;
+use gateway_state::{
+    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey,
+};
+use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
+use kinference_policy::crd::ApiFormat;
 use kinference_policy::gateway_backends::GatewayBackendIndex;
 use kinference_policy::resolve::{
     POLICY_GROUP, PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider,
     ResolvedWorkerSet,
 };
 use kinference_policy::secrets::SecretIndex;
+use kinference_policy::{PoolId, PoolKey};
 
 use crate::config::{GatewayConfig, GatewayEntry, ListenerEntry, ListenerTlsEntry};
 use crate::error::Error;
-use crate::snapshot::{GatewayId, Snapshot, parse_gateway_id, split_namespaced};
+use crate::snapshot::{GatewayId, Snapshot, parse_gateway_id, split_namespaced, worker_set_key};
 use dialable::{credential, dialable};
 
 /// The name of each gateway's selector extension, in the gateway's namespace.
@@ -42,21 +46,70 @@ const API_PATHS: [&str; 3] = [
 const TLS_CERT_KEY: &str = "tls.crt";
 const TLS_KEY_KEY: &str = "tls.key";
 
-/// One registered worker, at the address that a pick names.
+/// One registered worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Worker {
+    pub id: u64,
     pub name: String,
-    pub addr: SocketAddr,
+    /// The address that a pick names. `backend` leaves the worker out of
+    /// the endpoints when the address is not `ip:port`.
+    pub score_addr: String,
+    pub http_url: Option<String>,
+    /// Each served model and its context length.
+    pub models: Vec<(String, Option<u32>)>,
+    /// Whether ingest finished the worker's first sync.
+    pub synced: bool,
+    pub block_size: Option<u32>,
 }
 
-/// The registered workers of each worker set, by the worker set's pool id.
-pub type Workers = HashMap<PoolId, Vec<Worker>>;
+/// One worker set's pool: its tuning and its registered workers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkerSet {
+    pub key: PoolKey,
+    pub name: String,
+    pub profile: String,
+    pub predictor: PredictorConfig,
+    pub picker: PickerConfig,
+    pub tokenize_mode: TokenizeMode,
+    pub render_base_url: Option<String>,
+    pub workers: Vec<Worker>,
+}
+
+/// Which tenants get their own metric label.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum TenantLabels {
+    #[default]
+    None,
+    All,
+    Allow(Vec<String>),
+}
+
+/// The settings of a pick that hold for every worker set.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PickSettings {
+    pub tokenizer_mount_dir: Option<String>,
+    pub tokenizer_warmup: bool,
+    pub render_pool_max_idle_per_host: Option<u32>,
+    pub body_max_request_bytes: u64,
+    pub body_max_total_bytes: u64,
+    pub tenant_labels: TenantLabels,
+    pub observation_ttl_secs: u64,
+}
+
+/// What a gatewayd needs to pick, beside the policy snapshot.
+#[derive(Debug, Clone, Default)]
+pub struct Fleet {
+    /// By the worker set's pool id in this process.
+    pub worker_sets: HashMap<PoolId, WorkerSet>,
+    /// `None` sends no settings.
+    pub pick_settings: Option<PickSettings>,
+}
 
 /// Fails on a gateway name that is not `{namespace}/{name}`.
 pub fn translate(
     cfg: &GatewayConfig,
     policy: &PolicyIndex,
-    workers: &Workers,
+    fleet: &Fleet,
     backends: &GatewayBackendIndex,
     secrets: &SecretIndex,
 ) -> Result<HashMap<GatewayId, Snapshot>, Error> {
@@ -64,7 +117,7 @@ pub fn translate(
         .iter()
         .map(|gw| {
             let id = parse_gateway_id(&gw.name)?;
-            let snapshot = gateway_snapshot(&id, gw, cfg, policy, workers, backends, secrets);
+            let snapshot = gateway_snapshot(&id, gw, cfg, policy, fleet, backends, secrets);
             Ok((id, snapshot))
         })
         .collect()
@@ -74,16 +127,21 @@ pub fn translate(
 /// secret for each usable Secret that a listener or a provider's
 /// `GatewayBackend` names, the selector extension, and for each listener
 /// whose pool has a destination, one route and the backends of the pool.
+/// Each listener's pool also gives the inference pool, its worker sets and
+/// their workers.
 fn gateway_snapshot(
     id: &GatewayId,
     gw: &GatewayEntry,
     cfg: &GatewayConfig,
     policy: &PolicyIndex,
-    workers: &Workers,
+    fleet: &Fleet,
     backends: &GatewayBackendIndex,
     secrets: &SecretIndex,
 ) -> Snapshot {
-    let mut snapshot = Snapshot::default();
+    let mut snapshot = Snapshot {
+        pick_settings: fleet.pick_settings.as_ref().map(pick_settings),
+        ..Snapshot::default()
+    };
     snapshot.extensions.insert(
         ExtensionKey::new(&id.0, SELECTOR_NAME),
         pb::ExtensionUpsert {
@@ -145,6 +203,7 @@ fn gateway_snapshot(
         else {
             continue;
         };
+        insert_inference_pool(&mut snapshot, pool, fleet);
         // A route without a backend reference names no pool, and the
         // selector would then send a pick across every pool.
         if pool.destinations.is_empty() {
@@ -154,7 +213,7 @@ fn gateway_snapshot(
             snapshot
                 .backends
                 .entry(BackendKey::new(backend_name(ws)))
-                .or_insert_with(|| backend(ws, workers));
+                .or_insert_with(|| backend(ws, fleet));
         }
         for p in providers(pool) {
             insert_provider(&mut snapshot, p, backends, secrets);
@@ -302,17 +361,226 @@ fn insert_credential(
     }
 }
 
+/// The inference pool, each of its worker sets that `fleet` holds, and the
+/// workers of those worker sets. A local destination whose worker set
+/// `fleet` lacks is left out of the pool.
+fn insert_inference_pool(snapshot: &mut Snapshot, pool: &ResolvedPool, fleet: &Fleet) {
+    let key = InferencePoolKey::new(&pool.namespace, &pool.name);
+    if snapshot.inference_pools.contains_key(&key) {
+        return;
+    }
+    let mut destinations = Vec::with_capacity(pool.destinations.len());
+    for d in &pool.destinations {
+        let kind = match d {
+            ResolvedDestination::Local(ws) => {
+                let Some(set) = fleet.worker_sets.get(&ws.pool_id) else {
+                    continue;
+                };
+                snapshot
+                    .worker_sets
+                    .entry(set.key.clone())
+                    .or_insert_with(|| worker_set(ws, set));
+                for w in &set.workers {
+                    snapshot.workers.insert(w.id, worker(w, &set.key));
+                }
+                pb::destination::Kind::WorkerSet(worker_set_key(&set.key))
+            }
+            ResolvedDestination::Provider(p) => {
+                pb::destination::Kind::Provider(provider_destination(p))
+            }
+        };
+        destinations.push(pb::Destination { kind: Some(kind) });
+    }
+    let policy = match &pool.policy_source {
+        Some(spec) => pb::inference_pool_upsert::Policy::Source(pb::PolicySource {
+            name: pool.policy.name.clone(),
+            spec_json: serde_json::to_string(spec.as_ref())
+                .expect("an InferencePolicy spec serializes to JSON"),
+        }),
+        None => pb::inference_pool_upsert::Policy::ServeAsAsked(pool.policy.name.clone()),
+    };
+    snapshot.inference_pools.insert(
+        key,
+        pb::InferencePoolUpsert {
+            key: Some(pb::InferencePoolKey {
+                namespace: pool.namespace.clone(),
+                name: pool.name.clone(),
+            }),
+            resource_version: pool.resource_version.clone(),
+            destinations,
+            policy: Some(policy),
+        },
+    );
+}
+
+fn provider_destination(p: &ResolvedProvider) -> pb::ProviderDestination {
+    let api = match p.api {
+        ApiFormat::OpenAI => pb::ApiFormat::Openai,
+        ApiFormat::Anthropic => pb::ApiFormat::Anthropic,
+        ApiFormat::Bedrock => pb::ApiFormat::Bedrock,
+        ApiFormat::VertexAI => pb::ApiFormat::VertexAi,
+        ApiFormat::AzureOpenAI => pb::ApiFormat::AzureOpenai,
+    };
+    pb::ProviderDestination {
+        namespace: p.namespace.clone(),
+        name: p.name.clone(),
+        labels: p.labels.clone().into_iter().collect(),
+        backend: Some(pb::BackendKey {
+            name: provider_key(p),
+        }),
+        api: api as i32,
+        path: p.path.clone(),
+        models: p
+            .models
+            .iter()
+            .map(|m| pb::ProviderModel {
+                name: m.name.clone(),
+                aliases: m.aliases.clone(),
+                context_window: m.context_window,
+            })
+            .collect(),
+    }
+}
+
+fn worker_set(ws: &ResolvedWorkerSet, set: &WorkerSet) -> pb::WorkerSetUpsert {
+    let tokenize_mode = match set.tokenize_mode {
+        TokenizeMode::Render => pb::TokenizeMode::Render,
+        TokenizeMode::Local => pb::TokenizeMode::Local,
+        TokenizeMode::Compare => pb::TokenizeMode::Compare,
+    };
+    pb::WorkerSetUpsert {
+        key: Some(worker_set_key(&set.key)),
+        name: set.name.clone(),
+        labels: ws.labels.clone().into_iter().collect(),
+        aliases: ws
+            .aliases
+            .iter()
+            .map(|a| pb::ModelAlias {
+                name: a.name.clone(),
+                aliases: a.aliases.clone(),
+            })
+            .collect(),
+        service_name: ws.service_name.clone(),
+        kv_events_declared: ws.kv_events_declared,
+        profile: set.profile.clone(),
+        predictor: Some(predictor(&set.predictor)),
+        picker: Some(picker(&set.picker)),
+        tokenize_mode: tokenize_mode as i32,
+        render_base_url: set.render_base_url.clone(),
+    }
+}
+
+// Destructured without `..`, so a new field of the config fails the build
+// until the message has it.
+fn predictor(cfg: &PredictorConfig) -> pb::Predictor {
+    let PredictorConfig {
+        base_ms,
+        queue_ms_per_entry,
+        attention_uncached_token_ms,
+        attention_uncached_per_every_token_ms,
+        cache_pressure_penalty_ms,
+        saturated_cold_ms_per_entry,
+        cache_pressure_saturated_threshold,
+        q_running_penalty_peak_ms,
+        q_running_penalty_peak_qr,
+        q_running_penalty_falloff_qr,
+        inflight_concurrent_capacity,
+        forward_pass_ms,
+        expected_overlap_alpha,
+    } = *cfg;
+    pb::Predictor {
+        base_ms,
+        queue_ms_per_entry,
+        attention_uncached_token_ms,
+        attention_uncached_per_every_token_ms,
+        cache_pressure_penalty_ms,
+        saturated_cold_ms_per_entry,
+        cache_pressure_saturated_threshold,
+        q_running_penalty_peak_ms,
+        q_running_penalty_peak_qr,
+        q_running_penalty_falloff_qr,
+        inflight_concurrent_capacity,
+        forward_pass_ms,
+        expected_overlap_alpha,
+    }
+}
+
+fn picker(cfg: &PickerConfig) -> pb::Picker {
+    let PickerConfig {
+        top_k_min,
+        top_k_fraction,
+        inflight_tracking,
+        tie_tolerance_ms,
+        replication_threshold_pct,
+        replication_warm_target,
+        replication_warm_threshold_fraction,
+    } = *cfg;
+    pb::Picker {
+        top_k_min,
+        top_k_fraction,
+        inflight_tracking,
+        tie_tolerance_ms,
+        replication_threshold_pct,
+        replication_warm_target,
+        replication_warm_threshold_fraction,
+    }
+}
+
+fn worker(w: &Worker, set: &PoolKey) -> pb::WorkerUpsert {
+    pb::WorkerUpsert {
+        worker_id: w.id,
+        worker_set: Some(worker_set_key(set)),
+        name: w.name.clone(),
+        score_addr: w.score_addr.clone(),
+        http_url: w.http_url.clone(),
+        models: w
+            .models
+            .iter()
+            .map(|(name, context_length)| pb::WorkerModel {
+                name: name.clone(),
+                context_length: *context_length,
+            })
+            .collect(),
+        synced: w.synced,
+        block_size: w.block_size,
+    }
+}
+
+fn pick_settings(s: &PickSettings) -> pb::PickSettingsUpsert {
+    let (mode, allow) = match &s.tenant_labels {
+        TenantLabels::None => (pb::TenantLabelMode::None, Vec::new()),
+        TenantLabels::All => (pb::TenantLabelMode::All, Vec::new()),
+        TenantLabels::Allow(tenants) => (pb::TenantLabelMode::Allow, tenants.clone()),
+    };
+    pb::PickSettingsUpsert {
+        tokenizer_mount_dir: s.tokenizer_mount_dir.clone(),
+        tokenizer_warmup: s.tokenizer_warmup,
+        render_pool_max_idle_per_host: s.render_pool_max_idle_per_host,
+        body_max_request_bytes: s.body_max_request_bytes,
+        body_max_total_bytes: s.body_max_total_bytes,
+        // Kinference's config names no tenant header.
+        tenant_header: None,
+        tenant_label_mode: mode as i32,
+        tenant_label_allow: allow,
+        observation_ttl_secs: s.observation_ttl_secs,
+    }
+}
+
 /// A worker set without a registered worker gets a backend with no
 /// endpoints.
-fn backend(ws: &ResolvedWorkerSet, workers: &Workers) -> pb::BackendUpsert {
-    let mut endpoints: Vec<pb::Endpoint> = workers
+fn backend(ws: &ResolvedWorkerSet, fleet: &Fleet) -> pb::BackendUpsert {
+    let mut endpoints: Vec<pb::Endpoint> = fleet
+        .worker_sets
         .get(&ws.pool_id)
         .into_iter()
-        .flatten()
-        .map(|w| pb::Endpoint {
-            name: w.name.clone(),
-            address: w.addr.ip().to_string(),
-            port: u32::from(w.addr.port()),
+        .flat_map(|set| &set.workers)
+        .filter_map(|w| {
+            let addr: SocketAddr = w.score_addr.parse().ok()?;
+            Some(pb::Endpoint {
+                name: w.name.clone(),
+                address: addr.ip().to_string(),
+                port: u32::from(addr.port()),
+            })
         })
         .collect();
     endpoints.sort_by(|a, b| a.name.cmp(&b.name));
@@ -413,7 +681,7 @@ mod tests {
         translate(
             cfg,
             &PolicyIndex::listed_empty(),
-            &Workers::default(),
+            &Fleet::default(),
             &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
@@ -434,7 +702,7 @@ mod tests {
         let mut world = translate(
             &cfg(&[("edge/llm", listeners)]),
             &PolicyIndex::listed_empty(),
-            &Workers::default(),
+            &Fleet::default(),
             &GatewayBackendIndex::listed_empty(),
             &SecretIndex::build(secrets),
         )
@@ -442,10 +710,38 @@ mod tests {
         world.remove(&id("edge", "llm")).unwrap()
     }
 
-    fn worker(name: &str, addr: &str) -> Worker {
+    fn worker(id: u64, name: &str, addr: &str) -> Worker {
         Worker {
+            id,
             name: name.to_string(),
-            addr: addr.parse().unwrap(),
+            score_addr: addr.to_string(),
+            http_url: None,
+            models: vec![("qwen".to_string(), Some(4096))],
+            synced: true,
+            block_size: Some(32),
+        }
+    }
+
+    /// A fleet with one worker set for each `(pool id, name, workers)`.
+    fn fleet(sets: Vec<(PoolId, &str, Vec<Worker>)>) -> Fleet {
+        Fleet {
+            worker_sets: sets
+                .into_iter()
+                .map(|(id, name, workers)| {
+                    let set = WorkerSet {
+                        key: PoolKey::namespaced("prod", name),
+                        name: format!("prod/{name}"),
+                        profile: "default".to_string(),
+                        predictor: PredictorConfig::default(),
+                        picker: PickerConfig::default(),
+                        tokenize_mode: TokenizeMode::Render,
+                        render_base_url: None,
+                        workers,
+                    };
+                    (id, set)
+                })
+                .collect(),
+            pick_settings: Some(PickSettings::default()),
         }
     }
 
@@ -529,7 +825,7 @@ mod tests {
                 vec![listener("http", 8080, Some("llm.example.com"))],
             )]),
             &policy,
-            &Workers::default(),
+            &Fleet::default(),
             &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
@@ -605,7 +901,7 @@ mod tests {
         let world = translate(
             &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
             &policy,
-            &Workers::default(),
+            &Fleet::default(),
             &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
@@ -629,11 +925,13 @@ mod tests {
                 worker_set("prod", "empty", PoolId::from_raw(2)),
             ],
         );
-        let workers = Workers::from([(
+        let workers = fleet(vec![(
             a,
+            "a",
             vec![
-                worker("pod-b", "10.0.0.2:8000"),
-                worker("pod-a", "10.0.0.1:8000"),
+                worker(2, "pod-b", "10.0.0.2:8000"),
+                worker(1, "pod-a", "10.0.0.1:8000"),
+                worker(3, "pod-c", "vllm.example.com:8000"),
             ],
         )]);
         let world = translate(
@@ -657,6 +955,89 @@ mod tests {
         assert!(endpoints(snapshot, "workerset/prod/empty").is_empty());
     }
 
+    /// A gateway gets the inference pools that its listeners name, the worker
+    /// sets of those pools and the workers of those worker sets.
+    #[test]
+    fn a_gateway_gets_the_fleet_state_of_its_own_pools() {
+        let (a, b) = (PoolId::from_raw(1), PoolId::from_raw(2));
+        let policy = index(
+            &[pool("prod", "chat", &["a"]), pool("prod", "batch", &["b"])],
+            &[worker_set("prod", "a", a), worker_set("prod", "b", b)],
+        );
+        let fleet = fleet(vec![
+            (a, "a", vec![worker(1, "pod-a", "10.0.0.1:8000")]),
+            (b, "b", vec![worker(2, "pod-b", "10.0.0.2:8000")]),
+        ]);
+        let batch = ListenerEntry {
+            pool: "prod/batch".to_string(),
+            ..listener("http", 8080, None)
+        };
+        let world = translate(
+            &cfg(&[
+                ("edge/llm", vec![listener("http", 8080, None)]),
+                ("edge/batch", vec![batch]),
+            ]),
+            &policy,
+            &fleet,
+            &GatewayBackendIndex::listed_empty(),
+            &SecretIndex::listed_empty(),
+        )
+        .unwrap();
+
+        let llm = &world[&id("edge", "llm")];
+        let key = PoolKey::namespaced("prod", "a");
+        assert_eq!(llm.worker_sets.keys().collect::<Vec<_>>(), [&key]);
+        assert_eq!(llm.workers.keys().collect::<Vec<_>>(), [&1]);
+        assert!(llm.pick_settings.is_some());
+        let set = &llm.worker_sets[&key];
+        assert_eq!(set.service_name, "a");
+        assert_eq!(set.tokenize_mode, pb::TokenizeMode::Render as i32);
+        let worker = &llm.workers[&1];
+        assert_eq!(worker.worker_set, Some(worker_set_key(&key)));
+        assert_eq!(worker.models[0].context_length, Some(4096));
+        assert_eq!(worker.block_size, Some(32));
+
+        let [pool] = llm.inference_pools.values().collect::<Vec<_>>()[..] else {
+            panic!("one inference pool: {:?}", llm.inference_pools);
+        };
+        assert_eq!(pool.key.as_ref().unwrap().name, "chat");
+        assert_eq!(
+            pool.destinations[0].kind,
+            Some(pb::destination::Kind::WorkerSet(worker_set_key(&key))),
+        );
+        assert!(matches!(
+            pool.policy,
+            Some(pb::inference_pool_upsert::Policy::ServeAsAsked(_))
+        ));
+
+        let batch = &world[&id("edge", "batch")];
+        assert_eq!(batch.workers.keys().collect::<Vec<_>>(), [&2]);
+    }
+
+    /// A destination whose worker set the fleet lacks is left out of the
+    /// inference pool.
+    #[test]
+    fn an_inference_pool_leaves_out_a_worker_set_without_a_pool() {
+        let policy = index(
+            &[pool("prod", "chat", &["a"])],
+            &[worker_set("prod", "a", PoolId::from_raw(1))],
+        );
+        let world = translate(
+            &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
+            &policy,
+            &Fleet::default(),
+            &GatewayBackendIndex::listed_empty(),
+            &SecretIndex::listed_empty(),
+        )
+        .unwrap();
+        let snapshot = &world[&id("edge", "llm")];
+
+        let pool = &snapshot.inference_pools[&InferencePoolKey::new("prod", "chat")];
+        assert!(pool.destinations.is_empty());
+        assert!(snapshot.worker_sets.is_empty());
+        assert!(snapshot.pick_settings.is_none());
+    }
+
     #[test]
     fn listeners_that_share_a_pool_share_its_backends() {
         let policy = index(
@@ -672,7 +1053,7 @@ mod tests {
                 ],
             )]),
             &policy,
-            &Workers::default(),
+            &Fleet::default(),
             &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
@@ -692,7 +1073,7 @@ mod tests {
             let world = translate(
                 &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
                 &policy,
-                &Workers::default(),
+                &Fleet::default(),
                 &GatewayBackendIndex::listed_empty(),
                 &SecretIndex::listed_empty(),
             )
@@ -957,7 +1338,7 @@ mod tests {
         let mut world = translate(
             &cfg(&[("edge/llm", listeners)]),
             &policy,
-            &Workers::default(),
+            &Fleet::default(),
             &GatewayBackendIndex::build(backends),
             &SecretIndex::build(secrets),
         )
@@ -1179,7 +1560,7 @@ mod tests {
         let world = translate(
             &cfg(&[("edge/llm", http())]),
             &policy,
-            &Workers::default(),
+            &Fleet::default(),
             &GatewayBackendIndex::build(&[keyed_backend("openai", "openai-key", "token")]),
             &SecretIndex::listed_empty(),
         )

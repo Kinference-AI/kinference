@@ -83,7 +83,7 @@ pub fn spawn_worker_listener(ctx: WorkerContext, ingest: IngestConfig) {
             worker_id = cfg.worker_id_str,
             "KV-event ingest disabled by KINFERENCE_DISABLE_INGEST"
         );
-        ctx.registry.set_initial_sync_complete(cfg.worker_id_num);
+        mark_synced(&ctx);
         return;
     }
 
@@ -95,7 +95,7 @@ pub fn spawn_worker_listener(ctx: WorkerContext, ingest: IngestConfig) {
             worker_id = cfg.worker_id_str,
             "no KV-event endpoint; routing on load alone"
         );
-        ctx.registry.set_initial_sync_complete(cfg.worker_id_num);
+        mark_synced(&ctx);
         return;
     }
 
@@ -283,6 +283,19 @@ impl ReplayProgress {
 /// Run a single listener until it errors or `cancel` fires. All gap recovery
 /// happens inside the SUB-recv branch, synchronously, before the triggering
 /// frame is applied.
+/// Marks the worker's first sync complete. A reconnect calls this again
+/// and wakes no reader.
+fn mark_synced(ctx: &WorkerContext) {
+    let id = ctx.cfg.worker_id_num;
+    let was = ctx
+        .registry
+        .lookup(id)
+        .is_some_and(|w| w.initial_sync_complete);
+    if ctx.registry.set_initial_sync_complete(id) && !was {
+        ctx.membership.bump();
+    }
+}
+
 async fn run_listener(
     ctx: &WorkerContext,
     ingest: &IngestConfig,
@@ -340,7 +353,7 @@ async fn run_listener(
     // `replay_gap(0, got)` for the history (bounded, since only bounded
     // requests get a sentinel). On an idle cluster the tree stays empty until
     // the first event, which is harmless.
-    workers.set_initial_sync_complete(worker_id_num);
+    mark_synced(ctx);
     tracing::debug!(
         worker_id = worker_id_str,
         endpoint = live_endpoint,
@@ -871,6 +884,7 @@ async fn select_group(
     };
     memory.indexed = Some(group);
     ctx.registry.set_indexed_group(ctx.cfg.worker_id_num, group);
+    ctx.membership.bump();
     tracing::info!(
         workerset = ctx.pool_name,
         worker_id = ctx.cfg.worker_id_str,

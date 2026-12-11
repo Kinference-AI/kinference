@@ -17,8 +17,9 @@ use kube::{Resource, ResourceExt};
 
 use super::compile::CompiledPolicy;
 use super::crd::{
-    ApiFormat, BackendType, HTTPRoute, InferencePolicy, InferencePool, InferenceProvider,
-    InferenceWorkerSet, IntOrString, ModelAlias, ParentRef, ProviderModel, ReferenceGrant,
+    ApiFormat, BackendType, HTTPRoute, InferencePolicy, InferencePolicySpec, InferencePool,
+    InferenceProvider, InferenceWorkerSet, IntOrString, ModelAlias, ParentRef, ProviderModel,
+    ReferenceGrant,
 };
 use super::engine::ObjectKey;
 use super::services::ServiceIndex;
@@ -385,6 +386,9 @@ pub struct ResolvedPool {
     /// Compiled policy, or the implicit serve-as-asked policy when `policyRef`
     /// is absent.
     pub policy: Arc<CompiledPolicy>,
+    /// The spec that `policy` was compiled from. `None` when the pool serves
+    /// each request as asked.
+    pub policy_source: Option<Arc<InferencePolicySpec>>,
     /// `policyRef` did not resolve, and why. The pool still serves without a
     /// policy (fail-open), with `ResolvedRefs=False`.
     pub dangling_policy: Option<DanglingPolicy>,
@@ -436,6 +440,19 @@ impl PolicyIndex {
     /// `InferencePool`s.
     pub fn listed_empty() -> Self {
         Self {
+            listed: true,
+            ..Default::default()
+        }
+    }
+
+    /// A listed snapshot of pools that another process resolved. It holds no
+    /// policies, no worker set entries and no services.
+    pub fn from_pools(pools: impl IntoIterator<Item = Arc<ResolvedPool>>) -> Self {
+        Self {
+            pools: pools
+                .into_iter()
+                .map(|p| ((p.namespace.clone(), p.name.clone()), p))
+                .collect(),
             listed: true,
             ..Default::default()
         }
@@ -537,7 +554,8 @@ pub fn resolve(
 
     // Compile every policy up front, so shared policies compile once and
     // unreferenced ones still report status and warnings.
-    let mut compiled: HashMap<ObjKey, Arc<CompiledPolicy>> = HashMap::new();
+    let mut compiled: HashMap<ObjKey, (Arc<CompiledPolicy>, Arc<InferencePolicySpec>)> =
+        HashMap::new();
     let mut referenced_by: HashMap<ObjKey, Vec<String>> = HashMap::new();
     // Which pools route to which worker set, from the resolved destinations so
     // selectors and the implicit "every set in this namespace" count too.
@@ -547,7 +565,10 @@ pub fn resolve(
         let key = (pns, p.name_any());
         compiled.insert(
             key,
-            Arc::new(CompiledPolicy::compile(&p.name_any(), &p.spec)),
+            (
+                Arc::new(CompiledPolicy::compile(&p.name_any(), &p.spec)),
+                Arc::new(p.spec.clone()),
+            ),
         );
     }
 
@@ -558,10 +579,11 @@ pub fn resolve(
         // --- policy -----------------------------------------------------
         //
         // Same-namespace only.
-        let (policy, dangling_policy) = match pool.spec.policy_ref.as_ref() {
+        let (policy, policy_source, dangling_policy) = match pool.spec.policy_ref.as_ref() {
             None => (
                 // No policy: serve every request as asked.
                 Arc::new(CompiledPolicy::serve_as_asked("<implicit>")),
+                None,
                 None,
             ),
             Some(pref) => {
@@ -571,6 +593,7 @@ pub fn resolve(
                 if group != POLICY_GROUP || kind != POLICY_KIND {
                     (
                         Arc::new(CompiledPolicy::serve_as_asked("<wrong-kind>")),
+                        None,
                         Some(DanglingPolicy::WrongKind {
                             name: pref.name.clone(),
                             group: group.to_string(),
@@ -579,16 +602,17 @@ pub fn resolve(
                     )
                 } else {
                     match compiled.get(&(ns.clone(), pref.name.clone())) {
-                        Some(p) => {
+                        Some((policy, spec)) => {
                             referenced_by
                                 .entry((ns.clone(), pref.name.clone()))
                                 .or_default()
                                 .push(name.clone());
-                            (p.clone(), None)
+                            (policy.clone(), Some(spec.clone()), None)
                         }
                         None => (
                             // Fail open, and report it in status.
                             Arc::new(CompiledPolicy::serve_as_asked("<missing>")),
+                            None,
                             Some(DanglingPolicy::NotFound {
                                 name: pref.name.clone(),
                             }),
@@ -779,6 +803,7 @@ pub fn resolve(
             resource_version: pool.resource_version().unwrap_or_default(),
             generation: pool.meta().generation,
             policy,
+            policy_source,
             dangling_policy,
             destinations,
             unresolved,
@@ -810,8 +835,8 @@ pub fn resolve(
                 name,
                 uid: p.uid(),
                 generation: p.meta().generation,
-                policy: compiled.get(&key)?.clone(),
-                spec: Arc::new(p.spec.clone()),
+                policy: compiled.get(&key)?.0.clone(),
+                spec: compiled.get(&key)?.1.clone(),
                 referenced_by,
                 reference_warnings,
             }))

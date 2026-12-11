@@ -154,11 +154,14 @@ implementation and a recorded one for tests. Only the leader writes.
 The config stream that gatewayd takes its config from. The snapshot of one
 gateway's resources, the difference between two snapshots, the server of
 `ConfigStream.Watch`, and the `gateway` section of the config. `translate`
-turns the section, the policy snapshot, the registered workers, the
-watched `GatewayBackend` objects and the watched Secrets into one snapshot
-for each gateway. The publisher runs `translate` again on each change of
-the policy snapshot, of the set of worker sets, of a worker registry, of a
-watched `GatewayBackend` or of a watched Secret.
+turns the section, the policy snapshot, the fleet's worker sets with their
+workers, the watched `GatewayBackend` objects and the watched Secrets into
+one snapshot for each gateway. A snapshot also holds the fleet state of the
+pools that the gateway's listeners name: the inference pools, their worker
+sets, the workers of those worker sets, and the settings of a pick. The
+publisher runs `translate` again on each change of the policy snapshot, of
+the set of worker sets, of a worker, of a watched `GatewayBackend` or of a
+watched Secret.
 
 **Invariants.** Only the server crate imports this crate. `tonic` stays in
 the `server` module. `Watch` sends nothing before the publisher's first
@@ -188,10 +191,22 @@ hold the routing state and its types, `gateway-extension` and
 the Kinference picker client), `gateway-cp-client` and `gateway-cp-proto`
 receive the config stream, and `gateway-drain` coordinates shutdown.
 
+`gateway-state` also holds the fleet state that the config stream sends:
+inference pools, worker sets, workers and the settings of a pick. The
+store keeps that state in the types of `kinference-fleet-state` and
+`kinference-policy`, and `gateway-cp-client` converts the stream's
+messages into those types. `gatewayd` serves the fleet's gauges on its
+`/metrics`.
+
 **Invariants.** `kinference-configstream` depends on `gateway-cp-proto`
-and `gateway-state`. No other Kinference crate depends on a gateway crate,
-and no gateway crate depends on a Kinference crate. The gateway crates do
-not depend on `kube`.
+and `gateway-state`. No other Kinference crate depends on a gateway crate.
+`gateway-state`, `gateway-cp-client` and `gatewayd` depend on
+`kinference-fleet-state`, and the first two also on `kinference-policy`.
+No gateway crate depends on another Kinference crate. No gateway crate
+names `kube` in its manifest or calls it. `gateway-state` builds `kube`
+only because the CRD types of `kinference-policy` derive from it. A
+`PoolId` never travels on the stream: each process mints its own, and the
+stream names a worker set by its `PoolKey`.
 
 ### Import direction
 
@@ -204,6 +219,8 @@ not depend on `kube`.
   `kinference-policy`, never the router.
 - The config stream imports the fleet, `kinference-fleet-state`,
   `kinference-policy` and the two gateway crates that its invariant names.
+- `gateway-state` and `gateway-cp-client` import `kinference-fleet-state`
+  and `kinference-policy`. `gatewayd` imports `kinference-fleet-state`.
 - The server crate imports all of the above.
 
 `kube`, `reqwest`, `tonic`, `axum` and `zmq` stay at the edges. Decision

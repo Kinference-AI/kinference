@@ -182,3 +182,88 @@ fn parse_gateway_id_rejects_a_missing_or_empty_part() {
         );
     }
 }
+
+fn worker(id: u64, block_size: Option<u32>) -> pb::WorkerUpsert {
+    pb::WorkerUpsert {
+        worker_id: id,
+        worker_set: Some(pb::WorkerSetKey {
+            namespace: Some("prod".into()),
+            name: "a".into(),
+        }),
+        block_size,
+        ..Default::default()
+    }
+}
+
+/// A snapshot with one resource of each fleet kind.
+fn fleet_snapshot() -> Snapshot {
+    let mut s = Snapshot::default();
+    s.worker_sets.insert(
+        PoolKey::namespaced("prod", "a"),
+        pb::WorkerSetUpsert::default(),
+    );
+    s.workers.insert(1, worker(1, None));
+    s.inference_pools.insert(
+        InferencePoolKey::new("prod", "chat"),
+        pb::InferencePoolUpsert::default(),
+    );
+    s.pick_settings = Some(pb::PickSettingsUpsert::default());
+    s
+}
+
+#[test]
+fn a_new_block_size_yields_one_worker_upsert() {
+    let prev = fleet_snapshot();
+    let mut next = prev.clone();
+    next.workers.insert(1, worker(1, Some(32)));
+
+    let batch = diff(&prev, &next).expect("diff");
+    assert!(batch.removes.is_empty(), "{:?}", batch.removes);
+    let [
+        pb::Upsert {
+            body: Some(pb::upsert::Body::Worker(w)),
+        },
+    ] = batch.upserts.as_slice()
+    else {
+        panic!("one worker upsert: {:?}", batch.upserts);
+    };
+    assert_eq!(w.block_size, Some(32));
+}
+
+#[test]
+fn each_fleet_kind_yields_an_upsert_and_a_remove() {
+    let s = fleet_snapshot();
+
+    assert_eq!(s.upserts().len(), 4);
+    let added = diff(&Snapshot::default(), &s).expect("diff");
+    assert_eq!(added.upserts.len(), 4);
+    assert!(added.removes.is_empty());
+
+    let gone = diff(&s, &Snapshot::default()).expect("diff");
+    assert!(gone.upserts.is_empty());
+    let mut kinds: Vec<&str> = gone
+        .removes
+        .iter()
+        .map(|r| match r.key.as_ref().unwrap() {
+            pb::remove::Key::WorkerSet(k) => {
+                assert_eq!(k.namespace.as_deref(), Some("prod"));
+                "worker_set"
+            }
+            pb::remove::Key::Worker(k) => {
+                assert_eq!(k.worker_id, 1);
+                "worker"
+            }
+            pb::remove::Key::InferencePool(k) => {
+                assert_eq!((k.namespace.as_str(), k.name.as_str()), ("prod", "chat"));
+                "inference_pool"
+            }
+            pb::remove::Key::PickSettings(_) => "pick_settings",
+            other => panic!("unexpected remove: {other:?}"),
+        })
+        .collect();
+    kinds.sort_unstable();
+    assert_eq!(
+        kinds,
+        ["inference_pool", "pick_settings", "worker", "worker_set"]
+    );
+}

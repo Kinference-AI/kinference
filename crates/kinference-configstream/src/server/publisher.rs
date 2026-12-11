@@ -1,6 +1,6 @@
 //! The publisher: builds every gateway's snapshot again on each change of
-//! the policy snapshot, of the set of worker sets, of a worker registry, of
-//! a watched `GatewayBackend` or of a watched Secret, and publishes it.
+//! the policy snapshot, of the set of worker sets, of a worker, of a watched
+//! `GatewayBackend` or of a watched Secret, and publishes it.
 //!
 //! The first publish waits until the policy snapshot, the `GatewayBackend`
 //! objects and the Secrets are listed and discovery has listed the workers
@@ -12,6 +12,7 @@ use std::sync::Arc;
 use gateway_cp_proto::v1 as pb;
 use gateway_state::{BackendKey, SecretKey};
 use kinference_fleet_state::pool::{PoolMap, PoolRegistry};
+use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::Membership;
 use kinference_policy::gateway_backends::{GatewayBackendIndex, GatewayBackendStore};
 use kinference_policy::resolve::{PolicyIndex, ResolvedPool, UnresolvedReason};
@@ -24,7 +25,7 @@ use super::ServerState;
 use crate::config::GatewayConfig;
 use crate::snapshot::{GatewayId, Snapshot, parse_gateway_id, split_namespaced};
 use crate::translate::dialable::{credential, dialable};
-use crate::translate::{Worker, Workers, translate};
+use crate::translate::{Fleet, PickSettings, Worker, WorkerSet, translate};
 
 /// What the publisher reads, built by the server.
 pub struct PublisherHandles {
@@ -33,6 +34,9 @@ pub struct PublisherHandles {
     pub membership: Membership,
     pub backends: Arc<GatewayBackendStore>,
     pub secrets: Arc<SecretStore>,
+    /// For each model's context length.
+    pub scrape: Arc<MetricsRegistry>,
+    pub pick_settings: PickSettings,
 }
 
 /// Publishes to `state` until `cancel` fires. `cfg` must have passed
@@ -70,7 +74,8 @@ async fn run(
         let secrets = handles.secrets.snapshot();
         let lists = secrets.listed() && backends.listed() && listed(&cfg, &policy, &pools);
         if synced || lists {
-            let Ok(world) = translate(&cfg, &policy, &workers(&pools), &backends, &secrets) else {
+            let fleet = fleet(&pools, &handles.scrape, &handles.pick_settings);
+            let Ok(world) = translate(&cfg, &policy, &fleet, &backends, &secrets) else {
                 unreachable!("validate checked the gateway names");
             };
             state.publish(&world);
@@ -248,27 +253,57 @@ fn configured_pools<'a>(
         .map(|pool| &**pool)
 }
 
-/// The registered workers of every worker set. A worker whose address is
-/// not `ip:port` is left out, because gatewayd rejects an update that holds
-/// such an endpoint.
-fn workers(pools: &PoolMap) -> Workers {
-    pools
+/// Every worker set's tuning and registered workers. A model's context
+/// length comes from the worker's last `/v1/models` scrape.
+fn fleet(pools: &PoolMap, scrape: &MetricsRegistry, pick_settings: &PickSettings) -> Fleet {
+    let worker_sets = pools
         .iter()
         .map(|pool| {
             let workers = pool
                 .registry
                 .iter_snapshot()
                 .into_iter()
-                .filter_map(|(_, w)| {
-                    Some(Worker {
+                .map(|(id, w)| {
+                    let scraped = scrape.models(id).models;
+                    let models = w
+                        .current_models
+                        .iter()
+                        .map(|name| {
+                            let len = scraped
+                                .iter()
+                                .find(|m| &m.name == name)
+                                .and_then(|m| m.max_model_len);
+                            (name.clone(), len)
+                        })
+                        .collect();
+                    Worker {
+                        id,
+                        block_size: w.block_size(),
                         name: w.worker_id_str,
-                        addr: w.score_addr.parse().ok()?,
-                    })
+                        score_addr: w.score_addr,
+                        http_url: w.http_url,
+                        models,
+                        synced: w.initial_sync_complete,
+                    }
                 })
                 .collect();
-            (pool.id, workers)
+            let set = WorkerSet {
+                key: pool.key.clone(),
+                name: pool.name.clone(),
+                profile: pool.profile.clone(),
+                predictor: pool.predictor.clone(),
+                picker: pool.picker.clone(),
+                tokenize_mode: pool.tokenize_mode,
+                render_base_url: pool.render_base_url.clone(),
+                workers,
+            };
+            (pool.id, set)
         })
-        .collect()
+        .collect();
+    Fleet {
+        worker_sets,
+        pick_settings: Some(pick_settings.clone()),
+    }
 }
 
 #[cfg(test)]

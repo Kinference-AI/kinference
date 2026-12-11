@@ -100,3 +100,21 @@ fn sample_is_none_until_the_first_scrape() {
     );
     assert_eq!(reg.sample(7).map(|s| s.waiting_mean), Some(2.5));
 }
+
+/// `record_models` reports a change of a name or of a context length, and
+/// no change for the same list.
+#[test]
+fn record_models_reports_a_change() {
+    let registry = MetricsRegistry::new();
+    let info = |len| ModelsInfo {
+        models: vec![ModelEntry {
+            name: "m".into(),
+            max_model_len: len,
+        }],
+    };
+
+    assert!(registry.record_models(1, info(Some(4096))));
+    assert!(!registry.record_models(1, info(Some(4096))));
+    assert!(registry.record_models(1, info(Some(8192))));
+    assert_eq!(registry.models(1), info(Some(8192)));
+}

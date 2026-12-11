@@ -109,6 +109,7 @@ async fn main() -> anyhow::Result<()> {
             listener,
             probe_rx,
             std::sync::Arc::clone(&registry),
+            admin::FleetMetrics::new(store.fleet()),
             admin_watch,
         )))
     } else {
