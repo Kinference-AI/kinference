@@ -196,6 +196,7 @@ async fn forward_deltas_closes_with_data_loss_on_lag() {
             upserts: Vec::new(),
             removes: Vec::new(),
             sync_complete: false,
+            block_batches: Vec::new(),
         });
     }
 

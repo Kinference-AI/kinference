@@ -71,6 +71,7 @@ pub fn diff(prev: &Snapshot, next: &Snapshot) -> Option<pb::ConfigUpdate> {
         upserts,
         removes,
         sync_complete: false,
+        block_batches: Vec::new(),
     })
 }
 

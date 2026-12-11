@@ -127,6 +127,7 @@ fn update(upserts: Vec<pb::Upsert>, removes: Vec<pb::remove::Key>) -> pb::Config
             .map(|key| pb::Remove { key: Some(key) })
             .collect(),
         sync_complete: false,
+        block_batches: Vec::new(),
     }
 }
 

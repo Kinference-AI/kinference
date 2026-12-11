@@ -110,6 +110,7 @@ impl ServerState {
                 upserts: Vec::new(),
                 removes: Vec::new(),
                 sync_complete: true,
+                block_batches: Vec::new(),
             },
         }
     }
@@ -254,6 +255,7 @@ fn snapshot_to_bootstrap(snap: &Snapshot) -> pb::ConfigUpdate {
         upserts: snap.upserts(),
         removes: Vec::new(),
         sync_complete: true,
+        block_batches: Vec::new(),
     }
 }
 

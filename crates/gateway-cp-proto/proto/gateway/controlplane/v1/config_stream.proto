@@ -42,7 +42,57 @@ message ConfigUpdate {
   // True on the final batch of the initial bootstrap stream. Subsequent
   // live deltas never set this. Triggers the DP's reconnect-purge diff.
   bool sync_complete = 3;
+
+  // Cached block events. sync_complete does not wait for them.
+  repeated BlockBatch block_batches = 4;
 }
+
+// -------- Cached blocks --------
+
+// The block events of one worker, in the order of the worker's sequence.
+message BlockBatch {
+  uint64 worker_id = 1;
+  repeated BlockEvent events = 2;
+
+  // True for a chunk of a dump. The DP holds the chunks back until the
+  // chunk that sets dump_end_seq, then replaces the worker's blocks.
+  bool dump = 3;
+
+  // Set on the last chunk of a dump: the sequence number that the dump
+  // reflects. The worker's next live event has dump_end_seq + 1.
+  optional uint64 dump_end_seq = 4;
+}
+
+message BlockEvent {
+  // The event's number in the worker's sequence, from 1. Zero in a dump
+  // chunk. A gap in a worker's live events means lost state: the DP
+  // closes the stream and takes a full sync.
+  uint64 seq = 1;
+  uint32 dp_rank = 2;
+  oneof kind {
+    BlocksStored  stored  = 3;
+    BlocksRemoved removed = 4;
+    BlocksCleared cleared = 5;
+  }
+}
+
+message BlocksStored {
+  optional fixed64 parent_hash = 1;
+  optional uint32 start_position = 2;
+  repeated StoredBlock blocks = 3;
+}
+
+message StoredBlock {
+  // The engine's hash of the block.
+  fixed64 block_hash = 1;
+  // The hash of the block's tokens.
+  fixed64 tokens_hash = 2;
+}
+
+message BlocksRemoved { repeated fixed64 block_hashes = 1; }
+
+// Removes every block of the batch's worker at the event's dp_rank.
+message BlocksCleared {}
 
 message Upsert {
   oneof body {
