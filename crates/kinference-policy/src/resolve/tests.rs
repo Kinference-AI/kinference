@@ -486,6 +486,56 @@ fn an_omitted_group_and_kind_still_resolve() {
     assert_eq!(r.dangling_policy, None);
 }
 
+/// A pool keeps the spec of the policy that it resolved to. A pool that
+/// serves as asked keeps none.
+#[test]
+fn a_pool_keeps_the_source_of_its_policy() {
+    let source = policy("real");
+    let idx = resolve_local(
+        &[
+            pool("chat", vec![dest_named("workers-h100")], Some("real")),
+            pool("plain", vec![dest_named("workers-h100")], None),
+            pool("lost", vec![dest_named("workers-h100")], Some("absent")),
+        ],
+        std::slice::from_ref(&source),
+        &[worker_set("workers-h100", "vllm-h100", &[])],
+        &[],
+        &pools(),
+        &RejectionIndex::new(),
+    );
+    let kept = idx.lookup("infra", "chat").unwrap().policy_source.clone();
+    assert_eq!(
+        serde_json::to_value(kept.as_deref()).unwrap(),
+        serde_json::to_value(&source.spec).unwrap()
+    );
+    assert!(
+        idx.lookup("infra", "plain")
+            .unwrap()
+            .policy_source
+            .is_none()
+    );
+    assert!(idx.lookup("infra", "lost").unwrap().policy_source.is_none());
+}
+
+/// `from_pools` is listed and answers `lookup` for each pool.
+#[test]
+fn an_index_from_pools_answers_lookup() {
+    let resolved = resolve_local(
+        &[pool("chat", vec![dest_named("workers-h100")], None)],
+        &[],
+        &[worker_set("workers-h100", "vllm-h100", &[])],
+        &[],
+        &pools(),
+        &RejectionIndex::new(),
+    );
+    let idx = PolicyIndex::from_pools(resolved.pools().cloned());
+    assert!(idx.listed());
+    assert_eq!(idx.len(), 1);
+    assert!(idx.lookup("infra", "chat").is_some());
+    assert!(idx.lookup("infra", "other").is_none());
+    assert_eq!(idx.policies().count(), 0);
+}
+
 #[test]
 fn pool_without_policy_ref_serves_as_asked() {
     let idx = resolve_local(
