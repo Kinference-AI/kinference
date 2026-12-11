@@ -52,6 +52,10 @@ message Upsert {
     BackendUpsert   backend    = 13;
     SecretUpsert    secret     = 14;
     ExtensionUpsert extension  = 15;
+    InferencePoolUpsert inference_pool = 16;
+    WorkerSetUpsert     worker_set     = 17;
+    WorkerUpsert        worker         = 18;
+    PickSettingsUpsert  pick_settings  = 19;
   }
 }
 
@@ -63,6 +67,10 @@ message Remove {
     BackendKey  backend    = 13;
     SecretKey   secret     = 14;
     ExtensionKey extension  = 15;
+    InferencePoolKey inference_pool = 16;
+    WorkerSetKey     worker_set     = 17;
+    WorkerKey        worker         = 18;
+    PickSettingsKey  pick_settings  = 19;
   }
 }
 
@@ -74,6 +82,13 @@ message RouteKey    { string bind = 1; string listener = 2; string name = 3; }
 message BackendKey  { string name = 1; }
 message SecretKey   { string namespace = 1; string name = 2; }
 message ExtensionKey { string namespace = 1; string name = 2; }
+message InferencePoolKey { string namespace = 1; string name = 2; }
+// namespace is unset for a worker set that the control plane's config
+// declares.
+message WorkerSetKey { optional string namespace = 1; string name = 2; }
+message WorkerKey { uint64 worker_id = 1; }
+// A gateway has one PickSettings.
+message PickSettingsKey {}
 
 // -------- Bind --------
 
@@ -368,4 +383,160 @@ enum ClientAuthMethod {
   CLIENT_AUTH_METHOD_UNSPECIFIED         = 0;
   CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC = 1;
   CLIENT_AUTH_METHOD_CLIENT_SECRET_POST  = 2;
+}
+
+// -------- Inference pool --------
+
+enum ApiFormat {
+  API_FORMAT_UNSPECIFIED  = 0;
+  API_FORMAT_OPENAI       = 1;
+  API_FORMAT_ANTHROPIC    = 2;
+  API_FORMAT_BEDROCK      = 3;
+  API_FORMAT_VERTEX_AI    = 4;
+  API_FORMAT_AZURE_OPENAI = 5;
+}
+
+message InferencePoolUpsert {
+  InferencePoolKey key = 1;
+  string resource_version = 2;
+  repeated Destination destinations = 3;
+  oneof policy {
+    PolicySource source = 4;
+    // The pool names no policy, or names one that the control plane cannot
+    // use. The value is the name that the compiled policy reports.
+    string serve_as_asked = 5;
+  }
+}
+
+message PolicySource {
+  string name = 1;
+  // The InferencePolicy spec as applied, as JSON. The DP compiles it.
+  string spec_json = 2;
+}
+
+message Destination {
+  oneof kind {
+    // The DP resolves the key against the worker sets that it holds.
+    WorkerSetKey        worker_set = 1;
+    ProviderDestination provider   = 2;
+  }
+}
+
+message ProviderDestination {
+  string namespace = 1;
+  string name = 2;
+  map<string, string> labels = 3;
+  // The GatewayBackend, as "{namespace}/{name}".
+  BackendKey backend = 4;
+  ApiFormat api = 5;
+  optional string path = 6;
+  repeated ProviderModel models = 7;
+}
+
+message ProviderModel {
+  optional string name = 1;
+  repeated string aliases = 2;
+  optional uint32 context_window = 3;
+}
+
+// -------- Worker set --------
+
+enum TokenizeMode {
+  TOKENIZE_MODE_UNSPECIFIED = 0;
+  TOKENIZE_MODE_RENDER      = 1;
+  TOKENIZE_MODE_LOCAL       = 2;
+  TOKENIZE_MODE_COMPARE     = 3;
+}
+
+message WorkerSetUpsert {
+  WorkerSetKey key = 1;
+  // The name that metrics and logs use for the worker set.
+  string name = 2;
+  map<string, string> labels = 3;
+  repeated ModelAlias aliases = 4;
+  string service_name = 5;
+  bool kv_events_declared = 6;
+  string profile = 7;
+  Predictor predictor = 8;
+  Picker picker = 9;
+  TokenizeMode tokenize_mode = 10;
+  optional string render_base_url = 11;
+}
+
+message ModelAlias {
+  optional string name = 1;
+  repeated string aliases = 2;
+}
+
+// The values of a profile's predictor, field for field.
+message Predictor {
+  float  base_ms                               = 1;
+  float  queue_ms_per_entry                    = 2;
+  float  attention_uncached_token_ms           = 3;
+  float  attention_uncached_per_every_token_ms = 4;
+  float  cache_pressure_penalty_ms             = 5;
+  float  saturated_cold_ms_per_entry           = 6;
+  float  cache_pressure_saturated_threshold    = 7;
+  float  q_running_penalty_peak_ms             = 8;
+  uint32 q_running_penalty_peak_qr             = 9;
+  uint32 q_running_penalty_falloff_qr          = 10;
+  uint32 inflight_concurrent_capacity          = 11;
+  float  forward_pass_ms                       = 12;
+  float  expected_overlap_alpha                = 13;
+}
+
+// The values of a profile's picker, field for field.
+message Picker {
+  uint32 top_k_min                           = 1;
+  float  top_k_fraction                      = 2;
+  bool   inflight_tracking                   = 3;
+  float  tie_tolerance_ms                    = 4;
+  float  replication_threshold_pct           = 5;
+  uint32 replication_warm_target             = 6;
+  float  replication_warm_threshold_fraction = 7;
+}
+
+// -------- Worker --------
+
+message WorkerUpsert {
+  uint64 worker_id = 1;
+  WorkerSetKey worker_set = 2;
+  // "{namespace}/{pod}".
+  string name = 3;
+  // ip:port. The key of the worker in a pick.
+  string score_addr = 4;
+  optional string http_url = 5;
+  repeated WorkerModel models = 6;
+  // The control plane's ingest has finished the worker's first sync.
+  bool synced = 7;
+  // Unset until the worker has stored a block.
+  optional uint32 block_size = 8;
+}
+
+message WorkerModel {
+  string name = 1;
+  optional uint32 context_length = 2;
+}
+
+// -------- Pick settings --------
+
+enum TenantLabelMode {
+  TENANT_LABEL_MODE_UNSPECIFIED = 0;
+  TENANT_LABEL_MODE_NONE        = 1;
+  TENANT_LABEL_MODE_ALL         = 2;
+  TENANT_LABEL_MODE_ALLOW       = 3;
+}
+
+message PickSettingsUpsert {
+  optional string tokenizer_mount_dir = 1;
+  bool tokenizer_warmup = 2;
+  optional uint32 render_pool_max_idle_per_host = 3;
+  uint64 body_max_request_bytes = 4;
+  uint64 body_max_total_bytes = 5;
+  // The request header that names the tenant.
+  optional string tenant_header = 6;
+  TenantLabelMode tenant_label_mode = 7;
+  // The tenants that get their own label, for TENANT_LABEL_MODE_ALLOW.
+  repeated string tenant_label_allow = 8;
+  uint64 observation_ttl_secs = 9;
 }

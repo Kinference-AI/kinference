@@ -6,6 +6,7 @@ pub mod apply;
 pub mod client;
 pub mod convert;
 pub mod error;
+pub mod fleet;
 
 pub use apply::{Affected, ApplyOutcome, apply_update};
 pub use client::{endpoint, run};

@@ -748,3 +748,101 @@ async fn failed_apply_ends_the_session_and_re_bootstraps() {
     let _ = client_stop.send(());
     let _ = server_stop.send(());
 }
+
+fn worker_set_upsert(name: &str) -> pb::Upsert {
+    pb::Upsert {
+        body: Some(pb::upsert::Body::WorkerSet(pb::WorkerSetUpsert {
+            key: Some(pb::WorkerSetKey {
+                namespace: Some("demo".into()),
+                name: name.into(),
+            }),
+            name: format!("demo/{name}"),
+            profile: "default".into(),
+            predictor: Some(pb::Predictor::default()),
+            picker: Some(pb::Picker::default()),
+            tokenize_mode: pb::TokenizeMode::Render as i32,
+            ..Default::default()
+        })),
+    }
+}
+
+fn worker_upsert(id: u64, set: &str) -> pb::Upsert {
+    pb::Upsert {
+        body: Some(pb::upsert::Body::Worker(pb::WorkerUpsert {
+            worker_id: id,
+            worker_set: Some(pb::WorkerSetKey {
+                namespace: Some("demo".into()),
+                name: set.into(),
+            }),
+            name: format!("demo/w-{id}"),
+            score_addr: format!("10.0.0.{id}:8000"),
+            models: vec![pb::WorkerModel {
+                name: "qwen".into(),
+                context_length: None,
+            }],
+            synced: true,
+            ..Default::default()
+        })),
+    }
+}
+
+/// A worker that the sync after a reconnect omits leaves the pool's
+/// registry.
+#[tokio::test]
+async fn a_reconnect_purges_a_worker_that_the_sync_omits() {
+    let state = Arc::new(Mutex::new(ServerState::default()));
+    {
+        let mut s = state.lock().await;
+        let session_one = batch(
+            vec![
+                worker_set_upsert("h100"),
+                worker_upsert(1, "h100"),
+                worker_upsert(2, "h100"),
+            ],
+            vec![],
+            true,
+        );
+        let session_two = batch(
+            vec![worker_set_upsert("h100"), worker_upsert(2, "h100")],
+            vec![],
+            true,
+        );
+        s.scripts.insert(
+            "demo/gw".to_string(),
+            vec![vec![session_one], vec![session_two]],
+        );
+    }
+
+    let (endpoint, server_stop) = spawn_server(state.clone()).await;
+    let store = Store::new();
+    let workers = |store: &Store| {
+        let pools = store.fleet().handles.pools.snapshot();
+        let mut ids: Vec<u64> = pools.iter().flat_map(|p| p.registry.ids()).collect();
+        ids.sort_unstable();
+        ids
+    };
+
+    let client_stop = run_until(
+        endpoint,
+        "demo/gw",
+        store.clone(),
+        {
+            let state = state.clone();
+            move |store| {
+                let connected_twice = state.try_lock().is_ok_and(|s| s.connect_count >= 2);
+                connected_twice && workers(store) == [2]
+            }
+        },
+        Duration::from_secs(10),
+    )
+    .await;
+
+    assert_eq!(store.fleet().handles.pools.snapshot().len(), 1);
+    assert_eq!(
+        store.read().registered_worker_ids().collect::<Vec<_>>(),
+        [2]
+    );
+
+    let _ = client_stop.send(());
+    let _ = server_stop.send(());
+}
