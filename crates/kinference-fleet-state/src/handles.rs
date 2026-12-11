@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::blocks::BlockSinks;
 use crate::models::ModelIndex;
 use crate::pool::PoolRegistry;
 use crate::samples::MetricsRegistry;
@@ -14,4 +15,6 @@ pub struct FleetHandles {
     pub models: Arc<ModelIndex>,
     pub scrape: Arc<MetricsRegistry>,
     pub membership: Membership,
+    /// The readers of every pool's block events.
+    pub block_sinks: BlockSinks,
 }

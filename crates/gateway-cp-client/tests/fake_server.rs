@@ -197,6 +197,7 @@ fn batch(upserts: Vec<pb::Upsert>, removes: Vec<pb::Remove>, sync: bool) -> pb::
         upserts,
         removes,
         sync_complete: sync,
+        block_batches: Vec::new(),
     }
 }
 

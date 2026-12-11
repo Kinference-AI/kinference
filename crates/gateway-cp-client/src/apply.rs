@@ -328,6 +328,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
             upserts,
             removes,
             sync_complete: true,
+            block_batches: Vec::new(),
         }
     }
 
@@ -435,6 +436,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
                 key: Some(pb::remove::Key::Bind(pb::BindKey { name: "b".into() })),
             }],
             sync_complete: false,
+            block_batches: Vec::new(),
         };
         apply_update(&store, removal).unwrap();
 
@@ -470,6 +472,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
                     })),
                 }],
                 sync_complete: false,
+                block_batches: Vec::new(),
             },
         )
         .unwrap();
@@ -489,6 +492,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
             upserts: vec![bind_upsert("b", 80)],
             removes: vec![pb::Remove { key: None }],
             sync_complete: true,
+            block_batches: Vec::new(),
         };
         apply_update(&store, update).expect("apply ok despite empty Remove");
         assert!(store.read().bind(&BindKey::new("b")).is_some());
@@ -778,6 +782,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
                     })),
                 }],
                 sync_complete: false,
+                block_batches: Vec::new(),
             },
         )
         .unwrap();
@@ -826,6 +831,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
                     })),
                 }],
                 sync_complete: false,
+                block_batches: Vec::new(),
             },
         )
         .unwrap();
@@ -946,6 +952,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
             upserts: vec![],
             removes: vec![],
             sync_complete: true,
+            block_batches: Vec::new(),
         };
         apply_update(&store, update).unwrap();
         assert_eq!(store.read().binds().count(), 0);

@@ -6,7 +6,7 @@ use std::error::Error as StdError;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use dynamo_kv_router::indexer::KvIndexer;
+use kinference_fleet_state::blocks::{BlockFeed, BlockSinks};
 use kinference_fleet_state::inflight::InflightPrefixes;
 use kinference_fleet_state::models::ModelIndex;
 use kinference_fleet_state::pool::{Pool, PoolMap, PoolRegistry, PoolSpec};
@@ -46,7 +46,7 @@ pub struct WorkerContext {
     /// Bump it after a change to the worker's entry that the config stream
     /// sends.
     pub membership: Membership,
-    pub indexer: Arc<KvIndexer>,
+    pub blocks: Arc<BlockFeed>,
     pub inflight_prefixes: Arc<InflightPrefixes>,
     pub prom: Arc<FleetMetrics>,
     pub models: Arc<ModelIndex>,
@@ -162,6 +162,7 @@ pub struct PoolManager {
     /// Process-wide token; every pool takes a child of it.
     parent: tokio_util::sync::CancellationToken,
     models: Arc<ModelIndex>,
+    sinks: BlockSinks,
     reap: ReapPolicy,
 }
 
@@ -171,6 +172,7 @@ impl PoolManager {
         hooks: Arc<dyn PoolHooks>,
         parent: tokio_util::sync::CancellationToken,
         models: Arc<ModelIndex>,
+        sinks: BlockSinks,
         reap: ReapPolicy,
     ) -> Self {
         Self {
@@ -180,6 +182,7 @@ impl PoolManager {
             hooks,
             parent,
             models,
+            sinks,
             reap,
         }
     }
@@ -301,7 +304,12 @@ impl PoolManager {
         let (pool, resurrected) = match self.take_resurrectable(&spec) {
             Some(pool) => (pool, true),
             None => (
-                Arc::new(Pool::from_spec(PoolId::next(), &spec.pool, &self.parent)),
+                Arc::new(Pool::from_spec_with_sinks(
+                    PoolId::next(),
+                    &spec.pool,
+                    &self.parent,
+                    self.sinks.clone(),
+                )),
                 false,
             ),
         };

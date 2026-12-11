@@ -1192,6 +1192,7 @@ dependencies = [
 name = "gateway-cp-client"
 version = "0.0.0"
 dependencies = [
+ "dynamo-kv-router",
  "gateway-config",
  "gateway-cp-proto",
  "gateway-state",
@@ -2032,6 +2033,8 @@ dependencies = [
 name = "kinference-configstream"
 version = "0.1.0"
 dependencies = [
+ "dynamo-kv-router",
+ "gateway-cp-client",
  "gateway-cp-proto",
  "gateway-state",
  "http",
@@ -2040,6 +2043,8 @@ dependencies = [
  "kinference-fleet-state",
  "kinference-policy",
  "parking_lot 0.13.0",
+ "prometheus",
+ "prost",
  "serde",
  "serde_json",
  "tokio",

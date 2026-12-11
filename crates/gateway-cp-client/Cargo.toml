@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+dynamo-kv-router.workspace = true
 gateway-config.workspace = true
 gateway-cp-proto.workspace = true
 gateway-state.workspace = true

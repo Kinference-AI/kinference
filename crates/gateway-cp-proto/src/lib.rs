@@ -181,6 +181,7 @@ mod tests {
             upserts,
             removes,
             sync_complete: true,
+            block_batches: Vec::new(),
         };
 
         assert_eq!(update.upserts.len(), 4);
@@ -235,12 +236,48 @@ mod tests {
     }
 
     #[test]
+    fn block_batch_constructs() {
+        let event = |seq, kind| v1::BlockEvent {
+            seq,
+            dp_rank: 0,
+            kind: Some(kind),
+        };
+        let batch = v1::BlockBatch {
+            worker_id: 7,
+            events: vec![
+                event(
+                    1,
+                    v1::block_event::Kind::Stored(v1::BlocksStored {
+                        parent_hash: None,
+                        start_position: Some(0),
+                        blocks: vec![v1::StoredBlock {
+                            block_hash: 11,
+                            tokens_hash: 12,
+                        }],
+                    }),
+                ),
+                event(
+                    2,
+                    v1::block_event::Kind::Removed(v1::BlocksRemoved {
+                        block_hashes: vec![11],
+                    }),
+                ),
+                event(3, v1::block_event::Kind::Cleared(v1::BlocksCleared {})),
+            ],
+            dump: false,
+            dump_end_seq: None,
+        };
+        assert_eq!(batch.events.len(), 3);
+    }
+
+    #[test]
     fn empty_sync_complete_constructs() {
         // Empty initial snapshot for a Gateway that doesn't exist yet.
         let update = v1::ConfigUpdate {
             upserts: vec![],
             removes: vec![],
             sync_complete: true,
+            block_batches: Vec::new(),
         };
         assert!(update.sync_complete);
         assert!(update.upserts.is_empty(), "{:?}", update.upserts);

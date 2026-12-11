@@ -15,6 +15,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Endpoint;
 
 use crate::apply::{Affected, apply_update};
+use crate::blocks::BlockApplier;
 use crate::error::Error;
 
 const BACKOFF_INITIAL: Duration = Duration::from_millis(500);
@@ -84,12 +85,13 @@ pub async fn run(
 ) -> Result<(), Error> {
     let mut shutdown = pin!(shutdown);
     let mut backoff = Backoff::new();
+    let mut blocks = BlockApplier::default();
 
     loop {
         tokio::select! {
             biased;
             () = &mut shutdown => return Ok(()),
-            res = run_session(&endpoint, &client_id, &store, &ready) => {
+            res = run_session(&endpoint, &client_id, &store, &ready, &mut blocks) => {
                 match res {
                     Ok(()) => {
                         tracing::info!("control-plane stream closed; reconnecting");
@@ -119,7 +121,9 @@ async fn run_session(
     client_id: &str,
     store: &Store,
     ready: &watch::Sender<bool>,
+    blocks: &mut BlockApplier,
 ) -> Result<(), Error> {
+    blocks.session_started();
     let channel = endpoint.connect().await?;
     let mut client = ConfigStreamClient::new(channel);
 
@@ -138,8 +142,9 @@ async fn run_session(
     // Keys upserted before `sync_complete`. Used once, then dropped.
     let mut bootstrap_seen: Option<RegisteredKeys> = Some(RegisteredKeys::default());
 
-    while let Some(update) = stream.message().await? {
+    while let Some(mut update) = stream.message().await? {
         let sync_complete = update.sync_complete;
+        let block_batches = std::mem::take(&mut update.block_batches);
 
         let outcome = match apply_update(store, update) {
             Ok(o) => o,
@@ -156,9 +161,21 @@ async fn run_session(
         if sync_complete {
             if let Some(seen) = bootstrap_seen.take() {
                 store.retain(&seen);
+                blocks.retain(store).await;
             }
             ready.send_replace(true);
             tracing::info!("control-plane sync complete");
+        }
+
+        for worker_id in outcome.removed.workers {
+            blocks.worker_removed(worker_id).await;
+        }
+        // After the update's upserts, so a dump finds its worker's pool.
+        for batch in block_batches {
+            if let Err(e) = blocks.apply(store, batch).await {
+                tracing::warn!(error = %e, "block batch failed; reconnecting to re-bootstrap");
+                return Err(e);
+            }
         }
     }
     Ok(())

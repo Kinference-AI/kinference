@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use kinference_fleet_state::FleetHandles;
+use kinference_fleet_state::blocks::BlockSinks;
 use kinference_fleet_state::models::ModelIndex;
 use kinference_fleet_state::pool::{Pool, PoolMap, PoolRegistry, PoolSpec};
 use kinference_fleet_state::samples::{MetricsRegistry, ModelEntry, ModelsInfo};
@@ -141,6 +142,7 @@ impl Default for Fleet {
                     models: Arc::new(ModelIndex::new()),
                     scrape: Arc::new(MetricsRegistry::new()),
                     membership: Membership::default(),
+                    block_sinks: BlockSinks::default(),
                 },
                 policy,
                 pick_settings: pick_settings_rx,

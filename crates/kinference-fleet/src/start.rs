@@ -11,6 +11,7 @@ use crate::error::Error;
 use crate::metrics::FleetMetrics;
 use crate::pool::{PoolManager, ReapPolicy, WorkerSetSpec};
 use kinference_fleet_state::FleetHandles;
+use kinference_fleet_state::blocks::BlockSinks;
 use kinference_fleet_state::models::ModelIndex;
 use kinference_fleet_state::pool::PoolRegistry;
 use kinference_fleet_state::samples::MetricsRegistry;
@@ -49,6 +50,7 @@ impl Fleet {
             models: Arc::new(ModelIndex::new()),
             scrape: Arc::new(MetricsRegistry::new()),
             membership: Membership::default(),
+            block_sinks: BlockSinks::default(),
         };
         let (coordinator, inbox) = Coordinator::new(
             Handles {
@@ -66,6 +68,7 @@ impl Fleet {
             coordinator.clone(),
             cancel,
             handles.models.clone(),
+            handles.block_sinks.clone(),
             cfg.reap,
         );
         Self {

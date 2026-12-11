@@ -6,6 +6,9 @@
 //! channel before it reads the snapshot, so a concurrent `publish` arrives as
 //! a later update instead of being lost.
 //!
+//! After its first update, a stream also sends the cached blocks of each
+//! worker that it has sent. `blocks` holds that part.
+//!
 //! A handler sends nothing before the first `publish`. The data plane
 //! removes every resource that its first sync omits, so the first sync must
 //! wait until the publisher has seen every source.
@@ -30,8 +33,11 @@ use tonic::{Request, Response, Status, Streaming};
 
 use crate::snapshot::{GatewayId, Snapshot, diff, parse_gateway_id};
 
+mod blocks;
 mod publisher;
 
+pub use blocks::BlockSource;
+use blocks::BlockStream;
 pub use publisher::{PublisherHandles, spawn_publisher};
 
 const BROADCAST_CAPACITY: usize = 64;
@@ -110,6 +116,7 @@ impl ServerState {
                 upserts: Vec::new(),
                 removes: Vec::new(),
                 sync_complete: true,
+                block_batches: Vec::new(),
             },
         }
     }
@@ -144,10 +151,12 @@ impl Listener {
 pub fn spawn(
     listener: Listener,
     state: Arc<ServerState>,
+    blocks: BlockSource,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     let service = ConfigStreamService {
         state,
+        blocks,
         cancel: cancel.clone(),
     };
     tokio::spawn(async move {
@@ -165,6 +174,7 @@ pub fn spawn(
 
 struct ConfigStreamService {
     state: Arc<ServerState>,
+    blocks: BlockSource,
     cancel: CancellationToken,
 }
 
@@ -193,47 +203,13 @@ impl ConfigStream for ConfigStreamService {
         let rx = self.state.subscribe(&gw_id);
         let bootstrap = self.state.bootstrap(&gw_id);
 
+        let stream = BlockStream::new(self.blocks.clone(), &bootstrap);
+
         let (tx, rx_out) = mpsc::channel::<Result<pb::ConfigUpdate, Status>>(CLIENT_QUEUE_CAPACITY);
         if tx.send(Ok(bootstrap)).await.is_ok() {
-            tokio::spawn(forward_deltas(rx, tx, gateway, self.cancel.clone()));
+            tokio::spawn(stream.run(rx, tx, gateway, self.cancel.clone()));
         }
         Ok(Response::new(Box::pin(ReceiverStream::new(rx_out))))
-    }
-}
-
-/// Forwards updates to one stream until the client leaves or `cancel` fires.
-///
-/// Each update is relative to what the data plane already holds. A stream
-/// that lagged has therefore lost state, and the handler closes the stream
-/// with `data_loss` so that the data plane reconnects for a full sync.
-async fn forward_deltas(
-    mut rx: broadcast::Receiver<pb::ConfigUpdate>,
-    tx: mpsc::Sender<Result<pb::ConfigUpdate, Status>>,
-    gateway: String,
-    cancel: CancellationToken,
-) {
-    loop {
-        let received = tokio::select! {
-            received = rx.recv() => received,
-            () = cancel.cancelled() => return,
-        };
-        match received {
-            Ok(update) => {
-                if tx.send(Ok(update)).await.is_err() {
-                    return;
-                }
-            }
-            Err(broadcast::error::RecvError::Lagged(missed)) => {
-                tracing::warn!(%gateway, missed, "data plane lagged");
-                let _ = tx
-                    .send(Err(Status::data_loss(format!(
-                        "missed {missed} updates; reconnect to re-bootstrap"
-                    ))))
-                    .await;
-                return;
-            }
-            Err(broadcast::error::RecvError::Closed) => return,
-        }
     }
 }
 
@@ -254,6 +230,7 @@ fn snapshot_to_bootstrap(snap: &Snapshot) -> pb::ConfigUpdate {
         upserts: snap.upserts(),
         removes: Vec::new(),
         sync_complete: true,
+        block_batches: Vec::new(),
     }
 }
 

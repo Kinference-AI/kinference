@@ -42,6 +42,7 @@ fn harness(reap: ReapPolicy) -> Harness {
         hooks.clone(),
         process.clone(),
         models.clone(),
+        BlockSinks::default(),
         reap,
     );
     Harness {

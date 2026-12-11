@@ -1644,6 +1644,7 @@ async fn start_builds_from_empty_handles() {
         models: Arc::new(ModelIndex::new()),
         scrape: Arc::new(MetricsRegistry::new()),
         membership: kinference_fleet_state::workers::Membership::default(),
+        block_sinks: kinference_fleet_state::blocks::BlockSinks::default(),
     };
     let policy = PolicyHandles {
         store: None,
