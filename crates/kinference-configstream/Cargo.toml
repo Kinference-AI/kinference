@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+dynamo-kv-router.workspace = true
 gateway-cp-proto.workspace = true
 gateway-state.workspace = true
 http.workspace = true
@@ -14,6 +15,8 @@ kinference-fleet-state.workspace = true
 kinference-fleet.workspace = true
 kinference-policy.workspace = true
 parking_lot.workspace = true
+prometheus.workspace = true
+prost.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync"] }

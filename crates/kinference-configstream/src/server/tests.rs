@@ -2,6 +2,14 @@ use super::*;
 
 use gateway_state::{BackendKey, BindKey, ListenerKey, RouteKey, SecretKey};
 
+/// A stream whose first update held no worker.
+fn idle_stream() -> BlockStream {
+    BlockStream::new(
+        BlockSource::default(),
+        &snapshot_to_bootstrap(&Snapshot::default()),
+    )
+}
+
 fn bind_upsert(name: &str, port: u32) -> pb::BindUpsert {
     pb::BindUpsert {
         name: name.into(),
@@ -183,7 +191,7 @@ async fn changed_value_yields_upsert_delta() {
 }
 
 #[tokio::test]
-async fn forward_deltas_closes_with_data_loss_on_lag() {
+async fn a_stream_closes_with_data_loss_on_lag() {
     use std::time::Duration;
 
     // Ten sends into a channel of two, before the forwarder polls, make
@@ -200,12 +208,8 @@ async fn forward_deltas_closes_with_data_loss_on_lag() {
         });
     }
 
-    let handle = tokio::spawn(forward_deltas(
-        rx,
-        tx,
-        "demo/api".to_string(),
-        CancellationToken::new(),
-    ));
+    let handle =
+        tokio::spawn(idle_stream().run(rx, tx, "demo/api".to_string(), CancellationToken::new()));
 
     let msg = tokio::time::timeout(Duration::from_secs(1), consumer.recv())
         .await
@@ -242,16 +246,11 @@ async fn subscribe_before_publish_avoids_missing_delta() {
 }
 
 #[tokio::test]
-async fn forward_deltas_returns_on_cancel() {
+async fn a_stream_returns_on_cancel() {
     let (_sender, rx) = broadcast::channel::<pb::ConfigUpdate>(2);
     let (tx, mut consumer) = mpsc::channel::<Result<pb::ConfigUpdate, Status>>(16);
     let cancel = CancellationToken::new();
-    let handle = tokio::spawn(forward_deltas(
-        rx,
-        tx,
-        "demo/api".to_string(),
-        cancel.clone(),
-    ));
+    let handle = tokio::spawn(idle_stream().run(rx, tx, "demo/api".to_string(), cancel.clone()));
 
     cancel.cancel();
     handle.await.expect("no panic");

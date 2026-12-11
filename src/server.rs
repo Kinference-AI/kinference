@@ -151,7 +151,12 @@ pub async fn run() -> Result<()> {
                     cancel.clone(),
                 );
                 tracing::info!(listen = %cfg.gateway.listen, "config stream ready");
-                let server = configstream::spawn(listener, state, cancel.clone());
+                let blocks = configstream::BlockSource::new(
+                    handles.pools.clone(),
+                    handles.block_sinks.clone(),
+                    &registry,
+                );
+                let server = configstream::spawn(listener, state, blocks, cancel.clone());
                 [publisher, server]
             });
 
