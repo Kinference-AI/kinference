@@ -1331,6 +1331,8 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "kinference-fleet-state",
+ "prometheus",
  "prometheus-client",
  "tokio",
  "tonic",
