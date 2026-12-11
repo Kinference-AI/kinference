@@ -1,4 +1,4 @@
-//! `InferenceWorkerSet` CRs to [`PoolSpec`]s, and the watch that keeps them
+//! `InferenceWorkerSet` CRs to [`WorkerSetSpec`]s, and the watch that keeps them
 //! current.
 //!
 //! The CR supplies the topology (Service, ports, block size) and kinference's
@@ -27,8 +27,9 @@ use tokio_util::sync::CancellationToken;
 use crate::api::ApiServer;
 use crate::sync;
 use kinference_fleet::discovery::{DiscoveryConfig, DiscoveryDefaults, PortRef, PortRefs};
-use kinference_fleet::pool::PoolSpec;
-use kinference_fleet::profile::ProfileConfig;
+use kinference_fleet::pool::WorkerSetSpec;
+use kinference_fleet_state::pool::PoolSpec;
+use kinference_fleet_state::profile::ProfileConfig;
 
 /// Worker sets that produced no pool, published for the status writer. A
 /// rejected set appears in no `PolicyIndex`, so this is the only way its status
@@ -52,7 +53,7 @@ impl RejectionStore {
     }
 }
 
-/// Resolve every `InferenceWorkerSet` into a `PoolSpec`, or a `Rejection`.
+/// Resolve every `InferenceWorkerSet` into a `WorkerSetSpec`, or a `Rejection`.
 ///
 /// The result is total: `PoolManager::reconcile` retires every pool absent from
 /// it. It is a `BTreeMap` so replicas build identical fleets regardless of the
@@ -61,7 +62,7 @@ pub fn desired_pools(
     sets: &[InferenceWorkerSet],
     profiles: &[ProfileConfig],
     defaults: &DiscoveryDefaults,
-) -> (BTreeMap<PoolKey, PoolSpec>, Vec<Rejection>) {
+) -> (BTreeMap<PoolKey, WorkerSetSpec>, Vec<Rejection>) {
     let by_name: BTreeMap<&str, &ProfileConfig> =
         profiles.iter().map(|p| (p.name.as_str(), p)).collect();
     let mut out = BTreeMap::new();
@@ -117,14 +118,7 @@ pub fn desired_pools(
 
         out.insert(
             key.clone(),
-            PoolSpec {
-                name: key.to_string(),
-                profile: profile.name.clone(),
-                predictor: profile.predictor.clone(),
-                picker: profile.picker.clone(),
-                tokenize_mode: profile.tokenize.mode,
-                // Renders rotate across the pool's own workers.
-                render_base_url: None,
+            WorkerSetSpec {
                 discovery: DiscoveryConfig {
                     // Never `None`, which would watch every namespace and merge
                     // same-named Services into one pool.
@@ -149,20 +143,29 @@ pub fn desired_pools(
                         kv_events_declared_absent: spec.kv_events.is_none(),
                     },
                 },
-                models_refresh_secs: spec
-                    .model_discovery
-                    .as_ref()
-                    .and_then(|m| refresh_secs(&m.interval, &key)),
-                static_models: spec
-                    .model_discovery
-                    .as_ref()
-                    .filter(|m| m.mode == ModelDiscoveryMode::Static)
-                    .map(|_| {
-                        // `name` is what the engine reports, i.e. what discovery
-                        // would otherwise have found.
-                        spec.models.iter().filter_map(|m| m.name.clone()).collect()
-                    }),
-                key,
+                pool: PoolSpec {
+                    name: key.to_string(),
+                    profile: profile.name.clone(),
+                    predictor: profile.predictor.clone(),
+                    picker: profile.picker.clone(),
+                    tokenize_mode: profile.tokenize.mode,
+                    // Renders rotate across the pool's own workers.
+                    render_base_url: None,
+                    models_refresh_secs: spec
+                        .model_discovery
+                        .as_ref()
+                        .and_then(|m| refresh_secs(&m.interval, &key)),
+                    static_models: spec
+                        .model_discovery
+                        .as_ref()
+                        .filter(|m| m.mode == ModelDiscoveryMode::Static)
+                        .map(|_| {
+                            // `name` is what the engine reports, i.e. what discovery
+                            // would otherwise have found.
+                            spec.models.iter().filter_map(|m| m.name.clone()).collect()
+                        }),
+                    key,
+                },
             },
         );
     }

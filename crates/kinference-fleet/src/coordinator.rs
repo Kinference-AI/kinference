@@ -20,10 +20,12 @@ use crate::error::Error;
 use crate::eviction::{self, EvictionReason};
 use crate::ingest::{self, IngestConfig};
 use crate::metrics::FleetMetrics;
-use crate::models::ModelIndex;
-use crate::pool::{Pool, PoolHooks, PoolSpec, WorkerContext};
-use crate::scrape::{MetricsRegistry, spawn_metrics_poller, spawn_one_shot_warmup};
-use crate::workers::{Membership, ServedModelsVerdict, WorkerEntry};
+use crate::pool::{PoolHooks, WorkerContext, WorkerSetSpec};
+use crate::scrape::{spawn_metrics_poller, spawn_one_shot_warmup};
+use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::pool::Pool;
+use kinference_fleet_state::samples::MetricsRegistry;
+use kinference_fleet_state::workers::{Membership, ServedModelsVerdict};
 
 /// Shared handles, built by `Fleet::new`.
 pub struct Handles {
@@ -191,7 +193,7 @@ impl Coordinator {
 
         // Seeded from config.model_name; `by_model` is updated by the
         // metrics poller and warmup.
-        let entry = WorkerEntry::from_config(&w);
+        let entry = w.entry();
         // The key the pick path uses for inflight state, which the ZMQ
         // listener also keys `on_stored` by.
         let endpoint_key = entry.score_addr.clone();
@@ -363,7 +365,7 @@ impl Coordinator {
 }
 
 impl PoolHooks for Coordinator {
-    fn on_create(&self, pool: &Arc<Pool>, spec: &PoolSpec) -> Result<(), Error> {
+    fn on_create(&self, pool: &Arc<Pool>, spec: &WorkerSetSpec) -> Result<(), Error> {
         let build = self
             .kubernetes
             .as_ref()

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use kinference_fleet::profile::{PickerConfig, PredictorConfig, TokenizeMode};
+use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
 use kinference_router::metrics::TenantLabels;
 
 fn parse(v: Value) -> serde_json::Result<Config> {
@@ -38,7 +38,7 @@ fn a_leftover_block_size_of_a_workerset_is_ignored() {
         }))
         .expect("parses");
         cfg.validate().expect("validates");
-        cfg.pool_specs().expect("resolves")
+        cfg.worker_set_specs().expect("resolves")
     };
     let leftover = specs(json!({
         "name": "p", "profile": "t", "kv_block_size": 64,
@@ -74,8 +74,11 @@ fn render_base_url_reaches_the_pool_spec() {
     }))
     .expect("parses");
     cfg.validate().expect("validates");
-    let spec = cfg.pool_specs().expect("specs").remove(0);
-    assert_eq!(spec.render_base_url.as_deref(), Some("http://render:8000"));
+    let spec = cfg.worker_set_specs().expect("specs").remove(0);
+    assert_eq!(
+        spec.pool.render_base_url.as_deref(),
+        Some("http://render:8000")
+    );
 }
 
 #[test]
@@ -326,12 +329,18 @@ fn a_profile_that_omits_everything_gets_the_struct_defaults() {
     }))
     .expect("parses");
     cfg.validate().expect("validates");
-    let spec = &cfg.pool_specs().expect("resolves")[0];
-    assert_eq!(spec.profile, "t");
-    assert_eq!(spec.predictor.expected_overlap_alpha, 1.0);
-    assert_eq!(spec.predictor.base_ms, PredictorConfig::default().base_ms);
-    assert_eq!(spec.picker.top_k_min, PickerConfig::default().top_k_min);
-    assert_eq!(spec.tokenize_mode, TokenizeMode::default());
+    let spec = &cfg.worker_set_specs().expect("resolves")[0];
+    assert_eq!(spec.pool.profile, "t");
+    assert_eq!(spec.pool.predictor.expected_overlap_alpha, 1.0);
+    assert_eq!(
+        spec.pool.predictor.base_ms,
+        PredictorConfig::default().base_ms
+    );
+    assert_eq!(
+        spec.pool.picker.top_k_min,
+        PickerConfig::default().top_k_min
+    );
+    assert_eq!(spec.pool.tokenize_mode, TokenizeMode::default());
 }
 
 /// An undefined profile error names both the worker set and the profile,
@@ -412,14 +421,14 @@ fn two_worker_sets_sharing_a_profile_get_identical_tuning() {
     }))
     .expect("parses");
     cfg.validate().expect("validates");
-    let specs = cfg.pool_specs().expect("resolves");
+    let specs = cfg.worker_set_specs().expect("resolves");
     assert_eq!(specs.len(), 2);
-    assert_eq!(specs[0].predictor.base_ms, 777.0);
-    assert_eq!(specs[0].predictor.expected_overlap_alpha, 0.8);
-    assert_eq!(specs[0].picker.top_k_min, 3);
-    assert_eq!(specs[0].tokenize_mode, TokenizeMode::Local);
-    assert_eq!(specs[0].predictor, specs[1].predictor);
-    assert_eq!(specs[0].picker, specs[1].picker);
+    assert_eq!(specs[0].pool.predictor.base_ms, 777.0);
+    assert_eq!(specs[0].pool.predictor.expected_overlap_alpha, 0.8);
+    assert_eq!(specs[0].pool.picker.top_k_min, 3);
+    assert_eq!(specs[0].pool.tokenize_mode, TokenizeMode::Local);
+    assert_eq!(specs[0].pool.predictor, specs[1].pool.predictor);
+    assert_eq!(specs[0].pool.picker, specs[1].pool.picker);
 }
 
 #[test]
@@ -614,7 +623,7 @@ fn body_limits_saturate_instead_of_wrapping() {
 fn fleet_settings_default() {
     let fleet = minimal().fleet().expect("resolves");
     assert_eq!(fleet.specs.len(), 1);
-    assert_eq!(fleet.specs[0].name, "p");
+    assert_eq!(fleet.specs[0].pool.name, "p");
     assert_eq!(fleet.workers.poll_ms, 1000);
     assert_eq!(fleet.workers.models_refresh_secs, 30);
     assert_eq!(fleet.workers.observation_ttl, Duration::from_secs(600));

@@ -566,7 +566,7 @@ fn render_diff_across_turns() {
 #[test]
 fn warmup_skips_only_render_mode_pools() {
     let process = tokio_util::sync::CancellationToken::new();
-    let mut spec = kinference_fleet::pool::test_spec("a");
+    let mut spec = kinference_fleet_state::pool::test_spec("a");
     for (mode, warm) in [
         (TokenizeMode::Render, false),
         (TokenizeMode::Local, true),
@@ -591,7 +591,7 @@ use crate::tokenizer::test_support::{
     FakeRender, Render, WORDLEVEL_CHAT_TEMPLATE as TEMPLATE, chat_input as chat, exposition,
     mount_wordlevel, request, router_metrics, worker,
 };
-use kinference_fleet::scrape::MetricsRegistry;
+use kinference_fleet_state::samples::MetricsRegistry;
 
 /// A backend over a mount holding model `m` with `template`, and the
 /// registry its metrics land in.

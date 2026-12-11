@@ -24,8 +24,9 @@ any move. To follow one request step by step, read
   over HTTP and publishes KV-cache events over ZMQ.
 - Worker set: a group of workers with one profile. An
   `InferenceWorkerSet` or the config declares a worker set, and both
-  resolve to a `PoolSpec`. The workers of one worker set may have
-  different block sizes.
+  resolve to a `WorkerSetSpec`. A `WorkerSetSpec` holds the `PoolSpec`
+  that builds the pool, and the discovery config. The workers of one
+  worker set may have different block sizes.
 - Pool: the runtime state of exactly one worker set: its radix tree, its
   worker registry, its in-flight bookkeeping and the lock that serializes
   commits. Kinference never merges pools, but one pick may score several.
@@ -101,17 +102,27 @@ because the admin API serves the snapshot.
 over the CRD contents, so the router's watcher and `kinfctl` reach the same
 answer from the same inputs.
 
+### `kinference-fleet-state`, in `crates/kinference-fleet-state`
+
+The read side of the fleet: the state that a pick reads and commits into.
+Pools and the pool registry, the worker registry, the model index, the
+store of load samples, the in-flight trackers, the profile types, the
+fleet's gauges, and the helpers that register a metric family.
+
+**Invariants.** The crate spawns no task, and depends on neither `zmq` nor
+an HTTP client. Fleet-wide state uses the worker id as its key, and the
+first pool that registers a worker owns it. Pools are independent and
+share no radix trees.
+
 ### `kinference-fleet`, in `crates/kinference-fleet`
 
-Which workers exist and what state they are in. Pools and the pool
-manager, the worker registry, the model index, the coordinator that takes
-discovery and eviction events, the scrape of engine metrics, the ZMQ ingest
-of KV events, the in-flight trackers and the fleet's gauges.
+The write side of the fleet: which workers exist, and what the engines
+report. The pool manager, the coordinator that takes discovery and
+eviction events, the scrape of engine metrics and the ZMQ ingest of KV
+events. Each of the four writes into the types of `kinference-fleet-state`.
 
-**Invariants.** The fleet never holds a Kubernetes client: the server
-supplies discovery as a task, through a factory. Fleet-wide state uses the
-worker id as its key, and the first pool that registers a worker owns it.
-Pools are independent and share no radix trees.
+**Invariant.** The fleet never holds a Kubernetes client: the server
+supplies discovery as a task, through a factory.
 
 ### `kinference-router`, in `crates/kinference-router`
 
@@ -185,12 +196,14 @@ not depend on `kube`.
 ### Import direction
 
 - `kinference-policy` imports nothing of ours.
-- The fleet imports `kinference-policy`.
-- The router imports the fleet and `kinference-policy`.
-- The controller imports the fleet and `kinference-policy`, never the
-  router.
-- The config stream imports the fleet, `kinference-policy` and the two
-  gateway crates that its invariant names.
+- `kinference-fleet-state` imports `kinference-policy`.
+- The fleet imports `kinference-fleet-state` and `kinference-policy`.
+- The router imports `kinference-fleet-state` and `kinference-policy`,
+  never the fleet.
+- The controller imports the fleet, `kinference-fleet-state` and
+  `kinference-policy`, never the router.
+- The config stream imports the fleet, `kinference-fleet-state`,
+  `kinference-policy` and the two gateway crates that its invariant names.
 - The server crate imports all of the above.
 
 `kube`, `reqwest`, `tonic`, `axum` and `zmq` stay at the edges. Decision
@@ -214,19 +227,19 @@ uses `anyhow`, to add context before it exits.
 
 The server creates the one Prometheus registry and lends it to each crate.
 Each crate has a metrics struct that registers the crate's families through
-the helpers in `fleet::metrics`, and the crate records each metric where
-the event happens. Metric names start with `kinference_`. The admin
+the helpers in `fleet_state::metrics`, and the crate records each metric
+where the event happens. Metric names start with `kinference_`. The admin
 listener renders the registry; it owns no family of its own beyond
 `build_info`.
 
 ### Locking
 
 Kinference uses standard mutexes and takes them through the helpers in
-`fleet::sync` and `controller::sync`, which recover from poisoning. Every
-guarded map changes only by single inserts and removes or by a swap of the
-whole value, so a panic elsewhere cannot leave a map torn. Stale but whole
-data is better than a panic that spreads. The pool's pick lock is the one
-critical section on the request path.
+`fleet_state::sync` and `controller::sync`, which recover from poisoning.
+Every guarded map changes only by single inserts and removes or by a swap
+of the whole value, so a panic elsewhere cannot leave a map torn. Stale but
+whole data is better than a panic that spreads. The pool's pick lock is the
+one critical section on the request path.
 
 ### Shutdown and leadership
 
@@ -259,12 +272,12 @@ cluster and sends one request through gatewayd.
 ## Where new code goes
 
 - A new signal for scoring. Collect it in the fleet, in `scrape` or
-  `ingest`. Store it in the registry. Read it in the router's scoring. The
-  picker stays pure.
+  `ingest`. Store it in `kinference-fleet-state`, in the worker registry or
+  in `samples`. Read it in the router's scoring. The picker stays pure.
 - A new RPC or proto field. Add it to the proto; then `router::grpc` maps
   it to a service call. No logic in `grpc`.
 - A new metric. Add it to the metrics struct of the crate where the event
-  happens, through the helpers in `fleet::metrics`. Record it there.
+  happens, through the helpers in `fleet_state::metrics`. Record it there.
 - A new config setting. Add it to the config struct of the subsystem that
   reads it, next to that code. Validate it in `config`. Give it a type, not
   a raw string.

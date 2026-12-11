@@ -20,7 +20,7 @@ use tokio::time::Instant;
 
 use crate::metrics::family;
 use crate::pool::PoolRegistry;
-use crate::scrape::MetricsRegistry;
+use crate::samples::MetricsRegistry;
 
 /// How long one tree dump serves `kinference_index_blocks` and
 /// `kinference_index_workers`.

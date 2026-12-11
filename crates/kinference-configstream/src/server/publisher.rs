@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use gateway_cp_proto::v1 as pb;
 use gateway_state::{BackendKey, SecretKey};
-use kinference_fleet::pool::{PoolMap, PoolRegistry};
-use kinference_fleet::workers::Membership;
+use kinference_fleet_state::pool::{PoolMap, PoolRegistry};
+use kinference_fleet_state::workers::Membership;
 use kinference_policy::gateway_backends::{GatewayBackendIndex, GatewayBackendStore};
 use kinference_policy::resolve::{PolicyIndex, ResolvedPool, UnresolvedReason};
 use kinference_policy::secrets::SecretStore;

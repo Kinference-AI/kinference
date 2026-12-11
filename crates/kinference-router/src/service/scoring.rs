@@ -13,7 +13,7 @@ pub(crate) struct Scoring {
     /// The pools this fleet manages. Each owns its own predictor, picker,
     /// block size, indexer and registry. Pools come and go, and the service is
     /// shared behind an `Arc`, so the set is swapped rather than edited.
-    pub(crate) pools: Arc<kinference_fleet::pool::PoolRegistry>,
+    pub(crate) pools: Arc<kinference_fleet_state::pool::PoolRegistry>,
     /// Which pools serve each model, read on the pick hot path. Several pools
     /// may serve one model; the pick path ranks across them.
     pub(crate) models: Arc<ModelIndex>,
@@ -26,7 +26,7 @@ pub(crate) struct Scoring {
 
 impl Scoring {
     pub(crate) fn new(
-        pools: Arc<kinference_fleet::pool::PoolRegistry>,
+        pools: Arc<kinference_fleet_state::pool::PoolRegistry>,
         models: Arc<ModelIndex>,
         scrape: Arc<MetricsRegistry>,
     ) -> Self {

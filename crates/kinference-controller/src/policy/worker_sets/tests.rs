@@ -1,5 +1,5 @@
 use super::*;
-use kinference_fleet::profile::{
+use kinference_fleet_state::profile::{
     PickerConfig, PredictorConfig, ProfileTokenizeConfig, TokenizeMode,
 };
 use kinference_policy::crd::{InferenceWorkerSetSpec, KvEvents, ServiceRef};
@@ -46,8 +46,8 @@ fn a_complete_set_resolves_against_its_profile() {
     let spec = out
         .get(&PoolKey::namespaced("infra", "workers-h100"))
         .unwrap();
-    assert_eq!(spec.profile, "h100");
-    assert_eq!(spec.tokenize_mode, TokenizeMode::Local);
+    assert_eq!(spec.pool.profile, "h100");
+    assert_eq!(spec.pool.tokenize_mode, TokenizeMode::Local);
     assert_eq!(spec.discovery.service_name.as_deref(), Some("vllm"));
     assert_eq!(
         spec.discovery.namespace.as_deref(),
@@ -72,7 +72,7 @@ fn same_named_sets_in_two_namespaces_stay_separate() {
     assert_eq!(out.len(), 2);
     let a = out.get(&PoolKey::namespaced("a", "workers")).unwrap();
     let b = out.get(&PoolKey::namespaced("b", "workers")).unwrap();
-    assert_ne!(a.name, b.name, "names must not collide either");
+    assert_ne!(a.pool.name, b.pool.name, "names must not collide either");
     assert_eq!(a.discovery.namespace.as_deref(), Some("a"));
     assert_eq!(b.discovery.namespace.as_deref(), Some("b"));
 }
@@ -392,9 +392,9 @@ fn model_discovery_sets_the_interval_and_the_static_list() {
         &DiscoveryDefaults::default(),
     );
     let resolved = out.values().next().unwrap();
-    assert_eq!(resolved.models_refresh_secs, Some(120));
+    assert_eq!(resolved.pool.models_refresh_secs, Some(120));
     assert_eq!(
-        resolved.static_models.as_deref(),
+        resolved.pool.static_models.as_deref(),
         Some(
             [
                 "meta-llama/Llama-3.3-70B-Instruct".to_string(),
@@ -416,7 +416,7 @@ fn endpoint_mode_leaves_discovery_on() {
         &[profile("h100")],
         &DiscoveryDefaults::default(),
     );
-    assert_eq!(out.values().next().unwrap().static_models, None);
+    assert_eq!(out.values().next().unwrap().pool.static_models, None);
 }
 
 /// A bad interval falls back to the fleet default rather than rejecting the
@@ -434,7 +434,7 @@ fn an_unparseable_interval_falls_back_instead_of_rejecting() {
         &DiscoveryDefaults::default(),
     );
     assert!(rejected.is_empty(), "a bad interval must not kill the set");
-    assert_eq!(out.values().next().unwrap().models_refresh_secs, None);
+    assert_eq!(out.values().next().unwrap().pool.models_refresh_secs, None);
 }
 
 /// An out-of-range port number is dropped, not truncated.
@@ -483,18 +483,18 @@ fn watcher_with(
     profiles: Vec<ProfileConfig>,
 ) -> (
     WorkerSetWatcher,
-    std::sync::Arc<kinference_fleet::pool::PoolRegistry>,
+    std::sync::Arc<kinference_fleet_state::pool::PoolRegistry>,
 ) {
     let (store, mut writer) = reflector::store::<InferenceWorkerSet>();
     for s in sets {
         writer.apply_watcher_event(&watcher::Event::Apply(s.clone()));
     }
-    let registry = kinference_fleet::pool::PoolRegistry::new();
+    let registry = kinference_fleet_state::pool::PoolRegistry::new();
     let manager = kinference_fleet::pool::PoolManager::new(
         registry.clone(),
         std::sync::Arc::new(NoopHooks),
         CancellationToken::new(),
-        std::sync::Arc::new(kinference_fleet::models::ModelIndex::new()),
+        std::sync::Arc::new(kinference_fleet_state::models::ModelIndex::new()),
         kinference_fleet::pool::ReapPolicy {
             linger: Duration::ZERO,
             backstop: Duration::from_secs(600),
@@ -525,12 +525,12 @@ struct NoopHooks;
 impl kinference_fleet::pool::PoolHooks for NoopHooks {
     fn on_create(
         &self,
-        _pool: &std::sync::Arc<kinference_fleet::pool::Pool>,
-        _spec: &PoolSpec,
+        _pool: &std::sync::Arc<kinference_fleet_state::pool::Pool>,
+        _spec: &WorkerSetSpec,
     ) -> Result<(), kinference_fleet::error::Error> {
         Ok(())
     }
-    fn on_retire(&self, _pool: &std::sync::Arc<kinference_fleet::pool::Pool>) {}
+    fn on_retire(&self, _pool: &std::sync::Arc<kinference_fleet_state::pool::Pool>) {}
 }
 
 #[tokio::test]

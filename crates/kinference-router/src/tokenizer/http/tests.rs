@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::*;
-use kinference_fleet::workers::WorkerEntry;
+use kinference_fleet_state::workers::WorkerEntry;
 
 #[test]
 fn parse_render_response_single_object_extracts_token_ids() {
@@ -88,7 +88,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::tokenizer::test_support::{FakeRender, Render, request, worker};
-use kinference_fleet::scrape::{MetricsRegistry, MetricsSample};
+use kinference_fleet_state::samples::{MetricsRegistry, MetricsSample};
 
 fn backend(scrape: &Arc<MetricsRegistry>) -> HttpRender {
     HttpRender::new(16, scrape.clone()).expect("an HTTP backend")

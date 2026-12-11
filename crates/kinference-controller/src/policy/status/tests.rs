@@ -628,7 +628,7 @@ fn writer_over(
     let registry = prometheus::Registry::new();
     let handles = StatusHandles {
         store: kinference_policy::store::PolicyStore::new(),
-        pools: kinference_fleet::pool::PoolRegistry::new(),
+        pools: kinference_fleet_state::pool::PoolRegistry::new(),
         rejections: crate::policy::worker_sets::RejectionStore::new(),
         metrics: Arc::new(MetricsRegistry::new()),
         provider_health: Arc::new(kinference_policy::provider_health::ProviderHealthStore::new()),

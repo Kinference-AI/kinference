@@ -25,8 +25,8 @@ fn synthetic_record() -> PendingObservation {
         workerset: "set-a".to_string(),
         profile: "h100-tp2".to_string(),
         inflight: InflightHandles {
-            inflight: std::sync::Arc::new(kinference_fleet::inflight::InflightRegistry::new()),
-            prefixes: std::sync::Arc::new(kinference_fleet::inflight::InflightPrefixes::new()),
+            inflight: std::sync::Arc::new(kinference_fleet_state::inflight::InflightRegistry::new()),
+            prefixes: std::sync::Arc::new(kinference_fleet_state::inflight::InflightPrefixes::new()),
         },
         picked_at: Instant::now(),
         chosen_worker: worker,

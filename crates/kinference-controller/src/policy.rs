@@ -9,7 +9,7 @@
 //!   stream's store.
 //! - `secrets`: the Secret watch that fills the config stream's store.
 //! - `store`: the reflectors that feed `resolve`, and the published snapshot.
-//! - `worker_sets`: `InferenceWorkerSet` to `PoolSpec`, the watch that
+//! - `worker_sets`: `InferenceWorkerSet` to `WorkerSetSpec`, the watch that
 //!   reconciles them, and the store of rejected sets.
 //! - `status`: publishes `status` on the policy resources.
 //! - `binding`: publishes one `BackendBinding` per pool, so a gateway can

@@ -4,11 +4,11 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::discovery::DiscoveryTask;
-use crate::pool::test_spec;
+use crate::pool::test_worker_set;
 
 fn config(name: &str) -> FleetConfig {
     FleetConfig {
-        specs: vec![test_spec(name)],
+        specs: vec![test_worker_set(name)],
         workers: WorkerTaskSettings {
             poll_ms: 1000,
             models_refresh_secs: 30,
@@ -34,7 +34,7 @@ fn parked_discovery() -> DiscoveryFactory {
 #[tokio::test]
 async fn start_materializes_the_config_declared_sets() {
     let cfg = config("ws-a");
-    let key = cfg.specs[0].key.clone();
+    let key = cfg.specs[0].pool.key.clone();
     let fleet = Fleet::new(
         cfg,
         Some(parked_discovery()),
@@ -51,7 +51,7 @@ async fn start_materializes_the_config_declared_sets() {
 #[tokio::test]
 async fn start_fails_when_a_set_cannot_start() {
     let cfg = config("ws-a");
-    let key = cfg.specs[0].key.clone();
+    let key = cfg.specs[0].pool.key.clone();
     let fleet = Fleet::new(
         cfg,
         None,

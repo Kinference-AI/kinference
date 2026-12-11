@@ -1,7 +1,7 @@
 use super::*;
-use kinference_fleet::workers::WorkerEntry;
+use kinference_fleet_state::workers::WorkerEntry;
 
-use kinference_fleet::pool::test_pool as pool;
+use kinference_fleet_state::pool::test_pool as pool;
 
 fn ready_entry() -> WorkerEntry {
     WorkerEntry {
@@ -9,7 +9,7 @@ fn ready_entry() -> WorkerEntry {
         model_name_hint: Some("gemma".into()),
         current_models: vec!["gemma".into()],
         http_url: Some("http://10.0.0.1:8000/".into()),
-        indexed_group: Some(kinference_fleet::workers::IndexedGroup {
+        indexed_group: Some(kinference_fleet_state::workers::IndexedGroup {
             group_idx: 0,
             kind: None,
             block_size: 16,
@@ -34,9 +34,9 @@ fn entry_at(addr: &str, block_size: Option<u32>) -> WorkerEntry {
         worker_id_str: addr.into(),
         http_url: Some(format!("http://{addr}/")),
         score_addr: addr.into(),
-        indexed_group: block_size.map(|block_size| kinference_fleet::workers::IndexedGroup {
+        indexed_group: block_size.map(|block_size| kinference_fleet_state::workers::IndexedGroup {
             group_idx: 0,
-            kind: Some(kinference_fleet::workers::AttentionKind::Full),
+            kind: Some(kinference_fleet_state::workers::AttentionKind::Full),
             block_size,
         }),
         ..ready_entry()
@@ -69,9 +69,9 @@ async fn ready_with_no_pools_at_all() {
 #[tokio::test]
 async fn ready_with_pools_whose_workers_are_still_cold() {
     let registry = PoolRegistry::new();
-    registry.publish(Arc::new(kinference_fleet::pool::PoolMap::from_pools(vec![
-        pool("cold"),
-    ])));
+    registry.publish(Arc::new(kinference_fleet_state::pool::PoolMap::from_pools(
+        vec![pool("cold")],
+    )));
     let (status, body) = status_and_body(registry, None).await;
     assert_eq!(status, StatusCode::OK, "got: {body:?}");
     assert!(body.contains("worker sets: 1"), "got: {body:?}");
@@ -83,9 +83,9 @@ async fn the_body_counts_pools_with_ready_endpoints() {
     let registry = PoolRegistry::new();
     let p = pool("warm");
     p.registry.register(1, ready_entry());
-    registry.publish(Arc::new(kinference_fleet::pool::PoolMap::from_pools(vec![
-        p,
-    ])));
+    registry.publish(Arc::new(kinference_fleet_state::pool::PoolMap::from_pools(
+        vec![p],
+    )));
     let (status, body) = status_and_body(registry, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("ready endpoints: 1"), "got: {body:?}");
@@ -102,11 +102,14 @@ async fn the_first_scrape_shows_the_fleet_gauges_with_no_task_running() {
     let p = pool("warm");
     p.registry.register(1, ready_entry());
     p.indexer
-        .apply_event(kinference_fleet::gauges::test_stored_event(1, &[1, 2]))
+        .apply_event(kinference_fleet_state::gauges::test_stored_event(
+            1,
+            &[1, 2],
+        ))
         .await;
-    registry.publish(Arc::new(kinference_fleet::pool::PoolMap::from_pools(vec![
-        p,
-    ])));
+    registry.publish(Arc::new(kinference_fleet_state::pool::PoolMap::from_pools(
+        vec![p],
+    )));
     let (app, _) = app_with(None, registry);
 
     let (status, _, body) = call(&app, "GET", "/metrics", None, Body::empty()).await;
@@ -163,7 +166,7 @@ fn api_state(
     policy_api::PolicyApiState::new(
         policy,
         PoolRegistry::new(),
-        Arc::new(kinference_fleet::scrape::MetricsRegistry::new()),
+        Arc::new(kinference_fleet_state::samples::MetricsRegistry::new()),
     )
 }
 
@@ -566,9 +569,9 @@ async fn a_local_worker_is_seeded_under_every_declared_alias() {
     entry.model_name_hint = Some("google/gemma-4-12B-it".into());
     live.registry.register(1, entry);
     let pools = PoolRegistry::new();
-    pools.publish(Arc::new(kinference_fleet::pool::PoolMap::from_pools(vec![
-        live,
-    ])));
+    pools.publish(Arc::new(kinference_fleet_state::pool::PoolMap::from_pools(
+        vec![live],
+    )));
 
     let mut by_key = std::collections::BTreeMap::new();
     by_key.insert(
@@ -594,7 +597,7 @@ async fn a_local_worker_is_seeded_under_every_declared_alias() {
     let st = policy_api::PolicyApiState::new(
         Some(store),
         pools,
-        Arc::new(kinference_fleet::scrape::MetricsRegistry::new()),
+        Arc::new(kinference_fleet_state::samples::MetricsRegistry::new()),
     );
     let (status, body) = body_of(policy_api::context(State(st)).await).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -690,9 +693,9 @@ async fn a_model_term_matches_any_sibling_alias_of_the_same_upstream_model() {
     entry.current_models = vec!["Qwen/Qwen2.5-32B-Instruct-AWQ".into()];
     live.registry.register(1, entry);
     let pools = PoolRegistry::new();
-    pools.publish(Arc::new(kinference_fleet::pool::PoolMap::from_pools(vec![
-        live,
-    ])));
+    pools.publish(Arc::new(kinference_fleet_state::pool::PoolMap::from_pools(
+        vec![live],
+    )));
 
     let mut by_key = std::collections::BTreeMap::new();
     by_key.insert(
@@ -742,7 +745,7 @@ async fn a_model_term_matches_any_sibling_alias_of_the_same_upstream_model() {
             let st = policy_api::PolicyApiState::new(
                 Some(store),
                 pools,
-                Arc::new(kinference_fleet::scrape::MetricsRegistry::new()),
+                Arc::new(kinference_fleet_state::samples::MetricsRegistry::new()),
             );
             body_of(policy_api::simulate(State(st), policy_api::ApiJson(req)).await).await
         }
@@ -829,9 +832,9 @@ async fn each_candidate_is_predicted_with_its_own_worker_sets_model() {
         .register(2, entry_at("10.0.0.2:8000", Some(16)));
     let none = pool("no-blocks");
     none.registry.register(4, entry_at("10.0.0.4:8000", None));
-    let mut slow_spec = kinference_fleet::pool::test_spec("slow");
+    let mut slow_spec = kinference_fleet_state::pool::test_spec("slow");
     slow_spec.predictor.base_ms += 1000.0;
-    let slow = Arc::new(kinference_fleet::pool::Pool::from_spec(
+    let slow = Arc::new(kinference_fleet_state::pool::Pool::from_spec(
         kinference_policy::PoolId::next(),
         &slow_spec,
         &tokio_util::sync::CancellationToken::new(),
@@ -845,9 +848,9 @@ async fn each_candidate_is_predicted_with_its_own_worker_sets_model() {
         ("slow", slow.id),
     ];
     let pools = PoolRegistry::new();
-    pools.publish(Arc::new(kinference_fleet::pool::PoolMap::from_pools(vec![
-        big, small, none, slow,
-    ])));
+    pools.publish(Arc::new(kinference_fleet_state::pool::PoolMap::from_pools(
+        vec![big, small, none, slow],
+    )));
 
     let mut by_key = std::collections::BTreeMap::new();
     for (name, id) in ids {
@@ -906,7 +909,7 @@ async fn each_candidate_is_predicted_with_its_own_worker_sets_model() {
     let st = policy_api::PolicyApiState::new(
         Some(store),
         pools,
-        Arc::new(kinference_fleet::scrape::MetricsRegistry::new()),
+        Arc::new(kinference_fleet_state::samples::MetricsRegistry::new()),
     );
     let (status, body) =
         body_of(policy_api::simulate(State(st), policy_api::ApiJson(req)).await).await;
@@ -914,7 +917,7 @@ async fn each_candidate_is_predicted_with_its_own_worker_sets_model() {
 
     let c = body["effectiveCandidates"].as_array().unwrap();
     let ttft = |i: usize| c[i]["predictedTtftMs"].as_f64().unwrap();
-    let p = kinference_fleet::profile::PredictorConfig::default();
+    let p = kinference_fleet_state::profile::PredictorConfig::default();
     let cold = p.base_ms
         + p.attention_uncached_token_ms * 4096.0
         + p.attention_uncached_per_every_token_ms * 4096.0 * 4096.0;
@@ -1261,7 +1264,7 @@ fn app_with(
     policy: Option<Arc<kinference_policy::store::PolicyStore>>,
     pools: Arc<PoolRegistry>,
 ) -> (axum::Router, prometheus::Registry) {
-    let metrics = Arc::new(kinference_fleet::scrape::MetricsRegistry::new());
+    let metrics = Arc::new(kinference_fleet_state::samples::MetricsRegistry::new());
     let registry = metrics::registry();
     let state = AppState {
         pools: pools.clone(),
@@ -1597,9 +1600,9 @@ fn gemma_fleet_labelled(policy: serde_json::Value, labels: &[(&str, &str)]) -> a
     entry.model_name_hint = Some("google/gemma-4-12B-it".into());
     live.registry.register(1, entry);
     let pools = PoolRegistry::new();
-    pools.publish(Arc::new(kinference_fleet::pool::PoolMap::from_pools(vec![
-        live,
-    ])));
+    pools.publish(Arc::new(kinference_fleet_state::pool::PoolMap::from_pools(
+        vec![live],
+    )));
     let mut by_key = std::collections::BTreeMap::new();
     by_key.insert(
         kinference_policy::PoolKey::namespaced("default", "gemma-4-12b"),

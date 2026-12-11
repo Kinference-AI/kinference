@@ -37,24 +37,14 @@ pub enum ServedModelsVerdict {
     },
 }
 
-use crate::discovery::WorkerConfig;
 use crate::sync::lock;
-
-/// Extract `host:port` from an engine HTTP base URL.
-/// `http://127.0.0.1:8000/` → `127.0.0.1:8000`. Returns `None` if the
-/// authority can't be isolated.
-fn host_port_from_http_url(url: &str) -> Option<String> {
-    let after_scheme = url.split("://").nth(1).unwrap_or(url);
-    let authority = after_scheme.split('/').next().unwrap_or("");
-    (!authority.is_empty()).then(|| authority.to_string())
-}
 
 /// A pool's workers, keyed by the numeric `WorkerId` `dynamo-kv-router` uses.
 ///
 /// `by_model` is populated from each worker's `/v1/models` scrape (via
 /// [`Self::set_served_models`]); a worker may serve several models (LoRA
-/// adapters). A non-empty `WorkerConfig.model_name` is an initial hint,
-/// routable until the first scrape replaces it.
+/// adapters). A `model_name_hint` is routable until the first scrape
+/// replaces it.
 #[derive(Debug, Default)]
 pub struct WorkerRegistry {
     by_num: DashMap<u64, WorkerEntry>,
@@ -123,8 +113,8 @@ pub struct IndexedGroup {
 #[derive(Debug, Clone)]
 pub struct WorkerEntry {
     pub worker_id_str: String,
-    /// Bootstrap hint from `WorkerConfig.model_name`,
-    /// superseded by `current_models` once `/v1/models` lands.
+    /// Bootstrap hint from the worker's config, superseded by
+    /// `current_models` once `/v1/models` lands.
     pub model_name_hint: Option<String>,
     /// Models this worker is currently serving, as reported by the latest
     /// `/v1/models` scrape. Empty until the first successful scrape.
@@ -144,11 +134,7 @@ pub struct WorkerEntry {
     /// `status.kvEvents.subscribedEndpoints`; not part of readiness.
     pub kv_events_observed: bool,
     /// The endpoint returned to callers. Must be `ip:port`, since gateways
-    /// route to it verbatim without resolving hostnames:
-    ///
-    /// 1. `WorkerConfig.endpoint` if set, for when `http_url` is a hostname.
-    /// 2. Else `host:port` from `http_url` (the pod IP).
-    /// 3. Else `worker_id_str`, to keep it non-empty.
+    /// route to it verbatim without resolving hostnames.
     pub score_addr: String,
     /// Engine identity, from `/v1/models` `owned_by`. Diagnostics only.
     pub engine: Option<Engine>,
@@ -173,36 +159,6 @@ impl WorkerEntry {
     /// The block size of the worker's indexed group.
     pub fn block_size(&self) -> Option<u32> {
         self.indexed_group.map(|g| g.block_size)
-    }
-
-    /// Build a `WorkerEntry` from a `WorkerConfig`, with `model_name` as the
-    /// hint.
-    pub fn from_config(w: &WorkerConfig) -> Self {
-        // See the `score_addr` field doc.
-        let score_addr = w
-            .endpoint
-            .clone()
-            .or_else(|| w.http_url.as_deref().and_then(host_port_from_http_url))
-            .unwrap_or_else(|| w.worker_id_str.clone());
-        let hint = (!w.model_name.is_empty()).then(|| w.model_name.clone());
-        Self {
-            worker_id_str: w.worker_id_str.clone(),
-            model_name_hint: hint,
-            current_models: Vec::new(),
-            http_url: w.http_url.clone(),
-            indexed_group: None,
-            initial_sync_complete: false,
-            kv_events_observed: false,
-            score_addr,
-            engine: None,
-            pod_name: w.pod_name.clone(),
-            namespace: w.namespace.clone(),
-            node_name: w.node_name.clone(),
-            node_ip: w.node_ip.clone(),
-            pod_ip: w.pod_ip.clone(),
-            availability_zone: w.availability_zone.clone(),
-            instance_type: w.instance_type.clone(),
-        }
     }
 }
 
@@ -370,7 +326,7 @@ impl WorkerRegistry {
     }
 
     /// How many workers currently serve `model`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn by_model_len(&self, model: &str) -> usize {
         lock(&self.by_model).get(model).map_or(0, |s| s.len())
     }

@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 kinference-policy.workspace = true
+kinference-fleet-state.workspace = true
 kinference-fleet.workspace = true
 kube = { workspace = true, features = ["client", "runtime", "rustls-tls"] }
 k8s-openapi.workspace = true

@@ -37,8 +37,8 @@ use kinference_policy::{ApiCall, PoolId};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use kinference_fleet::pool::PoolRegistry;
-use kinference_fleet::scrape::MetricsRegistry;
+use kinference_fleet_state::pool::PoolRegistry;
+use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_policy::store::PolicyStore;
 use kinference_router::picker::{self, WorkerScore};
 
@@ -479,7 +479,7 @@ fn destinations_json(st: &PolicyApiState, pool: &ResolvedPool) -> Vec<Value> {
 /// The distinct kinds and block sizes among the indexed groups of a pool's
 /// workers, each with its worker count, by block size and then kind. A
 /// worker without an indexed group is in no entry.
-pub(super) fn indexed_groups_json(pool: &kinference_fleet::pool::Pool) -> Value {
+pub(super) fn indexed_groups_json(pool: &kinference_fleet_state::pool::Pool) -> Value {
     let mut groups: BTreeMap<_, usize> = BTreeMap::new();
     for (_, entry) in pool.registry.iter_snapshot() {
         if let Some(g) = entry.indexed_group {
@@ -504,7 +504,7 @@ pub(super) fn indexed_groups_json(pool: &kinference_fleet::pool::Pool) -> Value 
 /// the pool have, the smaller one on a tie. `None` when ingest has learned
 /// no block size for the pool.
 pub(super) fn candidate_block_size(
-    pool: &kinference_fleet::pool::Pool,
+    pool: &kinference_fleet_state::pool::Pool,
     endpoint: Option<&str>,
 ) -> Option<u32> {
     let workers = pool.registry.iter_snapshot();
@@ -515,7 +515,7 @@ pub(super) fn candidate_block_size(
             .and_then(|(_, e)| e.block_size())
     });
     named.or_else(|| {
-        kinference_fleet::workers::most_common_block_size(workers.iter().map(|(_, e)| e))
+        kinference_fleet_state::workers::most_common_block_size(workers.iter().map(|(_, e)| e))
     })
 }
 
@@ -1025,7 +1025,7 @@ fn predict(
     // none. Coefficients differ per set. A synthesized worker
     // belongs to no set, so it borrows one, reported as `Borrowed`.
     let map = st.pools.snapshot();
-    let found: Result<(Option<String>, Arc<kinference_fleet::pool::Pool>), &'static str> =
+    let found: Result<(Option<String>, Arc<kinference_fleet_state::pool::Pool>), &'static str> =
         match pool {
             None => Err("no pool selected, so no predictor to run; ranked as 0.0 ms"),
             Some(resolved) => {

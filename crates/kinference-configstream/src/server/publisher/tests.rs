@@ -2,8 +2,7 @@ use std::time::Duration;
 
 use gateway_cp_proto::v1 as pb;
 use kinference_fleet::discovery::WorkerConfig;
-use kinference_fleet::pool::{Pool, test_pool};
-use kinference_fleet::workers::WorkerEntry;
+use kinference_fleet_state::pool::{Pool, test_pool};
 use kinference_policy::secrets::SecretIndex;
 
 use super::*;
@@ -122,12 +121,13 @@ fn gateway() -> GatewayId {
 }
 
 fn register(pool: &Pool, num: u64, name: &str, endpoint: &str) {
-    let entry = WorkerEntry::from_config(&WorkerConfig {
+    let entry = WorkerConfig {
         worker_id_str: name.to_string(),
         worker_id_num: num,
         endpoint: Some(endpoint.to_string()),
         ..Default::default()
-    });
+    }
+    .entry();
     assert!(pool.registry.register(num, entry));
 }
 

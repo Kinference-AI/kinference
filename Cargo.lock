@@ -2003,6 +2003,7 @@ dependencies = [
  "kinference-configstream",
  "kinference-controller",
  "kinference-fleet",
+ "kinference-fleet-state",
  "kinference-policy",
  "kinference-router",
  "prometheus",
@@ -2028,6 +2029,7 @@ dependencies = [
  "http",
  "k8s-openapi",
  "kinference-fleet",
+ "kinference-fleet-state",
  "kinference-policy",
  "parking_lot 0.13.0",
  "serde",
@@ -2048,6 +2050,7 @@ dependencies = [
  "getrandom 0.4.3",
  "k8s-openapi",
  "kinference-fleet",
+ "kinference-fleet-state",
  "kinference-policy",
  "kube",
  "prometheus",
@@ -2065,6 +2068,7 @@ version = "0.1.0"
 dependencies = [
  "dashmap",
  "dynamo-kv-router",
+ "kinference-fleet-state",
  "kinference-policy",
  "prometheus",
  "prometheus-parse",
@@ -2074,6 +2078,20 @@ dependencies = [
  "tokio-util",
  "tracing",
  "zmq",
+]
+
+[[package]]
+name = "kinference-fleet-state"
+version = "0.1.0"
+dependencies = [
+ "dashmap",
+ "dynamo-kv-router",
+ "kinference-policy",
+ "prometheus",
+ "serde",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -2103,7 +2121,7 @@ dependencies = [
  "dynamo-kv-router",
  "futures",
  "getrandom 0.4.3",
- "kinference-fleet",
+ "kinference-fleet-state",
  "kinference-policy",
  "minijinja",
  "minijinja-contrib",

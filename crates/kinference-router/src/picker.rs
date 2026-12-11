@@ -6,8 +6,8 @@ use std::error::Error as StdError;
 use std::fmt::Write;
 use std::time::Instant;
 
-use kinference_fleet::inflight::InflightSummary;
-use kinference_fleet::profile::{PickerConfig, PredictorConfig};
+use kinference_fleet_state::inflight::InflightSummary;
+use kinference_fleet_state::profile::{PickerConfig, PredictorConfig};
 
 /// One worker's inputs to the picker, projected from `metrics::MetricsSample`
 /// by `service::scoring::worker_score`.

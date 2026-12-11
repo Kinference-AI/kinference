@@ -10,9 +10,8 @@ use tokio_util::sync::CancellationToken;
 use crate::discovery::WorkerConfig;
 use crate::eviction::{self, EvictionRx};
 use crate::metrics::FleetMetrics;
-use crate::models::ModelIndex;
-use crate::pool::{Pool, test_pool};
-use crate::workers::WorkerEntry;
+use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::pool::{Pool, test_pool};
 
 const FULL: Option<KvCacheSpecKind> = Some(KvCacheSpecKind::FullAttention);
 
@@ -23,7 +22,7 @@ fn worker_context(pool: &Pool, num: u64, prom: &Arc<FleetMetrics>) -> (WorkerCon
         worker_id_num: num,
         ..Default::default()
     };
-    pool.registry.register(num, WorkerEntry::from_config(&cfg));
+    pool.registry.register(num, cfg.entry());
     let (eviction_tx, evictions) = eviction::channel();
     let ctx = WorkerContext {
         cfg,

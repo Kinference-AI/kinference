@@ -2,7 +2,7 @@ use super::*;
 use crate::service::test_support::{Render, ServiceBuilder, TestService};
 use std::time::Duration;
 
-use kinference_fleet::pool::{PoolRegistry, test_pool};
+use kinference_fleet_state::pool::{PoolRegistry, test_pool};
 
 fn score(endpoint: &str, queue_waiting: u32) -> WorkerScore {
     WorkerScore {
@@ -334,13 +334,13 @@ fn an_observed_provider_carries_its_p95_as_both_signal_and_objective() {
 /// Five of its parameters are `u32`, so a transposition would type-check.
 #[test]
 fn worker_score_maps_each_input_to_its_own_field() {
-    let entry = kinference_fleet::workers::WorkerEntry {
+    let entry = kinference_fleet_state::workers::WorkerEntry {
         worker_id_str: "w-7".into(),
         model_name_hint: None,
         current_models: vec![],
         http_url: None,
         // Must not be what lands in the score.
-        indexed_group: Some(kinference_fleet::workers::IndexedGroup {
+        indexed_group: Some(kinference_fleet_state::workers::IndexedGroup {
             group_idx: 0,
             kind: None,
             block_size: 999,
@@ -358,7 +358,7 @@ fn worker_score_maps_each_input_to_its_own_field() {
         instance_type: None,
     };
     // Distinct values throughout, so any swap changes the assertion that fails.
-    let sample = kinference_fleet::scrape::MetricsSample {
+    let sample = kinference_fleet_state::samples::MetricsSample {
         completion_rate_per_sec: 1.5,
         waiting: 11,
         running: 22,
@@ -421,7 +421,7 @@ async fn store_prefix(pool: &Pool, worker: u64, tokens: &[u32], block_size: u32,
     pool.indexer.apply_event(event).await;
     pool.registry.set_indexed_group(
         worker,
-        kinference_fleet::workers::IndexedGroup {
+        kinference_fleet_state::workers::IndexedGroup {
             group_idx: 0,
             kind: None,
             block_size,
@@ -493,7 +493,7 @@ async fn scoring_cuts_the_prompt_at_each_workers_block_size() {
 #[tokio::test]
 async fn scoring_counts_no_blocks_when_no_worker_has_a_block_size() {
     let t = ServiceBuilder::new().build().await;
-    let pool = kinference_fleet::pool::test_pool("cold-ws");
+    let pool = kinference_fleet_state::pool::test_pool("cold-ws");
     for (id, addr) in [(1, "10.0.0.1:8000"), (2, "10.0.0.2:8000")] {
         let unlearned = WorkerEntry {
             indexed_group: None,
@@ -684,7 +684,7 @@ async fn an_unscraped_worker_has_no_saturation_signals() {
     // Worker 2 was scraped and is idle; worker 1 never was.
     t.svc.scoring.scrape.record_sample_for_test(
         2,
-        kinference_fleet::scrape::MetricsSample {
+        kinference_fleet_state::samples::MetricsSample {
             scraped_at: Some(Instant::now()),
             ..Default::default()
         },
@@ -845,7 +845,7 @@ async fn shared_alias_fleet(busy: &str) -> TestService {
     };
     t.svc.scoring.scrape.record_sample_for_test(
         busy_worker,
-        kinference_fleet::scrape::MetricsSample {
+        kinference_fleet_state::samples::MetricsSample {
             waiting: 60,
             scraped_at: Some(Instant::now()),
             ..Default::default()
@@ -1605,7 +1605,7 @@ async fn two_pools_serving_one_model_pick_the_less_loaded() {
     // Worker 1 was scraped with a deep queue; worker 2 reads as idle.
     t.svc.scoring.scrape.record_sample_for_test(
         1,
-        kinference_fleet::scrape::MetricsSample {
+        kinference_fleet_state::samples::MetricsSample {
             waiting: 64,
             scraped_at: Some(Instant::now()),
             ..Default::default()
@@ -1643,7 +1643,7 @@ async fn start_builds_from_empty_handles() {
         pools: PoolRegistry::new(),
         models: Arc::new(ModelIndex::new()),
         scrape: Arc::new(MetricsRegistry::new()),
-        membership: kinference_fleet::workers::Membership::default(),
+        membership: kinference_fleet_state::workers::Membership::default(),
     };
     let policy = PolicyHandles {
         store: None,
@@ -1828,7 +1828,7 @@ async fn a_token_count_pick_across_two_pools_makes_no_render_call() {
         .await;
     t.svc.scoring.scrape.record_sample_for_test(
         1,
-        kinference_fleet::scrape::MetricsSample {
+        kinference_fleet_state::samples::MetricsSample {
             waiting: 64,
             scraped_at: Some(Instant::now()),
             ..Default::default()
@@ -2114,7 +2114,7 @@ fn routed_locally_to(t: &TestService, set: &str) -> bool {
 fn make_busy(t: &TestService, id: u64) {
     t.svc.scoring.scrape.record_sample_for_test(
         id,
-        kinference_fleet::scrape::MetricsSample {
+        kinference_fleet_state::samples::MetricsSample {
             waiting: 60,
             scraped_at: Some(Instant::now()),
             ..Default::default()
@@ -2124,10 +2124,10 @@ fn make_busy(t: &TestService, id: u64) {
 
 /// Gives worker `id` a context window of `len` tokens for `model`.
 fn set_context_window(t: &TestService, id: u64, model: &str, len: u32) {
-    t.svc.scoring.scrape.record_models_for_test(
+    t.svc.scoring.scrape.record_models(
         id,
-        kinference_fleet::scrape::ModelsInfo {
-            models: vec![kinference_fleet::scrape::ModelEntry {
+        kinference_fleet_state::samples::ModelsInfo {
+            models: vec![kinference_fleet_state::samples::ModelEntry {
                 name: model.into(),
                 max_model_len: Some(len),
             }],

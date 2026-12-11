@@ -19,7 +19,7 @@ use futures::future::BoxFuture;
 
 use super::{ChatTemplateKwargs, TokenizeInput, TokenizeOutcome, TokenizeRequest, Tokenizer};
 use crate::error::Error;
-use kinference_fleet::scrape::MetricsRegistry;
+use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_policy::ApiCall;
 
 /// Maximum number of workers tried in sequence, freshest metrics first, so

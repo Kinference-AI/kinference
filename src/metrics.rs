@@ -9,7 +9,7 @@
 
 use prometheus::{Encoder, Registry, TextEncoder};
 
-use kinference_fleet::metrics::int_gauge_vec;
+use kinference_fleet_state::metrics::int_gauge_vec;
 
 /// The Prometheus text-format content type, as `TextEncoder::format_type()`
 /// returns.

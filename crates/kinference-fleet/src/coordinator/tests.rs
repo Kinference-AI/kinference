@@ -1,8 +1,9 @@
 use super::*;
 
 use crate::discovery::DiscoveryTask;
-use crate::pool::{test_pool, test_spec};
-use crate::scrape::MetricsSample;
+use crate::pool::test_worker_set;
+use kinference_fleet_state::pool::{test_pool, test_spec};
+use kinference_fleet_state::samples::MetricsSample;
 
 struct Harness {
     coordinator: Arc<Coordinator>,
@@ -123,9 +124,7 @@ async fn declared_models_seed_the_worker_and_mark_it_ready() {
 
     // Pin a disjoint set, as a stale pin from a `spec.models` edit would.
     let conflicted = pool_with_declared_models("b", &["mistral"]);
-    conflicted
-        .registry
-        .register(99, WorkerEntry::from_config(&worker(99, "")));
+    conflicted.registry.register(99, worker(99, "").entry());
     assert_eq!(
         conflicted
             .registry
@@ -198,7 +197,7 @@ async fn retire_stops_discovery_and_drops_every_worker() {
     let h = harness();
     let pool = test_pool("a");
     h.coordinator
-        .on_create(&pool, &test_spec("a"))
+        .on_create(&pool, &test_worker_set("a"))
         .expect("discovery starts");
     let discovery = h
         .coordinator

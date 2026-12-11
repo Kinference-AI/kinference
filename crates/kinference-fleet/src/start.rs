@@ -9,33 +9,26 @@ use crate::coordinator::{Coordinator, Handles, Inbox, WorkerTaskSettings};
 use crate::discovery::DiscoveryFactory;
 use crate::error::Error;
 use crate::metrics::FleetMetrics;
-use crate::models::ModelIndex;
-use crate::pool::{PoolManager, PoolRegistry, PoolSpec, ReapPolicy};
-use crate::scrape::MetricsRegistry;
-use crate::workers::Membership;
+use crate::pool::{PoolManager, ReapPolicy, WorkerSetSpec};
+use kinference_fleet_state::FleetHandles;
+use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::pool::PoolRegistry;
+use kinference_fleet_state::samples::MetricsRegistry;
+use kinference_fleet_state::workers::Membership;
 
 /// The fleet's settings, from the server's config.
 pub struct FleetConfig {
     /// The config-declared worker sets, materialized by [`Fleet::start`].
-    pub specs: Vec<PoolSpec>,
+    pub specs: Vec<WorkerSetSpec>,
     pub workers: WorkerTaskSettings,
     pub reap: ReapPolicy,
-}
-
-/// What the router and the control plane read from the fleet.
-#[derive(Clone)]
-pub struct FleetHandles {
-    pub pools: Arc<PoolRegistry>,
-    pub models: Arc<ModelIndex>,
-    pub scrape: Arc<MetricsRegistry>,
-    pub membership: Membership,
 }
 
 /// The fleet before it runs: the handles exist and the coordinator and the
 /// pool manager are built, but no pool exists and no loop runs.
 pub struct Fleet {
     pub handles: FleetHandles,
-    specs: Vec<PoolSpec>,
+    specs: Vec<WorkerSetSpec>,
     manager: PoolManager,
     coordinator: Arc<Coordinator>,
     inbox: Inbox,

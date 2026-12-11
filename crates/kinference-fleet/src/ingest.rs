@@ -35,7 +35,7 @@ use tokio::io::unix::AsyncFd;
 use crate::error::Error;
 use crate::metrics::IngestEvent;
 use crate::pool::WorkerContext;
-use crate::workers::{AttentionKind, IndexedGroup};
+use kinference_fleet_state::workers::{AttentionKind, IndexedGroup};
 
 /// Per-recv DEALER timeout, keeping the replay loop responsive.
 const REPLAY_DEALER_RCVTIMEO_MS: i32 = 500;

@@ -157,7 +157,7 @@ async fn run_once_over(api: Recorded) -> Arc<kinference_policy::resolve::PolicyI
     let watcher = PolicyWatcher::new(
         api,
         Some("infra".into()),
-        kinference_fleet::pool::PoolRegistry::new(),
+        kinference_fleet_state::pool::PoolRegistry::new(),
         crate::policy::worker_sets::RejectionStore::new(),
         store.clone(),
     );

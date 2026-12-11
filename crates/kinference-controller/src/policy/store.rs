@@ -30,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 use crate::api::ApiServer;
 
 /// Build the identity index from a live pool snapshot.
-pub fn pool_index(pools: &kinference_fleet::pool::PoolMap) -> PoolIndex {
+pub fn pool_index(pools: &kinference_fleet_state::pool::PoolMap) -> PoolIndex {
     pools.iter().map(|p| (p.key.clone(), p.id)).collect()
 }
 
@@ -42,7 +42,7 @@ pub struct PolicyWatcher<A: ApiServer> {
     /// destination reports the actual cause rather than a guess.
     rejections: Arc<super::worker_sets::RejectionStore>,
     /// The live pool set, read on every resolve since pools come and go.
-    pools: Arc<kinference_fleet::pool::PoolRegistry>,
+    pools: Arc<kinference_fleet_state::pool::PoolRegistry>,
     store: Arc<PolicyStore>,
 }
 
@@ -50,7 +50,7 @@ impl<A: ApiServer> PolicyWatcher<A> {
     pub fn new(
         api: A,
         namespace: Option<String>,
-        pools: Arc<kinference_fleet::pool::PoolRegistry>,
+        pools: Arc<kinference_fleet_state::pool::PoolRegistry>,
         rejections: Arc<super::worker_sets::RejectionStore>,
         store: Arc<PolicyStore>,
     ) -> Self {
