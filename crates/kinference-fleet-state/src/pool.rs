@@ -14,6 +14,7 @@
 //! - `predictor` / `picker`: coefficients and routing policy.
 //! - `indexer`: a `KvIndexer` that holds each worker's blocks at the
 //!   worker's own block size.
+//! - `blocks`: the `BlockFeed` that writes `indexer`.
 //! - `registry`: workers, plus homogeneity enforcement (`canonical_models`).
 //! - `inflight_prefixes` / `inflight`: shadow tracking of
 //!   dispatched-but-unobserved work.
@@ -29,6 +30,7 @@ use dynamo_kv_router::indexer::{KvIndexer, KvIndexerMetrics};
 use kinference_policy::{PoolId, PoolKey};
 use tokio_util::sync::CancellationToken;
 
+use crate::blocks::{BlockFeed, BlockSinks};
 use crate::inflight::{InflightPrefixes, InflightRegistry};
 use crate::profile::{PickerConfig, PredictorConfig, TokenizeMode};
 use crate::sync::{read, write};
@@ -165,8 +167,11 @@ pub struct Pool {
     pub picker: PickerConfig,
     /// This pool's worker set + `by_model` index + homogeneity guard.
     pub registry: Arc<WorkerRegistry>,
-    /// This pool's KV radix-tree index.
+    /// This pool's KV radix-tree index. Read it here, and write it through
+    /// `blocks`.
     pub indexer: Arc<KvIndexer>,
+    /// The writer of `indexer`.
+    pub blocks: Arc<BlockFeed>,
     /// Dispatched-but-not-yet-stored prefix tracker for this pool.
     pub inflight_prefixes: Arc<InflightPrefixes>,
     /// Per-endpoint shadow pick counter for this pool.
@@ -209,6 +214,16 @@ impl Pool {
     /// process token would shut down the whole process when a pool is dropped.
     /// Process shutdown still reaches every pool.
     pub fn from_spec(id: PoolId, spec: &PoolSpec, parent: &CancellationToken) -> Self {
+        Self::from_spec_with_sinks(id, spec, parent, BlockSinks::default())
+    }
+
+    /// As [`Pool::from_spec`], and the pool's block events go to `sinks`.
+    pub fn from_spec_with_sinks(
+        id: PoolId,
+        spec: &PoolSpec,
+        parent: &CancellationToken,
+        sinks: BlockSinks,
+    ) -> Self {
         let cancel = parent.child_token();
         let kv_metrics = Arc::new(KvIndexerMetrics::new_unregistered());
         let indexer = Arc::new(KvIndexer::new(
@@ -225,6 +240,7 @@ impl Pool {
             predictor: spec.predictor.clone(),
             picker: spec.picker.clone(),
             registry: Arc::new(WorkerRegistry::new()),
+            blocks: Arc::new(BlockFeed::new(indexer.clone(), sinks)),
             indexer,
             inflight_prefixes: Arc::new(InflightPrefixes::new()),
             inflight: Arc::new(InflightRegistry::new()),
@@ -256,6 +272,7 @@ impl Pool {
             // Shared, so the update keeps all live state.
             registry: self.registry.clone(),
             indexer: self.indexer.clone(),
+            blocks: self.blocks.clone(),
             inflight_prefixes: self.inflight_prefixes.clone(),
             inflight: self.inflight.clone(),
             pick_lock: self.pick_lock.clone(),
