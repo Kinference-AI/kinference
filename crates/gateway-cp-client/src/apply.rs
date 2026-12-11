@@ -10,6 +10,7 @@ use kinference_policy::PoolKey;
 use crate::convert;
 use crate::error::Error;
 use crate::fleet;
+use crate::load;
 
 /// Keys touched by one [`apply_update`] call. The stream loop uses
 /// it to maintain its known-set without re-walking the proto.
@@ -33,7 +34,9 @@ pub struct Affected {
     pub pick_settings: bool,
 }
 
-/// Apply one batched `ConfigUpdate`. Upserts first, then removes.
+/// Apply one batched `ConfigUpdate`. Upserts first, then removes. The
+/// worker load of the update goes to the fleet's samples after the other
+/// upserts, without the store's lock.
 ///
 /// Not atomic: an error leaves the items ahead of it applied and the
 /// rest of the batch untouched, so the store is left holding a
@@ -48,16 +51,23 @@ pub struct Affected {
 /// skipped. The outcome reflects only what landed before the error.
 pub fn apply_update(store: &Store, update: pb::ConfigUpdate) -> Result<ApplyOutcome, Error> {
     let mut outcome = ApplyOutcome::default();
+    let mut loads = Vec::new();
     for upsert in update.upserts {
-        apply_upsert(store, upsert, &mut outcome.upserted)?;
+        apply_upsert(store, upsert, &mut outcome.upserted, &mut loads)?;
     }
+    load::apply(store.fleet(), &loads);
     for remove in update.removes {
         apply_remove(store, remove, &mut outcome.removed);
     }
     Ok(outcome)
 }
 
-fn apply_upsert(store: &Store, upsert: pb::Upsert, out: &mut Affected) -> Result<(), Error> {
+fn apply_upsert(
+    store: &Store,
+    upsert: pb::Upsert,
+    out: &mut Affected,
+    loads: &mut Vec<pb::WorkerLoadUpsert>,
+) -> Result<(), Error> {
     let body = upsert.body.ok_or(Error::MissingField("Upsert.body"))?;
     match body {
         pb::upsert::Body::Bind(b) => {
@@ -118,7 +128,7 @@ fn apply_upsert(store: &Store, upsert: pb::Upsert, out: &mut Affected) -> Result
             store.set_pick_settings(Some(fleet::pick_settings(s)?));
             out.pick_settings = true;
         }
-        pb::upsert::Body::WorkerLoad(_) => {}
+        pb::upsert::Body::WorkerLoad(l) => loads.push(l),
     }
     Ok(())
 }

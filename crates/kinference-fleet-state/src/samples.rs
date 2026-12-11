@@ -282,6 +282,13 @@ impl MetricsRegistry {
         }
     }
 
+    /// Stores `sample` as given, for a process that receives its samples
+    /// instead of scraping them. Fills no windowed field and offers the
+    /// sample to no sink.
+    pub fn put(&self, worker_id_num: u64, sample: MetricsSample) {
+        self.by_worker.insert(worker_id_num, sample);
+    }
+
     pub fn latest(&self, worker_id_num: u64) -> MetricsSample {
         self.sample(worker_id_num).unwrap_or_default()
     }

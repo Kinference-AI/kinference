@@ -213,8 +213,10 @@ inference pools, worker sets, workers and the settings of a pick. The
 store keeps that state in the types of `kinference-fleet-state` and
 `kinference-policy`, and `gateway-cp-client` converts the stream's
 messages into those types. `gateway-cp-client` also applies the stream's
-block batches to the indexes of the store's pools. `gatewayd` serves the
-fleet's gauges on its `/metrics`.
+block batches to the indexes of the store's pools, and writes the stream's
+worker load into the fleet's store of load samples. `gateway-cp-client`
+stamps each sample with its arrival time minus the age that the stream
+names. `gatewayd` serves the fleet's gauges on its `/metrics`.
 
 **Invariants.** `kinference-configstream` depends on `gateway-cp-proto`
 and `gateway-state`. No other Kinference crate depends on a gateway crate.
@@ -226,7 +228,9 @@ only because the CRD types of `kinference-policy` derive from it. A
 `PoolId` never travels on the stream: each process mints its own, and the
 stream names a worker set by its `PoolKey`. A block event takes no lock of
 the store: `gateway-cp-client` finds a worker's pool once, at the end of
-the worker's dump, and then writes the pool's index.
+the worker's dump, and then writes the pool's index. A load sample takes
+no lock of the store either: `gateway-cp-client` checks the worker against
+the pool registry and writes the store of load samples.
 
 ### Import direction
 
