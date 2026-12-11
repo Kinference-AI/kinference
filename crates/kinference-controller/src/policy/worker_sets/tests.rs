@@ -495,6 +495,7 @@ fn watcher_with(
         std::sync::Arc::new(NoopHooks),
         CancellationToken::new(),
         std::sync::Arc::new(kinference_fleet_state::models::ModelIndex::new()),
+        kinference_fleet_state::blocks::BlockSinks::default(),
         kinference_fleet::pool::ReapPolicy {
             linger: Duration::ZERO,
             backstop: Duration::from_secs(600),

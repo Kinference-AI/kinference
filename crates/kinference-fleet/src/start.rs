@@ -68,6 +68,7 @@ impl Fleet {
             coordinator.clone(),
             cancel,
             handles.models.clone(),
+            handles.block_sinks.clone(),
             cfg.reap,
         );
         Self {

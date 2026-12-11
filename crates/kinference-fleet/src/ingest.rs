@@ -23,7 +23,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::{Duration, Instant};
 
-use dynamo_kv_router::indexer::KvIndexerInterface;
 use dynamo_kv_router::protocols::{KvCacheEvent, KvCacheEventData, RouterEvent, WorkerWithDpRank};
 use dynamo_kv_router::recovery::{CursorObservation, CursorState};
 use dynamo_kv_router::zmq_wire::{
@@ -75,7 +74,7 @@ impl Default for IngestConfig {
 }
 
 /// Spawn the ingest listener for a single worker. The listener feeds the
-/// pool's `KvIndexer` and inflight prefixes through `ctx`.
+/// pool's `BlockFeed` and inflight prefixes through `ctx`.
 pub fn spawn_worker_listener(ctx: WorkerContext, ingest: IngestConfig) {
     let cfg = &ctx.cfg;
     if ingest.disabled {
@@ -785,7 +784,7 @@ async fn apply_batch(
             KvCacheEventData::Cleared => (IngestEvent::Cleared, 0),
         };
         ctx.prom.record_index_event(ev_kind, n_blocks);
-        ctx.indexer.apply_event(router_event).await;
+        ctx.blocks.apply(router_event).await;
     }
 }
 
@@ -906,8 +905,8 @@ async fn clear_worker_blocks(ctx: &WorkerContext, seq: u64) {
         dp_rank: 0,
     };
     ctx.prom.record_index_event(IngestEvent::Cleared, 0);
-    ctx.indexer
-        .apply_event(RouterEvent::new(ctx.cfg.worker_id_num, cleared))
+    ctx.blocks
+        .apply(RouterEvent::new(ctx.cfg.worker_id_num, cleared))
         .await;
 }
 

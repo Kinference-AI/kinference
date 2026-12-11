@@ -86,6 +86,11 @@ impl BlockFeed {
         }
     }
 
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn indexer(&self) -> &Arc<KvIndexer> {
+        &self.indexer
+    }
+
     /// Sends the event to the index, numbers it and offers it to the sinks.
     ///
     /// Panics once the pool's token is cancelled, as

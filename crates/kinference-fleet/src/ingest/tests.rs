@@ -2,6 +2,7 @@ use super::*;
 
 use std::sync::Arc;
 
+use dynamo_kv_router::indexer::KvIndexerInterface;
 use dynamo_kv_router::protocols::{BlockHashOptions, compute_block_hash_for_seq};
 use dynamo_kv_router::zmq_wire::BlockHashValue;
 use prometheus::{Encoder, Registry, TextEncoder};
@@ -32,7 +33,7 @@ fn worker_context(pool: &Pool, num: u64, prom: &Arc<FleetMetrics>) -> (WorkerCon
         pool_name: pool.name.clone(),
         registry: pool.registry.clone(),
         membership: Membership::default(),
-        indexer: pool.indexer.clone(),
+        blocks: pool.blocks.clone(),
         inflight_prefixes: pool.inflight_prefixes.clone(),
         prom: prom.clone(),
         models: Arc::new(ModelIndex::new()),
@@ -122,10 +123,11 @@ async fn apply(ctx: &WorkerContext, memory: &mut WorkerMemory, events: Vec<RawKv
 /// How many blocks of the prompt that starts at `first` the radix tree
 /// holds for the worker, when the lookup cuts the prompt at `block_size`.
 async fn matched(ctx: &WorkerContext, first: u32, block_size: u32) -> u32 {
-    ctx.indexer.flush().await;
+    let indexer = ctx.blocks.indexer();
+    indexer.flush().await;
     let hashes =
         compute_block_hash_for_seq(&prompt(first, 256), block_size, BlockHashOptions::default());
-    let overlap = ctx.indexer.find_matches(hashes).await.unwrap();
+    let overlap = indexer.find_matches(hashes).await.unwrap();
     overlap
         .scores
         .iter()
@@ -283,6 +285,26 @@ async fn only_the_first_sync_bumps_membership() {
 
     mark_synced(&ctx);
     assert!(!changes.has_changed().unwrap());
+}
+
+/// The clear that ingest adds on a block size change is an event of the
+/// worker's sequence, between the two stored events.
+#[tokio::test]
+async fn a_block_size_change_is_a_cleared_event_in_the_workers_sequence() {
+    let (ctx, _registry, _evictions) = context();
+    let mut memory = WorkerMemory::default();
+    apply(&ctx, &mut memory, vec![stored_in(1, 0, 16, Some(0), FULL)]).await;
+    apply(
+        &ctx,
+        &mut memory,
+        vec![stored_in(2, 1000, 64, Some(0), FULL)],
+    )
+    .await;
+
+    let dump = ctx.blocks.dump().await.unwrap();
+    let worker = &dump[&ctx.cfg.worker_id_num];
+    assert_eq!(worker.seq, 3);
+    assert_eq!(worker.events.len(), 1);
 }
 
 /// The first `BlockStored` event of a group with a lower index makes that

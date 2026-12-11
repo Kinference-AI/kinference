@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dashmap::DashMap;
-use dynamo_kv_router::indexer::KvIndexerInterface;
 use kinference_policy::PoolId;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -264,7 +263,7 @@ impl Coordinator {
             pool_name: pool.name.clone(),
             registry: registry.clone(),
             membership: self.membership.clone(),
-            indexer: pool.indexer.clone(),
+            blocks: pool.blocks.clone(),
             inflight_prefixes: pool.inflight_prefixes.clone(),
             prom: self.prom.clone(),
             models: self.models.clone(),
@@ -307,7 +306,7 @@ impl Coordinator {
         reason: Option<EvictionReason>,
     ) {
         self.drop_worker_state(pool, worker_id_num, reason.as_ref());
-        pool.indexer.remove_worker(worker_id_num).await;
+        pool.blocks.remove_worker(worker_id_num).await;
     }
 
     /// Everything `evict_worker` does except the indexer call, for retiring
