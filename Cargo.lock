@@ -1305,9 +1305,12 @@ version = "0.0.0"
 dependencies = [
  "gateway-config",
  "http",
+ "kinference-fleet-state",
+ "kinference-policy",
  "parking_lot 0.13.0",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tracing",
 ]
 

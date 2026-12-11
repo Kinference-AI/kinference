@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use kinference_policy::PoolKey;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BindKey(pub String);
 
@@ -135,6 +137,27 @@ impl fmt::Display for SecretKey {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InferencePoolKey {
+    pub namespace: String,
+    pub name: String,
+}
+
+impl InferencePoolKey {
+    pub fn new(namespace: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            namespace: namespace.into(),
+            name: name.into(),
+        }
+    }
+}
+
+impl fmt::Display for InferencePoolKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.namespace, self.name)
+    }
+}
+
 /// Keep-set for [`crate::Store::retain`].
 #[derive(Debug, Default, Clone)]
 pub struct RegisteredKeys {
@@ -144,4 +167,10 @@ pub struct RegisteredKeys {
     pub backends: HashSet<BackendKey>,
     pub secrets: HashSet<SecretKey>,
     pub extensions: HashSet<ExtensionKey>,
+    pub inference_pools: HashSet<InferencePoolKey>,
+    /// Worker sets, by the key of their pool.
+    pub worker_sets: HashSet<PoolKey>,
+    /// Workers, by id.
+    pub workers: HashSet<u64>,
+    pub pick_settings: bool,
 }
