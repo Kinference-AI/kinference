@@ -125,6 +125,7 @@ impl BlockApplier {
                 got: events.first().map_or(0, |event| event.event.event_id),
             });
         };
+        let mut endpoint = Endpoint::new(&pool, worker_id);
         for event in events {
             let seq = event.event.event_id;
             if seq != next {
@@ -140,6 +141,7 @@ impl BlockApplier {
             if matches!(event.event.data, KvCacheEventData::Stored(_)) {
                 worker.ranks.insert(event.event.dp_rank);
             }
+            endpoint.note_stored(&event);
             pool.indexer.apply_event(event).await;
             next += 1;
             worker.next_seq = Some(next);
@@ -170,12 +172,51 @@ impl WorkerBlocks {
                 .apply_event(RouterEvent::new(worker_id, cleared))
                 .await;
         }
+        let mut endpoint = Endpoint::new(&pool, worker_id);
         for event in self.pending.drain(..) {
             self.ranks.insert(event.event.dp_rank);
+            endpoint.note_stored(&event);
             pool.indexer.apply_event(event).await;
         }
         self.pool = Some(pool);
         self.next_seq = Some(seq + 1);
+    }
+}
+
+/// Tells the pool's prefix tracker which blocks a worker stored, so that a
+/// dispatched prefix stops counting once the index holds its blocks.
+struct Endpoint<'a> {
+    pool: &'a Pool,
+    worker_id: u64,
+    /// The worker's address, which names it in the tracker. Looked up at
+    /// the first stored event.
+    addr: Option<Option<String>>,
+}
+
+impl<'a> Endpoint<'a> {
+    fn new(pool: &'a Pool, worker_id: u64) -> Self {
+        Self {
+            pool,
+            worker_id,
+            addr: None,
+        }
+    }
+
+    fn note_stored(&mut self, event: &RouterEvent) {
+        let KvCacheEventData::Stored(stored) = &event.event.data else {
+            return;
+        };
+        let addr = self.addr.get_or_insert_with(|| {
+            self.pool
+                .registry
+                .lookup(self.worker_id)
+                .map(|entry| entry.score_addr)
+        });
+        if let Some(addr) = addr {
+            // The tracker holds hashes of the tokens, not the engine's hashes.
+            let hashes: Vec<u64> = stored.blocks.iter().map(|b| b.tokens_hash.0).collect();
+            self.pool.inflight_prefixes.on_stored(addr, &hashes);
+        }
     }
 }
 

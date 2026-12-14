@@ -214,3 +214,33 @@ async fn an_unknown_worker_is_dropped_and_a_removed_one_loses_its_blocks() {
     applier.retain(&store).await;
     assert!(blocks(&store, 7).await.is_empty());
 }
+
+/// A stored event of the stream ends the dispatched prefix that waits for
+/// its blocks, for an event after the dump and for the dump itself.
+#[tokio::test]
+async fn a_stored_event_clears_the_dispatched_prefix() {
+    let store = store(&[7]);
+    let mut applier = BlockApplier::default();
+    let pools = store.fleet().handles.pools.snapshot();
+    let prefixes = &pools.iter().next().expect("one pool").inflight_prefixes;
+    let endpoint = "10.0.0.7:8000";
+
+    prefixes.insert(1, endpoint.into(), HashSet::from([1]), 16, 16);
+    applier
+        .apply(&store, dump(7, &[1], Some(10)))
+        .await
+        .unwrap();
+    assert!(prefixes.dispatches_for(endpoint).is_empty());
+
+    prefixes.insert(2, endpoint.into(), HashSet::from([2, 3]), 32, 32);
+    applier
+        .apply(&store, events(7, vec![stored(11, 2)]))
+        .await
+        .unwrap();
+    assert_eq!(prefixes.dispatches_for(endpoint).len(), 1);
+    applier
+        .apply(&store, events(7, vec![stored(12, 3)]))
+        .await
+        .unwrap();
+    assert!(prefixes.dispatches_for(endpoint).is_empty());
+}
