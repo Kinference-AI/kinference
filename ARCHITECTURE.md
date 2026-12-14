@@ -216,13 +216,23 @@ messages into those types. `gateway-cp-client` also applies the stream's
 block batches to the indexes of the store's pools, and writes the stream's
 worker load into the fleet's store of load samples. `gateway-cp-client`
 stamps each sample with its arrival time minus the age that the stream
-names. `gatewayd` serves the fleet's gauges on its `/metrics`.
+names.
+
+`gateway-runtime` starts the router of `kinference-router` in gatewayd's
+process when the first pick settings arrive, with the store's fleet
+handles and policy store. `gateway-runtime` holds the router, and with it
+the pending observations, the health of each provider and the tokenizers.
+`gatewayd` creates the one `prometheus` registry of the Kinference crates
+in its process, and serves the fleet's gauges and the router's families
+on its `/metrics`.
 
 **Invariants.** `kinference-configstream` depends on `gateway-cp-proto`
 and `gateway-state`. No other Kinference crate depends on a gateway crate.
 `gateway-state`, `gateway-cp-client` and `gatewayd` depend on
 `kinference-fleet-state`, and the first two also on `kinference-policy`.
-No gateway crate depends on another Kinference crate. No gateway crate
+`gateway-runtime` depends on `kinference-policy` and is the only gateway
+crate that depends on `kinference-router`. No gateway crate depends on the
+fleet, the controller or the config stream. No gateway crate
 names `kube` in its manifest or calls it. `gateway-state` builds `kube`
 only because the CRD types of `kinference-policy` derive from it. A
 `PoolId` never travels on the stream: each process mints its own, and the
@@ -245,6 +255,7 @@ the pool registry and writes the store of load samples.
   `kinference-policy` and the two gateway crates that its invariant names.
 - `gateway-state` and `gateway-cp-client` import `kinference-fleet-state`
   and `kinference-policy`. `gatewayd` imports `kinference-fleet-state`.
+  `gateway-runtime` imports the router and `kinference-policy`.
 - The server crate imports all of the above.
 
 `kube`, `reqwest`, `tonic`, `axum` and `zmq` stay at the edges. Decision
@@ -267,6 +278,7 @@ uses `anyhow`, to add context before it exits.
 ### Metrics
 
 The server creates the one Prometheus registry and lends it to each crate.
+`gatewayd` does the same for the Kinference crates in its process.
 Each crate has a metrics struct that registers the crate's families through
 the helpers in `fleet_state::metrics`, and the crate records each metric
 where the event happens. Metric names start with `kinference_`. The admin

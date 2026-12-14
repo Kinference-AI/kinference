@@ -148,7 +148,14 @@ async fn main() -> anyhow::Result<()> {
             std::sync::Arc::new(gateway_extension_impls::kinference::KinferenceSelectorClass),
         )
         .expect("kinference_selector is not a reserved name");
-    let gateway = gateway_runtime::Gateway::with_metrics(store, metrics).with_classes(classes);
+    let gateway = gateway_runtime::Gateway::with_metrics(store, metrics)
+        .with_classes(classes)
+        .with_picks(gateway_runtime::PickRuntime {
+            registry: kinference_registry,
+            hub_token: std::env::var("HUGGING_FACE_HUB_TOKEN")
+                .ok()
+                .filter(|token| !token.is_empty()),
+        });
     gateway.run(drain_watch).await?;
 
     // The run loop exited: on a signal the driver is already waiting

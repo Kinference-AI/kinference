@@ -18,12 +18,15 @@ gateway-drain.workspace = true
 gateway-extension.workspace = true
 gateway-state.workspace = true
 http.workspace = true
+kinference-policy.workspace = true
+kinference-router.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
 tokio-stream.workspace = true
 hyper = { workspace = true, features = ["http1", "http2", "server", "client"] }
 hyper-util = { workspace = true, features = ["server-auto", "client-legacy", "tokio", "http1", "http2"] }
 parking_lot.workspace = true
+prometheus.workspace = true
 prometheus-client.workspace = true
 rand.workspace = true
 regex.workspace = true
@@ -33,6 +36,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "macros", "sync", "time"] }
+tokio-util.workspace = true
 tokio-rustls = { workspace = true, features = ["aws_lc_rs", "logging"] }
 tower-service = "0.3"
 tracing.workspace = true

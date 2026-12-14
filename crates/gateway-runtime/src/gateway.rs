@@ -13,6 +13,7 @@ use crate::error::RuntimeError;
 use crate::extension::Registry;
 use crate::lb::{EndpointStateConfig, LoadBalancer, P2cEwma};
 use crate::metrics::Metrics;
+use crate::pick::{self, PickRuntime};
 use crate::proxy::extensions::ExtensionCache;
 use crate::proxy::http::HttpClient;
 
@@ -40,6 +41,9 @@ pub struct Gateway {
     pub(crate) classes: Arc<Registry>,
     /// The routes' resolved extensions, cached per route revision.
     pub(crate) extensions: Arc<ExtensionCache>,
+    /// `None` unless the caller installs one via `with_picks`. `run`
+    /// takes it to start the router.
+    pub(crate) picks: Option<PickRuntime>,
 }
 
 /// Everything an accepted connection needs from its bind, bundled so
@@ -74,6 +78,7 @@ impl Gateway {
             metrics: Metrics::new(),
             classes: Arc::new(Registry::new()),
             extensions: Arc::new(ExtensionCache::default()),
+            picks: None,
         }
     }
 
@@ -97,6 +102,14 @@ impl Gateway {
         self
     }
 
+    /// Pick in process for a route that names an inference pool, once the
+    /// control plane has sent the pick settings.
+    #[must_use]
+    pub fn with_picks(mut self, picks: PickRuntime) -> Self {
+        self.picks = Some(picks);
+        self
+    }
+
     /// Run until `drain` fires — the drain watch doubles as the
     /// shutdown signal. Spawns accept tasks for every bind
     /// currently in the store, then drives the bind-event loop.
@@ -112,7 +125,10 @@ impl Gateway {
     ///
     /// # Errors
     /// Returns `RuntimeError` if the event channel closes unexpectedly.
-    pub async fn run(self, drain: drain::Watch) -> Result<(), RuntimeError> {
+    pub async fn run(mut self, drain: drain::Watch) -> Result<(), RuntimeError> {
+        if let Some(picks) = self.picks.take() {
+            pick::spawn(&self.store, picks, drain.clone());
+        }
         let mut rx = self.store.subscribe();
         // One BindSession per active bind: the spawned accept task,
         // the address it listens on, and the drain signal for its
