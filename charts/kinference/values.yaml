@@ -37,7 +37,8 @@ enableReplay: false
 hfTokenSecret: ""
 
 # Tokenizer files mounted at /etc/tokenizers/{model}/tokenizer.json, so
-# local tokenize needs no Hub egress. Set at most one.
+# local tokenize needs no Hub egress. Set at most one. gatewayd's pod
+# mounts the same source, so a claim must allow both pods.
 tokenizers:
   existingClaim: ""
   configMap: ""
