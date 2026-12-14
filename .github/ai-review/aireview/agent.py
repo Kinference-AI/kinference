@@ -1,18 +1,16 @@
 """Runs the reviewer model over the inputs that `prepare` wrote.
 
-This step holds the model API key and nothing else. It reads the
-checkout only through `tools.Tools` and writes one JSON file.
+This step holds no GitHub token. It authenticates to the model endpoint
+with an OIDC token, reads the checkout only through `tools.Tools` and
+writes one JSON file.
 """
 
 import json
 import os
 
-import anthropic
-
+from . import llm
 from . import schema as jsonschema
 from .tools import DEFINITIONS, ToolError, Tools
-
-_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
 def _section(name, text):
@@ -52,64 +50,65 @@ def _system(base_dir, prompt, schema):
         if os.path.exists(path):
             with open(path) as f:
                 blocks.append(f"# {name} from the base branch\n\n{f.read()}")
-    return [{"type": "text", "text": "\n\n".join(blocks)}]
+    return "\n\n".join(blocks)
 
 
-def review(config, schema, prompt, base_dir, tree, inp):
-    """Returns {"output": ...} on success or {"error": ...}."""
-    client = anthropic.Anthropic()
-    tools = Tools(tree)
-    messages = [{"role": "user", "content": user_message(inp)}]
-    usage = {"uncached": 0, "cache_write": 0, "cache_read": 0, "output": 0}
-    params = dict(
-        model=config["model"],
-        max_tokens=config["max_tokens"],
-        system=_system(base_dir, prompt, schema),
-        tools=DEFINITIONS,
-        output_config={"effort": config["effort"], "format": {"type": "json_schema", "schema": schema}},
-        cache_control={"type": "ephemeral"},
-        betas=[_FALLBACK_BETA],
-        fallbacks="default",
+def client(env):
+    """Builds the model client from the AI_REVIEW_* variables of the workflow."""
+    missing = [k for k in ("AI_REVIEW_URL", "AI_REVIEW_API", "AI_REVIEW_MODEL", "AI_REVIEW_AUDIENCE") if not env.get(k)]
+    if missing:
+        raise ValueError(f"missing {', '.join(missing)}")
+    audience = env["AI_REVIEW_AUDIENCE"]
+    return llm.Client(
+        env["AI_REVIEW_URL"], env["AI_REVIEW_API"], env["AI_REVIEW_MODEL"], lambda: llm.github_oidc_token(env, audience)
     )
+
+
+def review(config, schema, prompt, base_dir, tree, inp, model):
+    """Returns {"output": ...} on success or {"error": ...}."""
+    tools = Tools(tree)
+    system = _system(base_dir, prompt, schema)
+    messages = [{"role": "user", "text": user_message(inp)}]
+    usage = {"uncached": 0, "cache_write": 0, "cache_read": 0, "output": 0}
+    no_tools = False
     retried = False
     for turn in range(config["max_turns"] + 2):
         if turn >= config["max_turns"]:
-            params["tool_choice"] = {"type": "none"}
+            no_tools = True
         try:
-            response = client.beta.messages.create(messages=messages, **params)
-        except anthropic.APIStatusError as err:
-            return {"error": f"model API returned {err.status_code}", "usage": usage}
-        except anthropic.APIConnectionError:
+            reply = model.chat(system, messages, DEFINITIONS, config["max_tokens"], no_tools)
+        except llm.ApiError as err:
+            return {"error": str(err), "usage": usage}
+        except llm.Unreachable:
             return {"error": "model API unreachable", "usage": usage}
-        usage["uncached"] += response.usage.input_tokens
-        usage["cache_write"] += response.usage.cache_creation_input_tokens or 0
-        usage["cache_read"] += response.usage.cache_read_input_tokens or 0
-        usage["output"] += response.usage.output_tokens
-        messages.append({"role": "assistant", "content": response.content})
+        except llm.TokenError as err:
+            return {"error": str(err), "usage": usage}
+        for k in usage:
+            usage[k] += reply.usage[k]
+        messages.append({"role": "assistant", "text": reply.text, "calls": reply.calls})
 
-        if response.stop_reason == "refusal":
+        if reply.stop == "refusal":
             return {"error": "the model declined the review", "usage": usage}
-        if response.stop_reason == "max_tokens":
+        if reply.stop == "max_tokens":
             return {"error": "the model ran out of output tokens", "usage": usage}
-        if response.stop_reason == "pause_turn":
+        if reply.stop == "pause":
             continue
-        calls = [b for b in response.content if b.type == "tool_use"]
-        if calls:
+        if reply.calls:
             results = []
-            for call in calls:
+            for call in reply.calls:
                 try:
-                    content, is_error = tools.run(call.name, call.input), False
+                    if not isinstance(call["input"], dict):
+                        raise ToolError("the tool input is not a JSON object")
+                    content, is_error = tools.run(call["name"], call["input"]), False
                 except (ToolError, TypeError) as err:
                     content, is_error = f"error: {err}", True
-                results.append({"type": "tool_result", "tool_use_id": call.id, "content": content, "is_error": is_error})
-            content = results
-            if turn + 1 == config["max_turns"]:
-                content = results + [{"type": "text", "text": "The tool budget is spent. Return the final JSON now."}]
-            messages.append({"role": "user", "content": content})
+                results.append({"id": call["id"], "content": content, "is_error": is_error})
+            text = "The tool budget is spent. Return the final JSON now." if turn + 1 == config["max_turns"] else ""
+            messages.append({"role": "tool", "results": results, "text": text})
             continue
 
         try:
-            output = jsonschema.extract("".join(b.text for b in response.content if b.type == "text"))
+            output = jsonschema.extract(reply.text)
             errors = jsonschema.validate(output, schema)
         except ValueError as err:
             errors = [f"not JSON: {err}"]
@@ -118,6 +117,6 @@ def review(config, schema, prompt, base_dir, tree, inp):
         if retried:
             return {"error": "the model returned invalid output twice", "usage": usage}
         retried = True
-        params["tool_choice"] = {"type": "none"}
-        messages.append({"role": "user", "content": "The output failed validation:\n" + "\n".join(errors[:20]) + "\nReturn the corrected JSON."})
+        no_tools = True
+        messages.append({"role": "user", "text": "The output failed validation:\n" + "\n".join(errors[:20]) + "\nReturn the corrected JSON."})
     return {"error": "the review did not finish", "usage": usage}

@@ -2,7 +2,7 @@
 """Entry point for the ai-review workflow: `review.py prepare|agent|decide`.
 
 The three steps share files in $AI_REVIEW_WORK. Only `prepare` and
-`decide` see the GitHub token, and only `agent` sees the model API key.
+`decide` see the GitHub token, and only `agent` calls the model endpoint.
 """
 
 import json
@@ -62,7 +62,13 @@ def agent():
 
     with open(_work("input.json")) as f:
         inp = json.load(f)
-    result = a.review(_load("config.json"), _load("schema.json"), _load("prompt.md"), BASE_DIR, _work("tree"), inp)
+    try:
+        model = a.client(os.environ)
+    except ValueError as err:
+        usage = {"uncached": 0, "cache_write": 0, "cache_read": 0, "output": 0}
+        result = {"error": f"bad model endpoint settings: {err}", "usage": usage}
+    else:
+        result = a.review(_load("config.json"), _load("schema.json"), _load("prompt.md"), BASE_DIR, _work("tree"), inp, model)
     with open(_work("result.json"), "w") as f:
         json.dump(result, f)
     u = result["usage"]

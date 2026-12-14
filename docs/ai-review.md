@@ -68,7 +68,19 @@ author you don't know in full, whatever its risk label says.
 
 ## Setup
 
-- The repository secret `ANTHROPIC_API_KEY` holds the model API key.
+- Four repository variables select the model endpoint:
+  - `AI_REVIEW_URL` is the base URL of the endpoint, such as
+    `https://inference.example.com`.
+  - `AI_REVIEW_API` is the route style. `anthropic` sends requests to
+    `/v1/messages`, and `openai` sends requests to
+    `/v1/chat/completions`.
+  - `AI_REVIEW_MODEL` is the model name that the agent step sends in
+    each request.
+  - `AI_REVIEW_AUDIENCE` is the audience of the GitHub OIDC token that
+    the agent step presents to the endpoint.
+- The endpoint accepts a GitHub Actions OIDC token as a bearer token.
+  The endpoint checks that the token has the configured audience and
+  comes from this repository.
 - The repository variable `AI_REVIEW_PHASE` turns the workflow on.
   Without the variable, the workflow does nothing.
   - `shadow` writes nothing to the pull request. The job summary of each
@@ -81,8 +93,8 @@ author you don't know in full, whatever its risk label says.
   organization. The team needs write access to the repository, because
   GitHub requests a review only from a team that has access.
 
-`.github/ai-review/config.json` pins the model, the effort, the round
-cap and the size limits. The workflow always reads the prompt, the
+`.github/ai-review/config.json` pins the token and turn limits, the
+round cap and the size limits. The workflow always reads the prompt, the
 schema, the config and the risk floor from the base branch, so a change
 to any of them takes effect only after it merges.
 
@@ -94,9 +106,9 @@ out only the reviewer's own files from the base branch. It never builds
 or runs anything from the pull request.
 
 The job runs three steps in order. The steps pass files to each other
-through a work directory on the runner. Only one secret reaches each
-step. The GitHub token can read the code and write to issues and pull
-requests. The token has no write access to the code, so it can't push
+through a work directory on the runner. The GitHub token reaches only
+the prepare and decide steps. The GitHub token can read the code and
+write to issues and pull requests. The token has no write access to the code, so it can't push
 or merge.
 
 ### Step 1: prepare
@@ -115,17 +127,20 @@ plan and the model's input to the work directory.
 
 ### Step 2: agent
 
-The agent step runs only for a review. It holds the model API key and
-no GitHub token. Before the agent step, a separate workflow step
-installs the `anthropic` package from hash-pinned requirements, with no
-secret in its environment. The agent step then sends the input to the
-model.
+The agent step runs only for a review. It holds no GitHub token and
+uses only the Python standard library. The agent step asks GitHub for
+an OIDC token with the audience in `AI_REVIEW_AUDIENCE`, and then sends
+the input to the model endpoint with that token. The OIDC token expires
+after a few minutes. The agent step fetches the token just before its
+first model request. When the endpoint answers 401, the agent step
+fetches a new token and sends the request again.
 
 The model reads the extracted files through three tools: `read_file`,
 `grep` and `list_dir`. Each tool refuses a path outside the directory
-and refuses symlinks. The model returns JSON that matches
-`.github/ai-review/schema.json`, and the agent step writes that JSON to
-the work directory.
+and refuses symlinks. The system prompt includes
+`.github/ai-review/schema.json`, and the model returns JSON that matches
+the schema. The agent step validates the JSON, asks the model once to
+correct invalid JSON, and writes the JSON to the work directory.
 
 ### Step 3: decide
 
