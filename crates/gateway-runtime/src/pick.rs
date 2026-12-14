@@ -12,7 +12,6 @@ use std::time::Duration;
 
 use gateway_state::{FleetView, PickSettings, Store, TenantLabels};
 use kinference_policy::provider_health::ProviderHealthStore;
-use kinference_router::body_store::BodyLimits;
 use kinference_router::metrics::{MetricsConfig, TenantLabels as RouterTenantLabels};
 use kinference_router::service::{KinferenceService, PolicyHandles, RouterConfig};
 use kinference_router::tokenizer::TokenizeConfig;
@@ -58,10 +57,6 @@ impl Picks {
         self.buffered.load(Ordering::Relaxed)
     }
 }
-
-/// The router's body store holds nothing in this process, so its timers
-/// only need a value.
-const UNUSED_BODY_TTL: Duration = Duration::from_secs(60);
 
 /// Start the router at the first pick settings, and put it into `shared`.
 /// The router's sweeps stop at `drain`.
@@ -140,12 +135,6 @@ fn start(
                 TenantLabels::All => RouterTenantLabels::All,
                 TenantLabels::Allow(tenants) => RouterTenantLabels::Allow(tenants.clone()),
             },
-        },
-        bodies: BodyLimits {
-            max_total_bytes: settings.body_max_total_bytes,
-            max_request_bytes: settings.body_max_request_bytes,
-            ttl: UNUSED_BODY_TTL,
-            idle_timeout: UNUSED_BODY_TTL,
         },
         observation_ttl: Duration::from_secs(settings.observation_ttl_secs),
     };

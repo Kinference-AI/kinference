@@ -239,11 +239,6 @@ impl ServiceBuilder {
         let svc = KinferenceService::new(
             Scoring::new(pool_registry, models, scrape),
             tokenizer,
-            crate::body_store::Bodies::new(
-                Arc::new(crate::body_store::BodyStore::new(1 << 20, 1 << 20, ttl)),
-                ttl,
-                prom.clone(),
-            ),
             crate::observations::Observations::new(
                 ttl,
                 Arc::new(kinference_policy::provider_health::ProviderHealthStore::new()),

@@ -1,5 +1,5 @@
-//! `KinferenceService`: the scoring and pick state behind the gRPC handlers in
-//! `crate::grpc`.
+//! `KinferenceService`: the scoring and pick state behind the calls in
+//! `calls`.
 //!
 //! This module owns the service struct and the value types passed through
 //! it. Scoring (the pools, the model index, the scrape reads) is the
@@ -15,7 +15,6 @@ use dynamo_kv_router::indexer::KvIndexerInterface;
 use dynamo_kv_router::protocols::{BlockHashOptions, compute_block_hash_for_seq};
 use kinference_policy::{AUTO_MODEL, ApiCall};
 
-use crate::body_store::{self, Bodies, BodyLimits};
 use crate::error::Error;
 use crate::metrics::{MetricsConfig, RouterMetrics};
 use crate::observations::{Observations, Qos, RequestMeta};
@@ -65,7 +64,7 @@ pub(crate) enum Degraded {
 }
 
 impl Degraded {
-    /// Metric label and the operator-facing wording in `PickResponse.reason`.
+    /// The metric label, and the reason in [`PickResult::Worker`].
     pub(crate) fn as_label(self) -> &'static str {
         match self {
             Self::Tokenize => "tokenize",
@@ -338,14 +337,12 @@ pub struct KinferenceService {
     pub(crate) scoring: Arc<Scoring>,
     /// The tokenizer. The mode and render URL are per pool, on the request.
     pub(crate) tokenizer: Arc<dyn tokenizer::Tokenizer>,
-    /// Buffered request bodies for the `PushBody` → `Pick` → `PullBody` flow.
-    pub(crate) bodies: Bodies,
     /// What each pick leaves behind until the caller reports.
     pub(crate) observations: Observations,
     /// CRD-sourced routing policy, when `policy.enabled = true`. When `None`,
     /// a request naming an `InferencePool` falls back to model-based routing.
     pub(crate) policy: Option<Arc<PolicyStore>>,
-    /// The metrics kinference publishes on its own `/metrics`.
+    /// The router's metric families.
     pub(crate) prom: Arc<RouterMetrics>,
     /// Unknown `InferencePool`s that requests have named, so each logs once.
     unknown_pools: WarnOnce<String>,
@@ -360,25 +357,23 @@ pub struct PolicyHandles {
     pub provider_health: Arc<ProviderHealthStore>,
 }
 
-/// The router's settings, resolved by the server from its config.
+/// The router's settings, which the caller builds from the pick settings.
 pub struct RouterConfig {
     pub tokenize: TokenizeConfig,
     pub metrics: MetricsConfig,
-    pub bodies: BodyLimits,
     /// How long a pick's bookkeeping waits for the caller's report. Must
     /// exceed the worst-case full response time, since a non-streaming
     /// caller only reports at completion.
     pub observation_ttl: Duration,
 }
 
-/// How often the body and observation sweeps run.
+/// How often the observation sweep runs.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
 
 impl KinferenceService {
     pub(crate) fn new(
         scoring: Scoring,
         tokenizer: Arc<dyn tokenizer::Tokenizer>,
-        bodies: Bodies,
         observations: Observations,
         policy: Option<Arc<PolicyStore>>,
         prom: Arc<RouterMetrics>,
@@ -386,7 +381,6 @@ impl KinferenceService {
         Self {
             scoring: Arc::new(scoring),
             tokenizer,
-            bodies,
             observations,
             policy,
             prom,
@@ -395,7 +389,7 @@ impl KinferenceService {
     }
 
     /// Build the service and start what runs beside it: the tokenizer
-    /// warm-up and the body and observation sweeps, all until `cancel`.
+    /// warm-up and the observation sweep, both until `cancel`.
     /// Registers the router's metric families in `registry`. Call it before
     /// the fleet starts, so the warm-up sees every model claim.
     pub fn start(
@@ -406,9 +400,6 @@ impl KinferenceService {
         cancel: CancellationToken,
     ) -> Result<Arc<Self>, Error> {
         let prom = Arc::new(RouterMetrics::new(registry, &config.metrics));
-        let limits = config.bodies;
-        let store =
-            body_store::shared(limits.max_total_bytes, limits.max_request_bytes, limits.ttl);
         let tokenizer = tokenizer::build(
             &config.tokenize,
             fleet.scrape.clone(),
@@ -420,31 +411,12 @@ impl KinferenceService {
         let service = Arc::new(Self::new(
             Scoring::new(fleet.pools, fleet.models, fleet.scrape),
             tokenizer,
-            Bodies::new(store, limits.idle_timeout, prom.clone()),
             Observations::new(config.observation_ttl, policy.provider_health, prom.clone()),
             policy.store,
             prom,
         ));
-        service.clone().spawn_body_sweep(cancel.clone());
         service.clone().spawn_observation_sweep(cancel);
         Ok(service)
-    }
-
-    /// Reclaim buffered bodies past their TTL and refresh the occupancy
-    /// gauges. Separate from the observation sweep since the TTLs differ
-    /// greatly; it guarantees release, `Abort` only shortens the window.
-    fn spawn_body_sweep(self: Arc<Self>, cancel: CancellationToken) {
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(SWEEP_INTERVAL);
-            loop {
-                tokio::select! {
-                    _ = cancel.cancelled() => break,
-                    _ = interval.tick() => {
-                        self.bodies.sweep();
-                    }
-                }
-            }
-        });
     }
 
     /// Evict pending observations past their TTL, which releases each
@@ -479,9 +451,7 @@ impl KinferenceService {
 
     /// Mint a fresh `response_id` for a new pick.
     ///
-    /// Random, so a peer can't guess another caller's id and `PullBody` its
-    /// body, and never 0, which means "no id" on the wire. Collisions are
-    /// negligible at 64 bits.
+    /// Random and never 0. Collisions are negligible at 64 bits.
     pub(crate) fn mint_response_id(&self) -> u64 {
         loop {
             let mut buf = [0u8; 8];
@@ -630,18 +600,6 @@ pub(crate) enum Input {
     Messages(Arc<Vec<serde_json::Value>>),
     #[allow(dead_code)]
     Tokens(Vec<u32>),
-}
-
-/// The proto `ApiCall` value as an [`ApiCall`]. `Err` for a value that is
-/// not in the proto enum.
-pub(crate) fn api_call_from_proto(value: i32) -> Result<ApiCall, Error> {
-    use crate::proto::ApiCall as Wire;
-    match Wire::try_from(value) {
-        Ok(Wire::ChatCompletions) => Ok(ApiCall::ChatCompletions),
-        Ok(Wire::Messages) => Ok(ApiCall::Messages),
-        Ok(Wire::MessagesCountTokens) => Ok(ApiCall::MessagesCountTokens),
-        Err(_) => Err(Error::UnknownApiCall(value)),
-    }
 }
 
 /// A request body as the engine will receive it, and the model that it
@@ -819,11 +777,10 @@ pub(crate) enum PickAndRecordOutcome {
     Ok {
         endpoint: String,
         response_id: u64,
-        /// Rewritten request body, or empty when unchanged, in which case
-        /// `grpc::pick` reuses the pushed body. See [`crate::pick_body`].
+        /// Rewritten request body, or empty when unchanged. See
+        /// [`crate::pick_body`].
         body: Vec<u8>,
-        /// The model this request resolved to (post-`auto`). Surfaced as
-        /// `PickResponse.requested_model`.
+        /// The model this request resolved to (post-`auto`).
         model: String,
     },
     /// The prefix-cache signal was unavailable, so the pick was made on load

@@ -52,22 +52,17 @@ pub enum PickResult {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbortKind {
-    Unspecified,
     /// The caller never sent the request to the destination.
     NotDispatched,
-    PullFailed,
+    /// The caller could not resolve the provider's backend.
     BackendUnresolved,
-    BackendUnauthorized,
 }
 
 impl AbortKind {
     pub(crate) fn as_label(self) -> &'static str {
         match self {
-            Self::Unspecified => "unspecified",
             Self::NotDispatched => "not_dispatched",
-            Self::PullFailed => "pull_failed",
             Self::BackendUnresolved => "backend_unresolved",
-            Self::BackendUnauthorized => "backend_unauthorized",
         }
     }
 
@@ -75,8 +70,7 @@ impl AbortKind {
     fn provider_failure(self) -> Option<FailureKind> {
         match self {
             Self::BackendUnresolved => Some(FailureKind::Unresolved),
-            Self::BackendUnauthorized => Some(FailureKind::Unauthorized),
-            Self::Unspecified | Self::NotDispatched | Self::PullFailed => None,
+            Self::NotDispatched => None,
         }
     }
 }
@@ -199,7 +193,7 @@ impl KinferenceService {
                 .record_provider_first_token(response_id, ttft_ms, status);
         let known = if upstream_status == 0 {
             tracing::debug!(response_id, "no upstream response; releasing the pick");
-            self.abort_request(response_id).0
+            self.abort_request(response_id)
         } else {
             self.observations.finalize(response_id, ttft_ms, status)
         };
@@ -222,16 +216,18 @@ impl KinferenceService {
             self.observations
                 .record_provider_abort(response_id, kind, reason.detail);
         }
-        let (released, bytes_released) = self.abort_request(response_id);
+        let released = self.abort_request(response_id);
         self.prom.record_body_aborted(reason.kind.as_label());
         tracing::debug!(
             response_id,
             reason = reason.kind.as_label(),
             detail = %reason.detail,
             released,
-            bytes_released,
             "request aborted"
         );
         released
     }
 }
+
+#[cfg(test)]
+mod tests;

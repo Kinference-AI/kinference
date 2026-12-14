@@ -95,9 +95,9 @@ config:
   # Raise above the worst-case non-streaming response time.
   # observation_ttl_secs: 600
 
-  # Body buffer defaults. Keep the total under the memory limit; raise both
-  # together if kinference_body_rejected_total climbs.
-  # body_max_total_kb: 262144         # 256 MiB server-wide (KB = 1024 bytes)
+  # Caps on the request bodies that gatewayd buffers for the pick. Keep
+  # the total under gatewayd's memory limit.
+  # body_max_total_kb: 262144         # 256 MiB per gatewayd (KB = 1024 bytes)
   # body_max_request_kb: 8192         # 8 MiB per request
 
   # tenant_labels: all is unbounded (about 91 series per model, qos and

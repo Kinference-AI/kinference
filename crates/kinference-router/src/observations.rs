@@ -1,8 +1,8 @@
 //! What a pick leaves behind, kept until the caller reports.
 //!
-//! `Pick()` stashes a `PendingObservation` keyed by the server-minted
-//! `request_id`. When the caller reports the observed TTFT via
-//! `ReportFirstToken()`, `Observations::finalize` takes it back, logs the
+//! A pick stashes a `PendingObservation` keyed by the minted
+//! `request_id`. When the caller reports the observed TTFT through
+//! `first_token`, `Observations::finalize` takes it back, logs the
 //! predicted-versus-observed event and releases the pick's inflight state;
 //! `abort` releases without an event, and `sweep_expired` is the backstop
 //! for callers that never report.
@@ -18,11 +18,11 @@ use crate::picker::WorkerScore;
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig};
 use kinference_policy::ApiCall;
 
-/// Quality-of-service class for a request, mapped from the proto
-/// `PickRequest.QosClass`. Used as the `qos` label on `/metrics` series.
+/// Quality-of-service class for a request. Used as the `qos` label on
+/// `/metrics` series.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Qos {
-    /// Latency-sensitive / interactive (the proto zero value / default).
+    /// Latency-sensitive / interactive.
     Interactive,
     /// Throughput-oriented; tolerant of higher TTFT.
     Batch,
@@ -30,23 +30,13 @@ pub enum Qos {
     Deferrable,
     /// The class could not be determined, so none is asserted.
     ///
-    /// Only on the terminal-report path, when `report_final_token` gets a
-    /// `response_id` it never issued or whose labels expired. Never from
-    /// [`Qos::from_proto`], since policy matches on QoS at pick time.
+    /// Only on the terminal-report path, when `final_token` gets a
+    /// `response_id` that no pick issued or whose labels expired. Never at
+    /// pick time, since policy matches on QoS there.
     Unknown,
 }
 
 impl Qos {
-    /// Map the proto `QosClass` i32 (INTERACTIVE=0, BATCH=1, DEFERRABLE=2).
-    /// Unknown values fall back to `Interactive` (the proto zero value).
-    pub(crate) fn from_proto(v: i32) -> Self {
-        match v {
-            1 => Qos::Batch,
-            2 => Qos::Deferrable,
-            _ => Qos::Interactive,
-        }
-    }
-
     /// Stable lowercase value for the Prometheus `qos=…` label.
     pub(crate) fn as_label(self) -> &'static str {
         match self {
@@ -92,7 +82,7 @@ impl std::fmt::Debug for InflightHandles {
 }
 
 /// Everything needed to log a per-request observation event when the
-/// corresponding `ReportFirstToken()` arrives.
+/// corresponding `first_token` arrives.
 ///
 /// Built by `KinferenceService::pick_and_record` at the end of the pick
 /// critical section; consumed by [`Observations::finalize`].
@@ -159,7 +149,7 @@ pub struct PendingObservation {
     /// releases state.
     pub streaming: bool,
     /// QoS class from the Pick request. The `qos` label on the TTFT
-    /// histogram, recorded from this record at `ReportFirstToken`.
+    /// histogram, recorded from this record at `first_token`.
     pub qos: Qos,
     /// Tenant from the Pick request, raw: the `tenant` label on the TTFT
     /// histogram. Carried here rather than read from `RequestLabels`, whose
@@ -225,15 +215,15 @@ impl PendingObservations {
     }
 }
 
-/// Per-request metric labels needed at `ReportFinalToken`. The
-/// `PendingObservation` is consumed earlier, at `ReportFirstToken`, so this
-/// side map survives until `ReportFinalToken` or the TTL sweep. Nothing
+/// Per-request metric labels needed at `final_token`. The
+/// `PendingObservation` is consumed earlier, at `first_token`, so this
+/// side map survives until `final_token` or the TTL sweep. Nothing
 /// inflight is tied to it, so eviction is a plain drop.
 #[derive(Debug, Clone)]
 pub struct RequestMeta {
     pub model: String,
     pub qos: Qos,
-    /// Tenant from the `Pick` request, raw; `crate::metrics` applies the
+    /// Tenant from the pick's arguments, raw; `crate::metrics` applies the
     /// allowlist. Empty buckets under the default label.
     pub tenant: String,
     /// Whether the request asked for a streaming response.
@@ -246,8 +236,8 @@ pub struct RequestMeta {
     ///
     /// Here rather than in `PendingObservation`, which is built from
     /// per-endpoint scoring state a provider doesn't have, and because this
-    /// map lives until the last report: `ReportFinalToken`, or
-    /// `ReportFirstToken` for a token-count pick.
+    /// map lives until the last report: `final_token`, or
+    /// `first_token` for a token-count pick.
     pub provider: Option<kinference_policy::engine::ObjectKey>,
     pub api_call: ApiCall,
 }
@@ -288,8 +278,8 @@ impl RequestLabels {
 
     /// What a provider pick's feedback needs, without consuming the entry.
     ///
-    /// A peek rather than a take, since provider feedback (`ReportFirstToken`,
-    /// `Abort`) may arrive before the terminal report that clears this. One
+    /// A peek rather than a take, since provider feedback (`first_token`,
+    /// `abort`) may arrive before the terminal report that clears this. One
     /// lookup, so all fields come from the same map state.
     pub fn provider_pick_for(&self, response_id: u64) -> Option<ProviderPickLabels> {
         self.by_id.get(&response_id).and_then(|m| {
@@ -303,7 +293,7 @@ impl RequestLabels {
     }
 
     /// Drop every entry older than `ttl`. Backstop for requests that never
-    /// reach `ReportFinalToken`; nothing is tied to these so they're dropped
+    /// reach `final_token`; nothing is tied to these so they're dropped
     /// silently. Returns the number dropped.
     pub fn take_expired(&self) -> usize {
         let cutoff = Instant::now() - self.ttl;
@@ -316,15 +306,15 @@ impl RequestLabels {
 /// The service's part for what a pick leaves behind: the pending stash, the
 /// request labels, and what callers report about providers.
 ///
-/// kinference never talks to a provider; the caller does, and reports back
-/// over the feedback RPCs. `record_provider_pick` writes the labels the
-/// report handlers read back.
+/// The router never talks to a provider; the caller does, and reports back
+/// through `first_token` and `abort`. `record_provider_pick` writes the
+/// labels that those calls read back.
 pub(crate) struct Observations {
     /// Inserted by `pick_and_record`, consumed by [`Self::finalize`] or
     /// [`Self::abort`], and TTL-swept.
     pub(crate) pending: PendingObservations,
     /// Per-request metric labels (model + qos), keyed by `response_id`.
-    /// Inserted at pick; taken at `ReportFinalToken` to label the token and
+    /// Inserted at pick; taken at `final_token` to label the token and
     /// ITL metrics, when the `PendingObservation` is already gone. TTL-swept.
     pub(crate) labels: RequestLabels,
     /// What the caller has reported back about off-cluster destinations.
@@ -400,7 +390,7 @@ impl Observations {
         let Some(labels) = self.labels.provider_pick_for(response_id) else {
             return false;
         };
-        // No `ReportFinalToken` follows a token-count response.
+        // No `final_token` follows a token-count response.
         if labels.api_call == ApiCall::MessagesCountTokens {
             self.labels.take(response_id);
         }
@@ -436,7 +426,7 @@ impl Observations {
         true
     }
 
-    /// Fold an `Abort` that reports a provider failure into that provider's
+    /// Fold an `abort` that reports a provider failure into that provider's
     /// health, when the pick went off-cluster. The caller maps the wire
     /// reason to `kind` and skips the reasons that are not provider failures.
     pub(crate) fn record_provider_abort(
@@ -530,7 +520,7 @@ impl Observations {
     }
 
     /// Close an observation: release the pick's inflight state and, for a
-    /// streaming request, log the observation event. Called from `ReportFirstToken()`
+    /// streaming request, log the observation event. Called from `first_token`
     /// with the caller's observed TTFT.
     ///
     /// Returns `false`, changing nothing, when `request_id` is unknown (swept,
@@ -587,14 +577,14 @@ impl Observations {
         for record in &evicted {
             release_inflight_state(record);
         }
-        // Request labels whose ReportFinalToken never arrived.
+        // Request labels whose `final_token` never arrived.
         self.labels.take_expired();
         evicted.len()
     }
 }
 
-/// What `ReportFinalToken` carries: the served model, the token counts and
-/// the inter-token-latency buckets, free of the proto.
+/// What `final_token` takes: the served model, the token counts and the
+/// inter-token-latency buckets.
 pub struct FinalTokenReport {
     pub model: String,
     pub prompt_tokens: u32,

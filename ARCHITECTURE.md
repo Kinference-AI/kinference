@@ -77,12 +77,14 @@ any move. To follow one request step by step, read
   settings and a struct of shared handles.
 - `KinferenceService::start`. The router. `gateway-runtime` builds it once
   in gatewayd's process, when the first pick settings arrive.
-- `router::grpc`, the `Picker` handlers. `lifecycle::pick_and_record` is
-  the pick itself, in five typed steps.
+- `KinferenceService::pick`, `first_token`, `final_token` and `abort`, in
+  the router's `service::calls`. The calls of one request, which
+  `gateway-runtime` makes. `lifecycle::pick_and_record` is the pick itself,
+  in five typed steps.
 - `crates/kinfctl/src/main.rs`, the CLI. It reads manifests and runs the
   policy crate's checks without a cluster.
-- `crates/kinference-router/proto/kinference.proto`, the wire contract.
-  Its header documents the steps of each request and the error model.
+- `crates/gateway-cp-proto/proto/gateway/controlplane/v1/config_stream.proto`,
+  the wire contract between Kinference and gatewayd.
 
 ## Code map
 
@@ -136,14 +138,14 @@ supplies discovery as a task, through a factory.
 
 ### `kinference-router`, in `crates/kinference-router`
 
-The request path. The gRPC glue, the body store that holds bodies between
-push and pull, the tokenizer, scoring, the policy driver, the picker, the
-pick lifecycle and the observations that a pick leaves behind.
+The request path, which gatewayd runs in its own process. The calls of one
+request, the tokenizer, scoring, the policy driver, the picker, the pick
+lifecycle and the observations that a pick leaves behind.
 
 **Invariants.** The picker is pure: it takes inputs that the router has
-already fetched and returns a ranking. `grpc` maps proto types to service
-calls and holds no logic. Only `commit` writes state, and only under the
-pool's pick lock. Policy ranking holds no pool lock.
+already fetched and returns a ranking. Only `commit` writes state, and only
+under the pool's pick lock. Policy ranking holds no pool lock. The crate
+does not depend on `tonic`.
 
 ### `kinference-controller`, in `crates/kinference-controller`
 
@@ -264,7 +266,8 @@ the pool registry and writes the store of load samples.
 - `gateway-state` and `gateway-cp-client` import `kinference-fleet-state`
   and `kinference-policy`. `gatewayd` imports `kinference-fleet-state`.
   `gateway-runtime` imports the router and `kinference-policy`.
-- The server crate imports all of the above.
+- The server crate imports all of the above. It imports the router only
+  for the policy API.
 
 `kube`, `reqwest`, `tonic`, `axum` and `zmq` stay at the edges. Decision
 logic takes data and returns data.
@@ -334,8 +337,9 @@ cluster and sends one request through gatewayd.
 - A new signal for scoring. Collect it in the fleet, in `scrape` or
   `ingest`. Store it in `kinference-fleet-state`, in the worker registry or
   in `samples`. Read it in the router's scoring. The picker stays pure.
-- A new RPC or proto field. Add it to the proto; then `router::grpc` maps
-  it to a service call. No logic in `grpc`.
+- A new message or field of the config stream. Add it to
+  `config_stream.proto`. `kinference-configstream` fills it, and
+  `gateway-cp-client` converts it into the types of the store.
 - A new metric. Add it to the metrics struct of the crate where the event
   happens, through the helpers in `fleet_state::metrics`. Record it there.
 - A new config setting. Add it to the config struct of the subsystem that
