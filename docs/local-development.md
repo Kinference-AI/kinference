@@ -171,19 +171,19 @@ just lint
 
 ## Read the observations
 
-For each streaming request, Kinference logs one event with the predicted
+For each streaming request, gatewayd logs one event with the predicted
 and observed time to first token. The event goes to the
 `kinference::observation` target at debug level, so it is off by default.
 Each event names its worker set and profile, and it includes the profile's
 predictor and picker settings. These events are the input for refitting a
 profile's predictor coefficients. Turn them on with JSON logs, because the
 text format does not quote its fields reliably. Helm splits `--set` values
-on commas, so the commas inside `logLevel` need a backslash:
+on commas, so the comma inside `gatewayd.logLevel` needs a backslash:
 
 ```sh
 helm upgrade kinference charts/kinference --reset-then-reuse-values \
-  --set logFormat=json \
-  --set logLevel='kinference=info\,kinference::observation=debug\,dynamo_kv_router::indexer::radix_tree=error\,dynamo_kv_router=warn'
+  --set gatewayd.logFormat=json \
+  --set gatewayd.logLevel='info\,kinference::observation=debug'
 ```
 
 The events go wherever the cluster's log pipeline sends the pod's output.
@@ -192,7 +192,7 @@ sample of the traffic rather than a complete record. To read the events
 from the current pod and write them to a file:
 
 ```sh
-kubectl logs deploy/kinference \
+kubectl logs deploy/kinference-gatewayd \
   | jq -cR 'fromjson? | select(.target == "kinference::observation")' \
   > observations.jsonl
 ```
