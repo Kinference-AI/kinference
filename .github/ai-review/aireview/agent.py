@@ -45,19 +45,14 @@ def user_message(inp):
     return "\n\n".join(parts)
 
 
-def _system(base_dir, prompt):
-    blocks = [prompt]
+def _system(base_dir, prompt, schema):
+    blocks = [prompt, f"# Output schema\n\n```json\n{json.dumps(schema, indent=1)}\n```"]
     for name in ("AGENTS.md", "docs/prose.md"):
         path = os.path.join(base_dir, name)
         if os.path.exists(path):
             with open(path) as f:
                 blocks.append(f"# {name} from the base branch\n\n{f.read()}")
     return [{"type": "text", "text": "\n\n".join(blocks)}]
-
-
-def _final_json(response):
-    text = "".join(b.text for b in response.content if b.type == "text")
-    return json.loads(text)
 
 
 def review(config, schema, prompt, base_dir, tree, inp):
@@ -69,7 +64,7 @@ def review(config, schema, prompt, base_dir, tree, inp):
     params = dict(
         model=config["model"],
         max_tokens=config["max_tokens"],
-        system=_system(base_dir, prompt),
+        system=_system(base_dir, prompt, schema),
         tools=DEFINITIONS,
         output_config={"effort": config["effort"], "format": {"type": "json_schema", "schema": schema}},
         cache_control={"type": "ephemeral"},
@@ -114,7 +109,7 @@ def review(config, schema, prompt, base_dir, tree, inp):
             continue
 
         try:
-            output = _final_json(response)
+            output = jsonschema.extract("".join(b.text for b in response.content if b.type == "text"))
             errors = jsonschema.validate(output, schema)
         except ValueError as err:
             errors = [f"not JSON: {err}"]
