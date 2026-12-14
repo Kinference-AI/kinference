@@ -17,8 +17,7 @@ use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMod
 use kinference_policy::crd::ApiFormat;
 use kinference_policy::gateway_backends::GatewayBackendIndex;
 use kinference_policy::resolve::{
-    POLICY_GROUP, PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider,
-    ResolvedWorkerSet,
+    PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
 };
 use kinference_policy::secrets::SecretIndex;
 use kinference_policy::{PoolId, PoolKey};
@@ -28,8 +27,6 @@ use crate::error::Error;
 use crate::snapshot::{GatewayId, Snapshot, parse_gateway_id, split_namespaced, worker_set_key};
 use dialable::{credential, dialable};
 
-/// The kind of the origin of each backend reference of a route.
-const POOL_KIND: &str = "InferencePool";
 /// The API calls that the picker supports.
 const API_PATHS: [&str; 3] = [
     "/v1/chat/completions",
@@ -575,9 +572,9 @@ fn backend(ws: &ResolvedWorkerSet, fleet: &Fleet) -> pb::BackendUpsert {
 }
 
 /// The route of one listener: the listener's hostname on each API path, the
-/// reference to `pool`, and every destination of `pool` with the pool as its
-/// origin. A provider is listed whether or not its backend travels, and
-/// gatewayd fails a pick of a provider without one.
+/// reference to `pool`, and every destination of `pool`. A provider is
+/// listed whether or not its backend travels, and gatewayd fails a pick of
+/// a provider without one.
 fn route(bind: &str, l: &ListenerEntry, pool: &ResolvedPool) -> pb::HttpRouteUpsert {
     let matches = API_PATHS
         .iter()
@@ -599,16 +596,7 @@ fn route(bind: &str, l: &ListenerEntry, pool: &ResolvedPool) -> pb::HttpRouteUps
         .collect();
     let backend_refs = names
         .into_iter()
-        .map(|name| pb::BackendRef {
-            name,
-            weight: 1,
-            origin: Some(pb::BackendOrigin {
-                group: POLICY_GROUP.to_string(),
-                kind: POOL_KIND.to_string(),
-                namespace: pool.namespace.clone(),
-                name: pool.name.clone(),
-            }),
-        })
+        .map(|name| pb::BackendRef { name, weight: 1 })
         .collect();
     pb::HttpRouteUpsert {
         key: Some(pb::RouteKey {
@@ -809,24 +797,16 @@ mod tests {
                 ("llm.example.com", true, exact, "/v1/messages/count_tokens"),
             ],
         );
-        let origin = pb::BackendOrigin {
-            group: "kinference.buoyant.io".to_string(),
-            kind: "InferencePool".to_string(),
-            namespace: "prod".to_string(),
-            name: "chat".to_string(),
-        };
         assert_eq!(
             route.backend_refs,
             [
                 pb::BackendRef {
                     name: "workerset/prod/a".to_string(),
                     weight: 1,
-                    origin: Some(origin.clone()),
                 },
                 pb::BackendRef {
                     name: "workerset/prod/b".to_string(),
                     weight: 1,
-                    origin: Some(origin),
                 },
             ],
         );
@@ -1329,24 +1309,16 @@ mod tests {
         assert_eq!(snapshot.backends.len(), 2);
 
         let route = snapshot.routes.values().next().unwrap();
-        let origin = Some(pb::BackendOrigin {
-            group: "kinference.buoyant.io".to_string(),
-            kind: "InferencePool".to_string(),
-            namespace: "prod".to_string(),
-            name: "chat".to_string(),
-        });
         assert_eq!(
             route.backend_refs,
             [
                 pb::BackendRef {
                     name: "prod/openai".to_string(),
                     weight: 1,
-                    origin: origin.clone(),
                 },
                 pb::BackendRef {
                     name: "workerset/prod/a".to_string(),
                     weight: 1,
-                    origin,
                 },
             ],
         );
