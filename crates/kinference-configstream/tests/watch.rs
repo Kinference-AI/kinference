@@ -76,7 +76,7 @@ async fn hello_gets_an_empty_sync_and_cancel_ends_the_stream() {
 }
 
 /// The first sync holds the bind and the listener of a configured listener,
-/// and the gateway's selector extension.
+/// and no extension.
 #[tokio::test]
 async fn hello_gets_the_bind_and_the_listener_of_the_config() {
     let cfg: GatewayConfig = serde_json::from_value(serde_json::json!({
@@ -131,7 +131,6 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
     assert!(first.removes.is_empty(), "{:?}", first.removes);
     let mut binds = Vec::new();
     let mut listeners = Vec::new();
-    let mut extensions = Vec::new();
     for upsert in first.upserts {
         match upsert.body.expect("body") {
             pb::upsert::Body::Bind(bind) => binds.push((bind.name, bind.port)),
@@ -139,14 +138,9 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
                 let key = l.key.expect("key");
                 listeners.push((key.bind, key.name, l.hostname));
             }
-            pb::upsert::Body::Extension(e) => extensions.push((e.namespace, e.class)),
             other => panic!("unexpected upsert: {other:?}"),
         }
     }
-    assert_eq!(
-        extensions,
-        [("edge".to_string(), "kinference_selector".to_string())],
-    );
     assert_eq!(binds, [("edge/llm:8080".to_string(), 8080)]);
     assert_eq!(
         listeners,

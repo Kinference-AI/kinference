@@ -224,8 +224,8 @@ handles and policy store. `gateway-runtime` holds the router, and with it
 the pending observations, the health of each provider and the tokenizers.
 For a route that references an inference pool, `gateway-runtime` asks
 that router for the destination of each request, and reports the first
-token, the usage or the abort to it. A route without the reference still
-picks through the selector extension.
+token, the usage or the abort to it. Kinference sets the reference on
+every route that it sends.
 `gatewayd` creates the one `prometheus` registry of the Kinference crates
 in its process, and serves the fleet's gauges and the router's families
 on its `/metrics`.
