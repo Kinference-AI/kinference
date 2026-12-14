@@ -38,6 +38,7 @@ async fn the_router_starts_at_the_first_pick_settings() {
             registry: registry.clone(),
             hub_token: None,
         },
+        Arc::default(),
         watch,
     );
 

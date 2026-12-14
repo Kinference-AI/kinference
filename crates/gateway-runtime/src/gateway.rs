@@ -13,7 +13,7 @@ use crate::error::RuntimeError;
 use crate::extension::Registry;
 use crate::lb::{EndpointStateConfig, LoadBalancer, P2cEwma};
 use crate::metrics::Metrics;
-use crate::pick::{self, PickRuntime};
+use crate::pick::{self, PickRuntime, Picks};
 use crate::proxy::extensions::ExtensionCache;
 use crate::proxy::http::HttpClient;
 
@@ -44,6 +44,8 @@ pub struct Gateway {
     /// `None` unless the caller installs one via `with_picks`. `run`
     /// takes it to start the router.
     pub(crate) picks: Option<PickRuntime>,
+    /// The started router, which every bind's request path reads.
+    pub(crate) picked: Arc<Picks>,
 }
 
 /// Everything an accepted connection needs from its bind, bundled so
@@ -59,6 +61,7 @@ pub(crate) struct ProxyCtx {
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) classes: Arc<Registry>,
     pub(crate) extensions: Arc<ExtensionCache>,
+    pub(crate) picks: Arc<Picks>,
 }
 
 impl Gateway {
@@ -79,6 +82,7 @@ impl Gateway {
             classes: Arc::new(Registry::new()),
             extensions: Arc::new(ExtensionCache::default()),
             picks: None,
+            picked: Arc::default(),
         }
     }
 
@@ -127,7 +131,7 @@ impl Gateway {
     /// Returns `RuntimeError` if the event channel closes unexpectedly.
     pub async fn run(mut self, drain: drain::Watch) -> Result<(), RuntimeError> {
         if let Some(picks) = self.picks.take() {
-            pick::spawn(&self.store, picks, drain.clone());
+            pick::spawn(&self.store, picks, Arc::clone(&self.picked), drain.clone());
         }
         let mut rx = self.store.subscribe();
         // One BindSession per active bind: the spawned accept task,
@@ -211,6 +215,7 @@ impl Gateway {
             metrics: Arc::clone(&self.metrics),
             classes: Arc::clone(&self.classes),
             extensions: Arc::clone(&self.extensions),
+            picks: Arc::clone(&self.picked),
         };
         let (bind_signal, bind_drain) = drain::channel();
         // One merged watch per bind: connections fire on process

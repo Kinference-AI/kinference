@@ -222,6 +222,10 @@ names.
 process when the first pick settings arrive, with the store's fleet
 handles and policy store. `gateway-runtime` holds the router, and with it
 the pending observations, the health of each provider and the tokenizers.
+For a route that references an inference pool, `gateway-runtime` asks
+that router for the destination of each request, and reports the first
+token, the usage or the abort to it. A route without the reference still
+picks through the selector extension.
 `gatewayd` creates the one `prometheus` registry of the Kinference crates
 in its process, and serves the fleet's gauges and the router's families
 on its `/metrics`.
@@ -231,7 +235,8 @@ and `gateway-state`. No other Kinference crate depends on a gateway crate.
 `gateway-state`, `gateway-cp-client` and `gatewayd` depend on
 `kinference-fleet-state`, and the first two also on `kinference-policy`.
 `gateway-runtime` depends on `kinference-policy` and is the only gateway
-crate that depends on `kinference-router`. No gateway crate depends on the
+crate that depends on `kinference-router`. The tests of `gateway-runtime`
+also use the fixtures of `kinference-fleet-state`. No gateway crate depends on the
 fleet, the controller or the config stream. No gateway crate
 names `kube` in its manifest or calls it. `gateway-state` builds `kube`
 only because the CRD types of `kinference-policy` derive from it. A

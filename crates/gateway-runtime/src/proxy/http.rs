@@ -52,6 +52,7 @@ use crate::proxy::body::{BoxError, HeldBody, UpstreamBody, apply_body_source};
 use crate::proxy::gate;
 use crate::proxy::oauth2::{TokenCaches, TokenFailure};
 use crate::proxy::originate::{TlsClient, TlsClients};
+use crate::proxy::pick;
 use crate::proxy::tap;
 
 /// Response body handed back to hyper. `Unsync` because the response
@@ -363,6 +364,29 @@ async fn serve_request_inner(
         );
     };
 
+    // A route with a pool reference picks in this process. The pick is
+    // the route's last instance, so the route's filters see the request
+    // first.
+    if let Some(pool) = &resolved.route.inference_pool {
+        match pick::instance(ctx, pool) {
+            Ok(instance) => extensions.push(instance),
+            Err(unavailable) => {
+                let (status, reason) = match unavailable {
+                    pick::Unavailable::PoolUnresolved => {
+                        (StatusCode::INTERNAL_SERVER_ERROR, Reason::BackendUnresolved)
+                    }
+                    pick::Unavailable::RouterNotStarted => {
+                        (StatusCode::SERVICE_UNAVAILABLE, Reason::NoBackend)
+                    }
+                };
+                return (
+                    synthesize_status(status),
+                    RequestOutcome::short_circuit(listener, route, reason),
+                );
+            }
+        }
+    }
+
     let (mut parts, body) = req.into_parts();
     let phase = run_request_hooks(&mut extensions, &mut parts, &mut cx).await;
     if let Some(early) = phase_response(phase, &mut extensions, &mut cx, listener, route) {
@@ -605,7 +629,8 @@ async fn serve_selected(
     route: &Arc<ActiveHttpRoute>,
     (listener, route_name): (Option<&str>, Option<&str>),
 ) -> (Response<ResponseBody>, RequestOutcome) {
-    let held_body = match settle_body(&mut instances, &parts, body, &mut cx).await {
+    let cap = pick::body_cap(ctx, route);
+    let held_body = match settle_body(&mut instances, &parts, body, &mut cx, cap).await {
         Ok(held) => held,
         Err(halt) => {
             let (resp, outcome) = halt_response(halt, listener, route_name);
@@ -685,12 +710,13 @@ async fn serve_selected(
 /// Settle the request body ahead of selection. Buffer retains it for
 /// the selector; Stream delivered it unretained (the selector
 /// supplies the forwarded body); None never reads it, so the client's
-/// stream stays whole.
+/// stream stays whole. `cap` replaces the drain mode's own body cap.
 async fn settle_body(
     instances: &mut [Instance],
     parts: &http::request::Parts,
     body: Incoming,
     cx: &mut Cx,
+    cap: Option<u64>,
 ) -> Result<HeldBody, gate::Halt> {
     let mode = instances
         .iter()
@@ -702,7 +728,8 @@ async fn settle_body(
         BodyMode::Buffer => gate::DrainMode::RetainForSelection,
         BodyMode::Stream => gate::DrainMode::DeliverOnly,
     };
-    match gate::run(instances, parts, body, cx, drain_mode).await {
+    let cap = cap.unwrap_or_else(|| drain_mode.default_cap());
+    match gate::run_capped(instances, parts, body, cx, drain_mode, cap).await {
         gate::GateOutcome::Drained => Ok(match mode {
             BodyMode::Buffer => HeldBody::Buffered(cx.take_request_buffer().unwrap_or_default()),
             _ => HeldBody::Nothing,

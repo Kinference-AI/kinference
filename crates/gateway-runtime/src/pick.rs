@@ -6,7 +6,8 @@
 use std::error::Error as StdError;
 use std::path::PathBuf;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use gateway_state::{FleetView, PickSettings, Store, TenantLabels};
@@ -28,12 +29,43 @@ pub struct PickRuntime {
     pub hub_token: Option<String>,
 }
 
+/// What the request path shares with the task that starts the router.
+#[derive(Default)]
+pub(crate) struct Picks {
+    router: OnceLock<Arc<KinferenceService>>,
+    /// The bytes of the request bodies that routes with a pool reference
+    /// hold right now.
+    buffered: AtomicU64,
+}
+
+impl Picks {
+    /// `None` until the first pick settings arrived and the router started.
+    pub(crate) fn router(&self) -> Option<&Arc<KinferenceService>> {
+        self.router.get()
+    }
+
+    /// Count `bytes` more, and return the new total.
+    pub(crate) fn hold(&self, bytes: u64) -> u64 {
+        self.buffered.fetch_add(bytes, Ordering::Relaxed) + bytes
+    }
+
+    pub(crate) fn release(&self, bytes: u64) {
+        self.buffered.fetch_sub(bytes, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> u64 {
+        self.buffered.load(Ordering::Relaxed)
+    }
+}
+
 /// The router's body store holds nothing in this process, so its timers
 /// only need a value.
 const UNUSED_BODY_TTL: Duration = Duration::from_secs(60);
 
-/// Start the router at the first pick settings, and keep it until `drain`.
-pub(crate) fn spawn(store: &Store, picks: PickRuntime, drain: drain::Watch) {
+/// Start the router at the first pick settings, and put it into `shared`.
+/// The router's sweeps stop at `drain`.
+pub(crate) fn spawn(store: &Store, picks: PickRuntime, shared: Arc<Picks>, drain: drain::Watch) {
     let fleet = store.fleet().clone();
     tokio::spawn(async move {
         let cancel = CancellationToken::new();
@@ -52,16 +84,16 @@ pub(crate) fn spawn(store: &Store, picks: PickRuntime, drain: drain::Watch) {
                 },
             }
         };
-        let _router = match start(&fleet, &picks, &started_with, cancel.clone()) {
+        match start(&fleet, &picks, &started_with, cancel.clone()) {
             Ok(router) => {
                 tracing::info!("router started");
-                Some(router)
+                // This task is the only writer.
+                let _ = shared.router.set(router);
             }
             Err(err) => {
                 tracing::error!(error = &err as &dyn StdError, "router start failed");
-                None
             }
-        };
+        }
 
         let mut warned = false;
         loop {

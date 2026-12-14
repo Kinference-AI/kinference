@@ -9,4 +9,5 @@ pub(crate) mod gate;
 pub(crate) mod http;
 pub(crate) mod oauth2;
 pub(crate) mod originate;
+pub(crate) mod pick;
 pub(crate) mod tap;
