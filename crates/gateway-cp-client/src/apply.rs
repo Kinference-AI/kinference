@@ -258,6 +258,7 @@ mod tests {
                     origin: None,
                 }],
                 filters: vec![],
+                inference_pool: None,
             })),
         }
     }
@@ -575,6 +576,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
                     matches: vec![],
                     backend_refs: vec![],
                     filters: vec![],
+                    inference_pool: None,
                 })),
             }],
             vec![],
@@ -625,6 +627,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
                         namespace: "demo".into(),
                     })),
                 }],
+                inference_pool: None,
             })),
         };
         let update = batch(
@@ -672,6 +675,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
                 // Unknown / future filter variant — proto would set kind = None
                 // from the DP's perspective.
                 filters: vec![pb::HttpFilter { kind: None }],
+                inference_pool: None,
             })),
         };
         let update = batch(

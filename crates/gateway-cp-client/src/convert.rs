@@ -724,6 +724,7 @@ mod tests {
             )],
             backend_refs: vec![],
             filters: vec![],
+            inference_pool: None,
         };
         let err = http_route(bad).expect_err("must fail");
         assert!(matches!(err, Error::InvalidRegex { .. }));
@@ -747,6 +748,7 @@ mod tests {
             )],
             backend_refs: vec![],
             filters: vec![],
+            inference_pool: None,
         };
         let err = http_route(bad).expect_err("must fail");
         assert!(matches!(err, Error::InvalidHeaderName { .. }));

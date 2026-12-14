@@ -123,6 +123,7 @@ mod tests {
                     namespace: "demo".into(),
                 })),
             }],
+            inference_pool: None,
         };
         let backend_upsert = v1::BackendUpsert {
             name: "demo/api-svc:8080".into(),

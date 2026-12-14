@@ -172,6 +172,7 @@ fn route_upsert(bind: &str, listener: &str, name: &str, backend: &str) -> pb::Up
                 origin: None,
             }],
             filters: vec![],
+            inference_pool: None,
         })),
     }
 }
