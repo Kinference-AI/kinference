@@ -12,9 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::net::{Ipv4Addr, SocketAddr};
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{
-    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey,
-};
+use gateway_state::{BackendKey, BindKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey};
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
 use kinference_policy::crd::ApiFormat;
 use kinference_policy::gateway_backends::GatewayBackendIndex;
@@ -30,11 +28,7 @@ use crate::error::Error;
 use crate::snapshot::{GatewayId, Snapshot, parse_gateway_id, split_namespaced, worker_set_key};
 use dialable::{credential, dialable};
 
-/// The name of each gateway's selector extension, in the gateway's namespace.
-const SELECTOR_NAME: &str = "kinference-selector";
-/// The class that `gateway-extension-impls` registers the selector under.
-const SELECTOR_CLASS: &str = "kinference_selector";
-/// The selector reads the pool of a request from an origin of this kind.
+/// The kind of the origin of each backend reference of a route.
 const POOL_KIND: &str = "InferencePool";
 /// The API calls that the picker supports.
 const API_PATHS: [&str; 3] = [
@@ -117,7 +111,7 @@ pub fn translate(
         .iter()
         .map(|gw| {
             let id = parse_gateway_id(&gw.name)?;
-            let snapshot = gateway_snapshot(&id, gw, cfg, policy, fleet, backends, secrets);
+            let snapshot = gateway_snapshot(&id, gw, policy, fleet, backends, secrets);
             Ok((id, snapshot))
         })
         .collect()
@@ -125,14 +119,13 @@ pub fn translate(
 
 /// One bind for each listener port, one listener for each entry, one
 /// secret for each usable Secret that a listener or a provider's
-/// `GatewayBackend` names, the selector extension, and for each listener
+/// `GatewayBackend` names, and for each listener
 /// whose pool has a destination, one route and the backends of the pool.
 /// Each listener's pool also gives the inference pool, its worker sets and
 /// their workers.
 fn gateway_snapshot(
     id: &GatewayId,
     gw: &GatewayEntry,
-    cfg: &GatewayConfig,
     policy: &PolicyIndex,
     fleet: &Fleet,
     backends: &GatewayBackendIndex,
@@ -142,18 +135,6 @@ fn gateway_snapshot(
         pick_settings: fleet.pick_settings.as_ref().map(pick_settings),
         ..Snapshot::default()
     };
-    snapshot.extensions.insert(
-        ExtensionKey::new(&id.0, SELECTOR_NAME),
-        pb::ExtensionUpsert {
-            namespace: id.0.clone(),
-            name: SELECTOR_NAME.to_string(),
-            class: SELECTOR_CLASS.to_string(),
-            failure_mode: pb::FailureMode::Closed as i32,
-            limits: None,
-            // JSON is YAML, and serde_json quotes the value.
-            config_yaml: serde_json::json!({ "service": cfg.selector.service }).to_string(),
-        },
-    );
     for l in &gw.listeners {
         let port = l.port.get();
         let bind = bind_name(id, port);
@@ -204,8 +185,8 @@ fn gateway_snapshot(
             continue;
         };
         insert_inference_pool(&mut snapshot, pool, fleet);
-        // A route without a backend reference names no pool, and the
-        // selector would then send a pick across every pool.
+        // A pick could choose no backend of a route without a backend
+        // reference.
         if pool.destinations.is_empty() {
             continue;
         }
@@ -220,7 +201,7 @@ fn gateway_snapshot(
         }
         snapshot.routes.insert(
             RouteKey::new(listener_key, route_name(pool)),
-            route(id, &bind, l, pool),
+            route(&bind, l, pool),
         );
     }
     snapshot
@@ -279,8 +260,8 @@ fn providers(pool: &ResolvedPool) -> impl Iterator<Item = &ResolvedProvider> {
         .filter_map(ResolvedDestination::as_provider)
 }
 
-/// The key that the selector joins from a provider pick: the namespace and
-/// the name of the provider's `GatewayBackend`.
+/// The key of the backend that a pick of `p` dials: the namespace and the
+/// name of the provider's `GatewayBackend`.
 fn provider_key(p: &ResolvedProvider) -> String {
     format!("{}/{}", p.backend_ref.namespace, p.backend_ref.name)
 }
@@ -594,15 +575,10 @@ fn backend(ws: &ResolvedWorkerSet, fleet: &Fleet) -> pb::BackendUpsert {
 }
 
 /// The route of one listener: the listener's hostname on each API path, the
-/// selector extension, and every destination of `pool` with the pool as its
+/// reference to `pool`, and every destination of `pool` with the pool as its
 /// origin. A provider is listed whether or not its backend travels, and
 /// gatewayd fails a pick of a provider without one.
-fn route(
-    id: &GatewayId,
-    bind: &str,
-    l: &ListenerEntry,
-    pool: &ResolvedPool,
-) -> pb::HttpRouteUpsert {
+fn route(bind: &str, l: &ListenerEntry, pool: &ResolvedPool) -> pb::HttpRouteUpsert {
     let matches = API_PATHS
         .iter()
         .map(|path| pb::HttpMatch {
@@ -642,13 +618,11 @@ fn route(
         }),
         matches,
         backend_refs,
-        filters: vec![pb::HttpFilter {
-            kind: Some(pb::http_filter::Kind::ExtensionRef(pb::ExtensionRef {
-                name: SELECTOR_NAME.to_string(),
-                namespace: id.0.clone(),
-            })),
-        }],
-        inference_pool: None,
+        filters: Vec::new(),
+        inference_pool: Some(pb::InferencePoolKey {
+            namespace: pool.namespace.clone(),
+            name: pool.name.clone(),
+        }),
     }
 }
 
@@ -787,29 +761,7 @@ mod tests {
         let world = translate_cfg(&cfg(&[("edge/llm", vec![]), ("edge/batch", vec![])])).unwrap();
         assert_eq!(world.len(), 2);
         let snapshot = &world[&id("edge", "llm")];
-        assert_eq!(
-            snapshot,
-            &Snapshot {
-                extensions: snapshot.extensions.clone(),
-                ..Snapshot::default()
-            },
-        );
-    }
-
-    #[test]
-    fn each_gateway_gets_the_selector_extension_in_its_namespace() {
-        let world = translate_cfg(&cfg(&[("edge/llm", vec![])])).unwrap();
-        let snapshot = &world[&id("edge", "llm")];
-        assert_eq!(snapshot.extensions.len(), 1);
-        let ext = &snapshot.extensions[&ExtensionKey::new("edge", "kinference-selector")];
-        assert_eq!(ext.namespace, "edge");
-        assert_eq!(ext.name, "kinference-selector");
-        assert_eq!(ext.class, "kinference_selector");
-        let config: serde_json::Value = serde_json::from_str(&ext.config_yaml).unwrap();
-        assert_eq!(
-            config,
-            serde_json::json!({"service": "kinference.kinference.svc:50051"}),
-        );
+        assert_eq!(snapshot, &Snapshot::default());
     }
 
     #[test]
@@ -882,15 +834,15 @@ mod tests {
                 },
             ],
         );
+        assert_eq!(route.filters, []);
         assert_eq!(
-            route.filters,
-            [pb::HttpFilter {
-                kind: Some(pb::http_filter::Kind::ExtensionRef(pb::ExtensionRef {
-                    name: "kinference-selector".to_string(),
-                    namespace: "edge".to_string(),
-                })),
-            }],
+            route.inference_pool,
+            Some(pb::InferencePoolKey {
+                namespace: "prod".to_string(),
+                name: "chat".to_string(),
+            }),
         );
+        assert!(snapshot.extensions.is_empty());
     }
 
     #[test]

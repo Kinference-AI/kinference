@@ -61,11 +61,8 @@ podMonitor:
 grafanaDashboard:
   enabled: false
 
-# The gateway Extension (needs the gateway's CRDs). `name` is the release
-# namespace Extension every BackendBinding references, whether or not the
-# chart creates it. With `enabled: false`, name your own Extension that
-# admits the pools' namespaces, or "" for routes with their own
-# extensionRef filter.
+# The gateway Extension (needs the gateway's CRDs), named `name` in the
+# release namespace. No BackendBinding references it.
 extension:
   enabled: false
   name: chat-picker
@@ -98,7 +95,7 @@ gatewayd:
       memory: 512Mi
 
 # The kinference config (src/config.rs), rendered to JSON. The chart sets
-# listen, admin_listen and policy.backend_binding_extension{,_namespace}.
+# listen and admin_listen.
 # When absent it sets policy.namespace and kubernetes.namespace to the
 # release namespace ("" means all) and tokenize.local.mount_dir when
 # `tokenizers` mounts something.

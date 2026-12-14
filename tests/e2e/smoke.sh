@@ -74,9 +74,18 @@ $K rollout status deployment/kinference-gatewayd --timeout=120s
 $K port-forward svc/kinference-gatewayd 18080:8080 >/dev/null 2>&1 &
 PF3=$!
 
+$K port-forward svc/kinference-gatewayd 19002:9002 >/dev/null 2>&1 &
+PF4=$!
+
+# gatewayd's count of the picks that chose a destination.
 ok_picks() {
-  curl -sf localhost:19001/metrics \
+  curl -sf localhost:19002/metrics \
     | awk '/^kinference_picks_total\{api="chat_completions",outcome="ok"\} /{n=$2} END{print n+0}'
+}
+# Every pick that Kinference made, whatever its outcome.
+kinference_picks() {
+  curl -sf localhost:19001/metrics \
+    | awk '/^kinference_picks_total\{/{n+=$2} END{print n+0}'
 }
 via_gatewayd() {
   curl -sf localhost:18080/v1/chat/completions \
@@ -85,20 +94,21 @@ via_gatewayd() {
          "messages":[{"role":"user","content":"hi"}]}' \
     | grep -q '"choices"'
 }
+# gatewayd starts its router at the first pick settings.
+poll 60 "gatewayd serves the pick's families" \
+  bash -c 'curl -sf localhost:19002/metrics \
+    | grep -qF "kinference_picks_total{api=\"chat_completions\",outcome=\"ok\"} "'
 BEFORE=$(ok_picks)
-# gatewayd answers 404 without a pick until the pool's route arrives.
+KINFERENCE_BEFORE=$(kinference_picks)
+# gatewayd answers 404 until the pool's route arrives.
 poll 60 "chat completion served through gatewayd" via_gatewayd
 AFTER=$(ok_picks)
 (( AFTER == BEFORE + 1 )) \
-  || { echo "✗ ok picks went from $BEFORE to $AFTER, expected one more" >&2; exit 1; }
-echo "✓ kinference_picks_total rose by one"
-
-# gatewayd starts its own router at the first pick settings. Kinference
-# sends no pool reference, so gatewayd's pick families stay at zero.
-$K port-forward svc/kinference-gatewayd 19002:9002 >/dev/null 2>&1 &
-PF4=$!
-poll 60 "gatewayd serves the pick's families at zero" \
-  bash -c 'curl -sf localhost:19002/metrics \
-    | grep -qxF "kinference_picks_total{api=\"chat_completions\",outcome=\"ok\"} 0"'
+  || { echo "✗ gatewayd's ok picks went from $BEFORE to $AFTER, expected one more" >&2; exit 1; }
+echo "✓ gatewayd's kinference_picks_total rose by one"
+KINFERENCE_AFTER=$(kinference_picks)
+(( KINFERENCE_AFTER == KINFERENCE_BEFORE )) \
+  || { echo "✗ Kinference's picks went from $KINFERENCE_BEFORE to $KINFERENCE_AFTER, expected no pick" >&2; exit 1; }
+echo "✓ Kinference made no pick"
 
 echo "smoke: all checks passed"

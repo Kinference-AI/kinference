@@ -58,12 +58,12 @@ worker, checks that `/readyz` reports a ready endpoint, sends one long
 completion so that vLLM stores full blocks and publishes events, waits
 until `kinference_index_blocks` rises above zero, and checks that the
 worker set is `Accepted`. The script then sends one chat completion to
-gatewayd's listener and checks that
-`kinference_picks_total{api="chat_completions",outcome="ok"}` rose by
-one. Kinference made that pick. gatewayd starts a router of its own, and
-the script checks that gatewayd's `/metrics` serves the same family at
-zero. Every wait is bounded; when a step fails, the script says which step
-timed out.
+gatewayd's listener. gatewayd makes the pick in its own process, so the
+script checks that
+`kinference_picks_total{api="chat_completions",outcome="ok"}` on
+gatewayd's `/metrics` rose by one, and that the same family on
+Kinference's `/metrics` did not change. Every wait is bounded; when a step
+fails, the script says which step timed out.
 
 You can also apply the manifests yourself and do the rest by hand:
 
@@ -171,19 +171,19 @@ just lint
 
 ## Read the observations
 
-For each streaming request, Kinference logs one event with the predicted
+For each streaming request, gatewayd logs one event with the predicted
 and observed time to first token. The event goes to the
 `kinference::observation` target at debug level, so it is off by default.
 Each event names its worker set and profile, and it includes the profile's
 predictor and picker settings. These events are the input for refitting a
 profile's predictor coefficients. Turn them on with JSON logs, because the
 text format does not quote its fields reliably. Helm splits `--set` values
-on commas, so the commas inside `logLevel` need a backslash:
+on commas, so the comma inside `gatewayd.logLevel` needs a backslash:
 
 ```sh
 helm upgrade kinference charts/kinference --reset-then-reuse-values \
-  --set logFormat=json \
-  --set logLevel='kinference=info\,kinference::observation=debug\,dynamo_kv_router::indexer::radix_tree=error\,dynamo_kv_router=warn'
+  --set gatewayd.logFormat=json \
+  --set gatewayd.logLevel='info\,kinference::observation=debug'
 ```
 
 The events go wherever the cluster's log pipeline sends the pod's output.
@@ -192,7 +192,7 @@ sample of the traffic rather than a complete record. To read the events
 from the current pod and write them to a file:
 
 ```sh
-kubectl logs deploy/kinference \
+kubectl logs deploy/kinference-gatewayd \
   | jq -cR 'fromjson? | select(.target == "kinference::observation")' \
   > observations.jsonl
 ```
@@ -252,8 +252,8 @@ curl -s localhost:18080/v1/chat/completions \
        "messages":[{"role":"user","content":"hi"}]}'
 ```
 
-gatewayd asks Kinference's `Picker` service for a pick and forwards the
-request to the worker that the pick names. `kinference_picks_total`
+gatewayd picks a worker in its own process and forwards the request to
+that worker. `kinference_picks_total` on gatewayd's admin port, 9002,
 counts the pick.
 
 To put Kinference behind the Buoyant gateway and its control plane

@@ -1,8 +1,8 @@
 # Request flow
 
-How Kinference runs, in order: the boot sequence, one pick from the pushed
-body to the reported tokens, and the loops underneath that keep the fleet
-and the policy current. [ARCHITECTURE.md](../ARCHITECTURE.md) says what
+How Kinference runs, in order: the boot sequence, one pick in gatewayd
+from the buffered body to the reported tokens, and the loops underneath
+that keep the fleet and the policy current. [ARCHITECTURE.md](../ARCHITECTURE.md) says what
 each module owns; this page says only when each module runs.
 
 ## Boot
@@ -49,53 +49,52 @@ expire.
 
 ## One pick
 
-The proto header gives the wire sequence: `PushBody`, `Pick`, `PullBody`,
-`ReportFirstToken`, `ReportFinalToken`, and `Abort` if the request dies
-after the pick. All of this code is in `kinference-router`.
+gatewayd picks in its own process. Kinference sends each route with a
+reference to an inference pool, and `gateway-runtime` adds the pick as
+the last instance of such a route. The pick reads the fleet state and the
+policy that the config stream delivers to gatewayd's store. The code of
+the pick is in `kinference-router`, and gatewayd calls it through
+`proxy::pick` in `gateway-runtime`. Kinference still serves the `Picker`
+service, and gatewayd never calls it.
 
-The caller names the API call of each request in `PickRequest.api_call`.
-The caller derives the value from the path of the client's request, and
-Kinference never guesses the value from the body. The three values are a
-chat completion, a Messages request to `/v1/messages`, and a token-count
-request to `/v1/messages/count_tokens`. The steps below are the same for
-the three API calls, except where a step names one of them.
+gatewayd derives the API call of each request from the path of the
+client's request, and never guesses it from the body. The three API calls
+are a chat completion, a Messages request to `/v1/messages`, and a
+token-count request to `/v1/messages/count_tokens`. The steps below are
+the same for the three API calls, except where a step names one of them.
 
 ```mermaid
 sequenceDiagram
-    participant G as gateway
-    participant K as Kinference
+    participant C as client
+    participant G as gatewayd
     participant W as worker
-    G->>K: PushBody (stream, half-close)
-    K-->>G: stream_id
-    G->>K: Pick(stream_id)
-    Note over K: parse, resolve, score, select, commit
-    K-->>G: endpoint, response_id, prediction
-    G->>K: PullBody(response_id)
-    K-->>G: body, possibly rewritten
-    G->>W: request
+    participant K as Kinference
+    C->>G: request
+    Note over G: buffer the body
+    Note over G: parse, resolve, score, select, commit
+    G->>W: request, body possibly rewritten
     W-->>G: first token
-    G->>K: ReportFirstToken(observed TTFT)
+    Note over G: finalize the observation
     W--)K: KV events, over ZMQ to ingest
+    K--)G: block batches, on the config stream
     W-->>G: final token
-    G->>K: ReportFinalToken(tokens, ITL)
+    Note over G: record the usage and the ITL
+    G-->>C: response
 ```
 
-### PushBody
+### Buffer
 
-The caller streams the body in. `grpc::push_body` charges each chunk
-against a `body_store::Reservation`, which enforces the byte budgets for
-each request and for the whole server, and the idle budget between
-chunks. On a clean half-close, `push_body` commits the reservation, stores
-the body under a new `stream_id` and returns that id. If the caller resets
-the stream, `push_body` discards the bytes.
+gatewayd answers 500 when its store holds no pool under the route's
+reference, and 503 until the first pick settings have arrived and the
+router has started. Otherwise gatewayd buffers the request body. A body
+over `body_max_request_bytes` gets a 413. When the buffered bodies of all
+requests together pass `body_max_total_bytes`, the request gets a 503.
 
 ### Pick
 
-`grpc::pick` takes the `stream_id` out of the body store with
-`begin_pick`, so a second `Pick` on the same id fails. An unknown
-`api_call` value fails the `Pick` with `INVALID_ARGUMENT`. Then it calls
-`service::lifecycle::pick_and_record`, which runs five steps. Each step is
-a method whose typed result the next step consumes.
+The pick calls `KinferenceService::pick`, which mints a `response_id` and
+calls `service::lifecycle::pick_and_record`. That function runs five
+steps. Each step is a method whose typed result the next step consumes.
 
 1. Parse. The service parses the body into a JSON tree and keeps it as a
    tree, so that unknown fields survive the later rewrite. The body must
@@ -107,7 +106,7 @@ a method whose typed result the next step consumes.
    pick-time rewrites in `pick_body` happen here. They set the resolved
    model, and for a streaming chat completion they set
    `stream_options.include_usage`, so that the final usage block exists
-   for the caller to report later. A Messages stream always reports
+   for gatewayd to read later. A Messages stream always reports
    usage, so a Messages body and a token-count body get only the
    resolved model. For a chat completion, the service takes the
    chat-template inputs from the serialized body.
@@ -180,57 +179,64 @@ a method whose typed result the next step consumes.
 
    When a provider wins, the service skips the lock and the fleet
    bookkeeping and records a provider pick instead. For a token-count
-   request, the response has no provider path, and the caller keeps the
-   path that the client sent.
+   request, the pick has no provider path, and gatewayd keeps the path
+   that the client sent.
 
-Back in `grpc::pick`, the service commits the rewritten body to the body
-store under the `response_id`. The response holds the endpoint, the
-prediction and the id.
+A request that names a model that no ready worker and no provider serves
+gets a 503. A body that the service can't parse gets a 400, and a request
+that the policy rejects gets a 403.
 
-### PullBody
+### Dispatch
 
-`grpc::pull_body` takes the outbound body for the `response_id` as a lease
-and streams it out. The caller forwards that body upstream in place of the
-body that it sent.
+For a worker, gatewayd dials the endpoint that the pick chose, which must
+be an endpoint of a backend of the route. For a provider, gatewayd dials
+the backend of the provider's `GatewayBackend` on the provider's path.
+gatewayd sends the rewritten body when the pick rewrote it, and the
+client's body otherwise.
 
-### ReportFirstToken
+### First token
 
-The caller reports the observed time to first token.
-`grpc::report_first_token` calls `Observations::finalize`, which takes the
-pending observation back, releases the in-flight count that the
-observation held, and logs an event of predicted versus observed latency
-under the `kinference::observation` target. A provider pick has no pending observation, so for a
-provider the report feeds provider health instead. An upstream status of
-zero in the report means that no response reached the caller. The service
-then treats the request as never dispatched, and releases it through
-`abort_request` rather than finalizing it.
+The pick reads the response as it passes. For a chat completion, the
+first token is the first chunk of the response body. For a Messages
+stream, the first token is the first delta event. For a Messages response
+that is one JSON document and for a token-count response, the first token
+is the end of the response. The pick then calls
+`KinferenceService::first_token`, which calls `Observations::finalize`.
+`finalize` takes the pending observation back, releases the in-flight
+count that the observation held, and logs an event of predicted versus
+observed latency under the `kinference::observation` target. A provider
+pick has no pending observation, so for a provider the report feeds
+provider health instead.
 
-For a token-count request, the caller sends this report when the response
-ends, and sends no `ReportFinalToken`. A local token-count pick left no
-state, so the report finds nothing. For a provider, the report feeds
-provider health and releases the record of the pick.
+A local token-count pick left no state, so the report finds nothing. For
+a provider, the report feeds provider health and releases the record of
+the pick.
 
-### ReportFinalToken
+### Final token
 
-After the response completes, the caller reports the served model, the
-token counts and the histogram of inter-token latency.
-`grpc::report_final_token` records them as request-path metrics and, for a
-provider, as feedback on that provider.
+When the response ends, the pick calls `KinferenceService::final_token`
+with the served model and the token counts that it read from the
+response, and with the histogram of inter-token latency. The service
+records them as request-path metrics and, for a provider, as feedback on
+that provider. A token-count response has no usage, so the pick makes no
+final report for it.
 
 ### Abort
 
-If the request will never dispatch, `abort_request` releases the body, the
-pending observation and its in-flight state, and logs no observation
-event. The
+A picked request ends with exactly one of the final report and the abort.
+The pick calls `KinferenceService::abort` when gatewayd answers the
+client itself, for example after a failed dial, and when the client
+leaves before the response starts. The abort releases the pending
+observation and its in-flight state, and logs no observation event. The
 service counts the reason and, for a provider, folds it into provider
-health.
+health. Only a 5xx that gatewayd answered for a provider pick counts
+against the provider.
 
 ### Backstops
 
-A caller that never reports leaves state behind. The observation sweep
-expires pending observations past their TTL and releases their in-flight
-state; the body sweep reclaims buffered bodies past their TTL.
-`KinferenceService::start` runs both sweeps on a fixed interval.
+The observation sweep expires pending observations past their TTL and
+releases their in-flight state. `KinferenceService::start` runs the sweep
+on a fixed interval, in gatewayd from the first pick settings on.
 
 ## The loops underneath
 

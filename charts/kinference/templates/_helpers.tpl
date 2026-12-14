@@ -66,11 +66,6 @@ drops it. */ -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- $policy := get $cfg "policy" -}}
-{{- if kindIs "map" $policy -}}
-{{- $_ := set $policy "backend_binding_extension" .Values.extension.name -}}
-{{- $_ := set $policy "backend_binding_extension_namespace" .Release.Namespace -}}
-{{- end -}}
 {{- if include "kinference.gatewayEnabled" . -}}
 {{- $gateway := get $cfg "gateway" -}}
 {{- $_ := set $gateway "listen" (printf "0.0.0.0:%d" (int .Values.service.gatewayPort)) -}}
