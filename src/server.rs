@@ -1,6 +1,6 @@
-//! The `kinference` server. `run` loads the config, builds the fleet and the
-//! router, starts the control plane, the admin listener and the config
-//! stream, serves gRPC until a signal, and shuts down.
+//! The `kinference` server. `run` loads the config, builds the fleet,
+//! starts the control plane, the admin listener and the config stream,
+//! waits for a signal, and shuts down.
 
 use std::error::Error as StdError;
 use std::path::PathBuf;
@@ -9,7 +9,6 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use clap::Parser;
 use tokio_util::sync::CancellationToken;
-use tonic::transport::Server;
 
 use crate::admin::{self, AdminHandles};
 use crate::config::Config;
@@ -18,11 +17,8 @@ use kinference_configstream::server::{self as configstream, PublisherHandles, Se
 use kinference_controller::{self as controller, ControllerHandles};
 use kinference_fleet::Fleet;
 use kinference_policy::gateway_backends::GatewayBackendStore;
-use kinference_policy::provider_health::ProviderHealthStore;
 use kinference_policy::secrets::SecretStore;
 use kinference_policy::store::PolicyStore;
-use kinference_router::grpc;
-use kinference_router::service::{KinferenceService, PolicyHandles};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -41,21 +37,14 @@ pub async fn run() -> Result<()> {
     init_logging()?;
     let args = Args::parse();
     let cfg = Config::load(&args.config)?;
-    let listen_addr = cfg.listen;
     tracing::info!(
         version = version::VERSION,
-        listen = %listen_addr,
         worker_sets = cfg.worker_sets.len(),
         profiles = cfg.profiles.len(),
         "starting kinference"
     );
 
     let cancel = CancellationToken::new();
-    // Pre-bind so "ready" is logged only once the socket is listening.
-    // `TcpIncoming::bind` binds synchronously and fails with an io::Error.
-    let incoming = tonic::transport::server::TcpIncoming::bind(listen_addr)
-        .map(|incoming| incoming.with_nodelay(Some(true)))
-        .map_err(|e| anyhow::anyhow!("failed to bind gRPC listener on {listen_addr}: {e}"))?;
     let config_stream = if cfg.gateway.enabled {
         let addr = cfg.gateway.listen;
         let listener = configstream::Listener::bind(addr)
@@ -79,18 +68,6 @@ pub async fn run() -> Result<()> {
             .context("building Kubernetes discovery")?;
     let fleet = Fleet::new(cfg.fleet()?, kubernetes, &registry, cancel.clone());
     let handles = fleet.handles.clone();
-
-    let service = KinferenceService::start(
-        cfg.router(),
-        handles.clone(),
-        PolicyHandles {
-            store: policy_store.clone(),
-            provider_health: Arc::new(ProviderHealthStore::new()),
-        },
-        &registry,
-        cancel.clone(),
-    )
-    .context("starting the router")?;
 
     // Config-declared sets are materialized now, CR-declared ones with the
     // watch. Their keys can't collide: CR keys are namespaced, config keys
@@ -158,22 +135,14 @@ pub async fn run() -> Result<()> {
                 [publisher, server]
             });
 
-    tracing::info!(
-        listen = %listen_addr,
-        worker_sets = handles.pools.snapshot().len(),
-        "ready"
-    );
-    let served = Server::builder()
-        .add_service(grpc::server(service))
-        .serve_with_incoming_shutdown(incoming, wait_for_shutdown_signal())
-        .await;
+    tracing::info!(worker_sets = handles.pools.snapshot().len(), "ready");
+    wait_for_shutdown_signal().await;
 
     cancel.cancel();
     for task in config_stream.into_iter().flatten() {
         let _ = task.await;
     }
     controller.shutdown().await;
-    served?;
     tracing::info!("shutdown complete");
     Ok(())
 }

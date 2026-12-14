@@ -1,5 +1,3 @@
-# The gRPC server is plaintext. Every call for one request must reach the
-# same replica, so per-request L7 balancing in front of it is not supported.
 apiVersion: v1
 kind: Service
 metadata:
@@ -12,10 +10,6 @@ spec:
   selector:
     {{- include "kinference.selectorLabels" . | nindent 4 }}
   ports:
-    - name: grpc
-      port: {{ .Values.service.grpcPort }}
-      targetPort: grpc
-      protocol: TCP
     - name: admin
       port: {{ .Values.service.adminPort }}
       targetPort: admin

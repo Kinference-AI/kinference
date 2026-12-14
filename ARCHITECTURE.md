@@ -67,14 +67,16 @@ any move. To follow one request step by step, read
 ## Entry points
 
 - `server::run`, in `src/server.rs`. The binary. It loads the config,
-  makes the one metrics registry, builds the fleet, starts the router,
-  starts the fleet, starts the control plane, spawns the admin listener
-  and, when the `gateway` section is enabled, the config stream. It serves
-  gRPC until a signal arrives. Then it cancels and waits for the config
-  stream and the control plane.
-- `Fleet::new` and `Fleet::start`, `KinferenceService::start` and
-  `controller::start`. The three subsystems. The server builds each one
-  once, from its settings and a struct of shared handles.
+  makes the one metrics registry, builds the fleet, starts the fleet,
+  starts the control plane, spawns the admin listener and, when the
+  `gateway` section is enabled, the config stream. It waits until a signal
+  arrives. Then it cancels and waits for the config stream and the
+  control plane.
+- `Fleet::new` and `Fleet::start`, and `controller::start`. The two
+  subsystems of the server. The server builds each one once, from its
+  settings and a struct of shared handles.
+- `KinferenceService::start`. The router. `gateway-runtime` builds it once
+  in gatewayd's process, when the first pick settings arrive.
 - `router::grpc`, the `Picker` handlers. `lifecycle::pick_and_record` is
   the pick itself, in five typed steps.
 - `crates/kinfctl/src/main.rs`, the CLI. It reads manifests and runs the
@@ -303,10 +305,9 @@ one critical section on the request path.
 ### Shutdown and leadership
 
 `server` creates one `CancellationToken` and clones it into every task.
-SIGTERM or SIGINT stops the gRPC server. Then `server` cancels the token,
-which ends every config stream and the stream's publisher, and gives the
-control plane a bounded moment to vacate its Lease, so that the peer takes
-over at once. Leadership gates only the status and binding
+On SIGTERM or SIGINT, `server` cancels the token, which ends every config
+stream and the stream's publisher, and gives the control plane a bounded
+moment to vacate its Lease, so that the peer takes over at once. Leadership gates only the status and binding
 writers; routing never waits on it.
 
 ### Observability

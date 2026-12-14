@@ -82,11 +82,6 @@ ok_picks() {
   curl -sf localhost:19002/metrics \
     | awk '/^kinference_picks_total\{api="chat_completions",outcome="ok"\} /{n=$2} END{print n+0}'
 }
-# Every pick that Kinference made, whatever its outcome.
-kinference_picks() {
-  curl -sf localhost:19001/metrics \
-    | awk '/^kinference_picks_total\{/{n+=$2} END{print n+0}'
-}
 via_gatewayd() {
   curl -sf localhost:18080/v1/chat/completions \
     -H 'Content-Type: application/json' \
@@ -99,16 +94,19 @@ poll 60 "gatewayd serves the pick's families" \
   bash -c 'curl -sf localhost:19002/metrics \
     | grep -qF "kinference_picks_total{api=\"chat_completions\",outcome=\"ok\"} "'
 BEFORE=$(ok_picks)
-KINFERENCE_BEFORE=$(kinference_picks)
 # gatewayd answers 404 until the pool's route arrives.
 poll 60 "chat completion served through gatewayd" via_gatewayd
 AFTER=$(ok_picks)
 (( AFTER == BEFORE + 1 )) \
   || { echo "✗ gatewayd's ok picks went from $BEFORE to $AFTER, expected one more" >&2; exit 1; }
 echo "✓ gatewayd's kinference_picks_total rose by one"
-KINFERENCE_AFTER=$(kinference_picks)
-(( KINFERENCE_AFTER == KINFERENCE_BEFORE )) \
-  || { echo "✗ Kinference's picks went from $KINFERENCE_BEFORE to $KINFERENCE_AFTER, expected no pick" >&2; exit 1; }
-echo "✓ Kinference made no pick"
+if curl -sf localhost:19001/metrics | grep -q '^kinference_picks_total'; then
+  echo "✗ Kinference's /metrics serves kinference_picks_total" >&2; exit 1
+fi
+echo "✓ Kinference serves no pick family"
+PORTS=$($K get svc kinference -o jsonpath='{.spec.ports[*].name}')
+[[ "$PORTS" == "admin gateway" ]] \
+  || { echo "✗ the kinference Service has the ports '$PORTS', expected 'admin gateway'" >&2; exit 1; }
+echo "✓ Kinference opens no port for requests"
 
 echo "smoke: all checks passed"

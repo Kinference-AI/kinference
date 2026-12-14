@@ -45,7 +45,6 @@ tokenizers:
 
 service:
   type: ClusterIP
-  grpcPort: 50051
   adminPort: 9001
   # The config stream. Exposed only when `config.gateway.enabled`.
   gatewayPort: 8443
@@ -85,7 +84,7 @@ gatewayd:
       memory: 512Mi
 
 # The kinference config (src/config.rs), rendered to JSON. The chart sets
-# listen and admin_listen.
+# admin_listen.
 # When absent it sets policy.namespace and kubernetes.namespace to the
 # release namespace ("" means all) and tokenize.local.mount_dir when
 # `tokenizers` mounts something.
@@ -99,8 +98,6 @@ config:
   # together if kinference_body_rejected_total climbs.
   # body_max_total_kb: 262144         # 256 MiB server-wide (KB = 1024 bytes)
   # body_max_request_kb: 8192         # 8 MiB per request
-  # body_ttl_secs: 60                 # backstop release (Abort only shortens it)
-  # body_idle_timeout_secs: 30        # max silence between PushBody chunks
 
   # tenant_labels: all is unbounded (about 91 series per model, qos and
   # tenant). Bound it with a list such as [acme, globex]; others go under

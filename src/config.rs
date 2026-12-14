@@ -19,9 +19,7 @@ use kinference_fleet::ingest::{DEFAULT_REPLAY_TIMEOUT, IngestConfig};
 use kinference_fleet::pool::{ReapPolicy, WorkerSetSpec};
 use kinference_fleet_state::pool::PoolSpec;
 use kinference_fleet_state::profile::ProfileConfig;
-use kinference_router::body_store::BodyLimits;
 use kinference_router::metrics::{MetricsConfig, TenantLabels};
-use kinference_router::service::RouterConfig;
 use kinference_router::tokenizer::TokenizeConfig;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -30,8 +28,6 @@ use kinference_router::tokenizer::TokenizeConfig;
 // or to `WorkerConfig`.
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// gRPC bind address.
-    pub listen: SocketAddr,
     /// Named bundles of routing tuning that worker sets reference by name.
     ///
     /// Part of a profile is calibrated against hardware and workload, so name
@@ -65,29 +61,16 @@ pub struct Config {
     /// swept mid-flight. Defaults to 600.
     #[serde(default)]
     pub observation_ttl_secs: Option<u64>,
-    /// Server-wide ceiling on buffered request bodies (see `kinference_router::body_store`),
-    /// including uploads in progress. Once full, pushes are refused with
-    /// `RESOURCE_EXHAUSTED`; keep it well under the container memory limit.
-    /// Defaults to 262144 KB (256 MiB).
-    ///
-    /// 1 KB = 1024 bytes. `kinference_body_buffer_bytes` reports in bytes.
+    /// Ceiling on the request bodies that one gatewayd buffers for the pick
+    /// at one time. Keep it well under gatewayd's memory limit. Defaults to
+    /// 262144 KB (256 MiB). 1 KB = 1024 bytes.
     #[serde(default)]
     pub body_max_total_kb: Option<u64>,
-    /// Per-request ceiling on a buffered body, checked against
-    /// `kinference-declared-length` before the first chunk. A 150k-token prompt
-    /// is roughly 1 MiB of JSON. Defaults to 8192 KB (8 MiB).
+    /// Ceiling on one request body that gatewayd buffers for the pick. A
+    /// 150k-token prompt is roughly 1 MiB of JSON. Defaults to 8192 KB
+    /// (8 MiB).
     #[serde(default)]
     pub body_max_request_kb: Option<u64>,
-    /// TTL, in seconds, for a buffered body awaiting `Pick` or `PullBody`. This
-    /// is what guarantees release when a caller vanishes, since `Abort` is
-    /// best-effort. Defaults to 60.
-    #[serde(default)]
-    pub body_ttl_secs: Option<u64>,
-    /// Maximum seconds between two `PushBody` chunks before the push fails with
-    /// `DEADLINE_EXCEEDED`. The push as a whole has no deadline, since it may
-    /// span a slow client upload. Defaults to 30.
-    #[serde(default)]
-    pub body_idle_timeout_secs: Option<u64>,
     /// HTTP bind address for the admin listener: `/readyz`, `/metrics` and `/api`.
     /// Unset disables them.
     #[serde(default)]
@@ -259,54 +242,37 @@ impl Config {
         Duration::from_secs(self.observation_ttl_secs.unwrap_or(600))
     }
 
-    /// The router's settings.
-    pub fn router(&self) -> RouterConfig {
-        // Config is in KB; everything downstream is in bytes. `saturating_mul`
-        // so an absurd value clamps instead of wrapping to a tiny cap.
-        const KB: u64 = 1024;
-        RouterConfig {
-            tokenize: self.tokenize.clone(),
-            metrics: self.metrics.clone(),
-            bodies: BodyLimits {
-                max_total_bytes: self
-                    .body_max_total_kb
-                    .unwrap_or(256 * 1024)
-                    .saturating_mul(KB),
-                max_request_bytes: self
-                    .body_max_request_kb
-                    .unwrap_or(8 * 1024)
-                    .saturating_mul(KB),
-                // Much shorter than `observation_ttl`: bodies are large and
-                // consumed immediately.
-                ttl: Duration::from_secs(self.body_ttl_secs.unwrap_or(60)),
-                idle_timeout: Duration::from_secs(self.body_idle_timeout_secs.unwrap_or(30)),
-            },
-            observation_ttl: self.observation_ttl(),
-        }
-    }
-
     /// The settings of a pick that the config stream sends to each gatewayd.
     pub fn pick_settings(&self) -> PickSettings {
-        let router = self.router();
+        // Config is in KB; gatewayd counts bytes. `saturating_mul` so an
+        // absurd value clamps instead of wrapping to a tiny cap.
+        const KB: u64 = 1024;
         PickSettings {
-            tokenizer_mount_dir: router
+            tokenizer_mount_dir: self
                 .tokenize
                 .local
                 .mount_dir
+                .as_ref()
                 .map(|dir| dir.to_string_lossy().into_owned()),
-            tokenizer_warmup: router.tokenize.local.warmup,
-            render_pool_max_idle_per_host: router
+            tokenizer_warmup: self.tokenize.local.warmup,
+            render_pool_max_idle_per_host: self
                 .tokenize
                 .pool_max_idle_per_host
                 .map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
-            body_max_request_bytes: router.bodies.max_request_bytes,
-            body_max_total_bytes: router.bodies.max_total_bytes,
-            tenant_labels: match router.metrics.tenant_labels {
+            body_max_request_bytes: self
+                .body_max_request_kb
+                .unwrap_or(8 * 1024)
+                .saturating_mul(KB),
+            body_max_total_bytes: self
+                .body_max_total_kb
+                .unwrap_or(256 * 1024)
+                .saturating_mul(KB),
+            tenant_labels: match &self.metrics.tenant_labels {
                 TenantLabels::None => StreamTenantLabels::None,
                 TenantLabels::All => StreamTenantLabels::All,
-                TenantLabels::Allow(tenants) => StreamTenantLabels::Allow(tenants),
+                TenantLabels::Allow(tenants) => StreamTenantLabels::Allow(tenants.clone()),
             },
-            observation_ttl_secs: router.observation_ttl.as_secs(),
+            observation_ttl_secs: self.observation_ttl().as_secs(),
         }
     }
 

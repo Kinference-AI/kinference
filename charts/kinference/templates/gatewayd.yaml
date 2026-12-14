@@ -1,7 +1,6 @@
 {{- if .Values.gatewayd.enabled }}
 {{- $ports := include "kinference.gatewayd.ports" . | fromJsonArray }}
-# One replica: every call for one request must reach the same kinference
-# replica, and this gatewayd is the only caller.
+# One replica: each gatewayd counts only its own requests in flight.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

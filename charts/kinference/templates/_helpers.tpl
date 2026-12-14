@@ -37,7 +37,6 @@ values.yaml as a float64, and `toJson` still writes `1000` as `1000`.
 */}}
 {{- define "kinference.config" -}}
 {{- $cfg := deepCopy (.Values.config | default dict) -}}
-{{- $_ := set $cfg "listen" (printf "0.0.0.0:%d" (int .Values.service.grpcPort)) -}}
 {{- $_ := set $cfg "admin_listen" (printf "0.0.0.0:%d" (int .Values.service.adminPort)) -}}
 {{- /* Maps keyed by name become the lists kinference reads, so one entry (or
 one field of it) can be overridden without restating the rest. A null entry
