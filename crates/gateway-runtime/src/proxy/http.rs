@@ -746,14 +746,7 @@ fn targets_from_route(route: &Arc<ActiveHttpRoute>) -> Targets {
         route
             .backends
             .iter()
-            .map(|br| {
-                TargetBackend::new(
-                    br.key.0.clone(),
-                    br.weight,
-                    br.backend.clone(),
-                    br.origin.clone(),
-                )
-            })
+            .map(|br| TargetBackend::new(br.key.0.clone(), br.weight, br.backend.clone()))
             .collect(),
     )
 }
@@ -2378,7 +2371,6 @@ mod tests {
                 }),
             })),
             weight: 1,
-            origin: None,
         }
     }
 
@@ -2480,7 +2472,6 @@ mod tests {
                 })
             }),
             weight,
-            origin: None,
         }
     }
 

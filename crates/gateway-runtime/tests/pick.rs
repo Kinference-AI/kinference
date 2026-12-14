@@ -224,7 +224,6 @@ fn backend_ref(name: &str) -> BackendRef {
     BackendRef {
         name: name.into(),
         weight: 1,
-        origin: None,
     }
 }
 
