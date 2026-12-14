@@ -1,7 +1,7 @@
 //! The control plane: everything that talks to the Kubernetes API server.
 //!
 //! [`start`](mod@start) connects, then runs the CRD watch, the worker-set
-//! reconcile, the status and binding writers and the elector. The one crate
+//! reconcile, the status writer and the elector. The one crate
 //! that depends on `kube`; every call goes through [`api::ApiServer`], which
 //! has a live implementation and a recorded one for tests. Only the leader
 //! writes.
@@ -14,8 +14,8 @@
 //! - [`leader`][]: Lease-based leader election.
 //! - [`metrics`][]: `ControllerMetrics`.
 //! - [`policy`][]: the CRD watch that feeds the snapshot, the worker-set
-//!   reconcile, the status writer, the binding writer, the `GatewayBackend`
-//!   watch and the Secret watch.
+//!   reconcile, the status writer, the `GatewayBackend` watch and the
+//!   Secret watch.
 //! - [`start`](mod@start): `start` and `Controller`, whose `shutdown` waits
 //!   for the Lease to be vacated.
 //! - `sync`: lock helpers that recover from poisoning.

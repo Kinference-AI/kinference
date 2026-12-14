@@ -63,10 +63,7 @@ any move. To follow one request step by step, read
 - Snapshot: the resolved view of pools, worker sets, providers and
   compiled policies. The controller publishes it; the config stream and
   the admin API read it. gatewayd builds its own from the stream.
-- `BackendBinding`: the object that the controller writes for each
-  `InferencePool`, so that the gateway can resolve a backend reference that
-  it has no schema for.
-- Leader: the one replica that writes status and bindings.
+- Leader: the one replica that writes status.
 
 ## Entry points
 
@@ -155,7 +152,7 @@ does not depend on `tonic`.
 
 The Kubernetes control plane. The CRD watch that feeds the snapshot, the
 worker-set reconcile that turns `InferenceWorkerSet`s into pools, the
-status and binding writers, leader election over a Lease, and the
+status writer, leader election over a Lease, and the
 EndpointSlice discovery that the fleet runs. When the `gateway` section
 is enabled, the controller also watches `GatewayBackend` objects and the
 Secrets in the namespaces under `secret_namespaces`, and fills their two
@@ -314,8 +311,8 @@ one critical section on the request path.
 `server` creates one `CancellationToken` and clones it into every task.
 On SIGTERM or SIGINT, `server` cancels the token, which ends every config
 stream and the stream's publisher, and gives the control plane a bounded
-moment to vacate its Lease, so that the peer takes over at once. Leadership gates only the status and binding
-writers; routing never waits on it.
+moment to vacate its Lease, so that the peer takes over at once.
+Leadership gates only the status writer; routing never waits on it.
 
 ### Observability
 

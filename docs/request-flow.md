@@ -28,7 +28,7 @@ each module owns; this page says only when each module runs.
    can add workers.
 8. Call `controller::start`. It connects to the API server and runs the
    worker-set watch (or, with Kubernetes off, only the reap sweep), then
-   the CRD watch, the elector, and the status and binding writers. It
+   the CRD watch, the elector and the status writer. It
    returns a handle, and the server awaits the handle's `shutdown` at the
    end.
 9. Call `admin::spawn`, if the config sets an admin address. The admin
@@ -311,10 +311,6 @@ That claim is what makes a model routable.
   conforming gateway programs no route until the pool reports
   `Accepted=True`, so nothing routes until the status writer has run
   once.
-- The binding writer. It writes one `BackendBinding` for each
-  `InferencePool`, with the pool's name and in the pool's namespace. The
-  binding translates the pool's destinations into kinds that the gateway
-  can resolve.
 
-Leadership gates only the two writers. The watches and the elector run on
-every replica, and routing never waits on any of them.
+Leadership gates only the status writer. The watches and the elector run
+on every replica, and routing never waits on any of them.

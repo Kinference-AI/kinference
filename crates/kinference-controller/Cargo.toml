@@ -1,6 +1,6 @@
 [package]
 name = "kinference-controller"
-description = "The Kubernetes control plane: the CRD watch, the status and binding writers, the worker-set reconcile, leader election and EndpointSlice discovery"
+description = "The Kubernetes control plane: the CRD watch, the status writer, the worker-set reconcile, leader election and EndpointSlice discovery"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

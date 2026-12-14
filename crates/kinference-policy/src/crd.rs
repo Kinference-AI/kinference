@@ -932,100 +932,6 @@ pub struct InferencePolicyStatus {
 }
 
 // ---------------------------------------------------------------------------
-// BackendBinding (gateway.linkerd.io)
-// ---------------------------------------------------------------------------
-
-/// The gateway's stand-in for a backendRef of a kind it has no schema for.
-///
-/// A `BackendBinding` claims a `(group, kind, name)` triple and says what that
-/// ref resolves to in kinds the gateway does resolve: a core `Service` or a
-/// `GatewayBackend`. The gateway never reads the claimed object. The router
-/// writes one per `InferencePool`.
-///
-/// Unlike the other kinds here, the schema ships with the gateway
-/// (`deploy/chart/gateway/crds/backendbinding.yaml` there). Nothing catches
-/// drift between the two, so check against it when touching either.
-#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[kube(
-    group = "gateway.linkerd.io",
-    version = "v1alpha1",
-    kind = "BackendBinding",
-    plural = "backendbindings",
-    namespaced,
-    status = "BackendBindingStatus"
-)]
-#[serde(rename_all = "camelCase")]
-pub struct BackendBindingSpec {
-    /// The foreign backendRef this binding answers for, matched as opaque
-    /// strings against route refs in the binding's own namespace.
-    pub claim: BindingClaim,
-    /// What the claimed ref resolves to. Native kinds only.
-    pub backend_refs: Vec<BindingBackendRef>,
-    /// `Extension` objects prepended to the filter chain of any rule whose ref
-    /// this binding claims.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub extensions: Vec<ExtensionReference>,
-}
-
-/// An `Extension` a binding lists. One in another namespace is used only if
-/// its `allowedReferences` admits the binding's namespace.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-pub struct ExtensionReference {
-    pub name: String,
-    /// Absent means the binding's own namespace.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub namespace: Option<String>,
-}
-
-/// The `(group, kind, name)` of the backendRef a binding answers for, held as
-/// opaque strings.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-pub struct BindingClaim {
-    pub group: String,
-    pub kind: String,
-    pub name: String,
-}
-
-/// One destination a binding resolves to.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct BindingBackendRef {
-    /// Identifies the entry within the binding. kinference uses the
-    /// destination's name, which is unique within a pool.
-    pub name: String,
-    /// The target. Absent `group` and `kind` mean a core `Service`.
-    #[serde(rename = "ref")]
-    pub target: BindingObjectReference,
-}
-
-/// A typed reference to a native backend kind.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct BindingObjectReference {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    pub name: String,
-    /// Absent means the binding's own namespace.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub namespace: Option<String>,
-    /// Service port the traffic goes to. Absent for a `GatewayBackend`, which
-    /// carries its port in `baseURL` and is rejected if given one here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub port: Option<u16>,
-}
-
-/// Status of one `BackendBinding`, written by the gateway. Read so kinference
-/// can log an `Accepted=False` verdict.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct BackendBindingStatus {
-    #[serde(default)]
-    pub conditions: Vec<Condition>,
-}
-
-// ---------------------------------------------------------------------------
 // GatewayBackend (gateway.linkerd.io)
 // ---------------------------------------------------------------------------
 
@@ -1033,9 +939,9 @@ pub struct BackendBindingStatus {
 /// credential. The config stream reads it to send a provider as a dialable
 /// backend.
 ///
-/// The schema ships with the gateway, as `BackendBinding`'s does. Enums are
-/// strings here and every field is optional, so one nonconforming object
-/// can't fail the list. `status` is the gateway's and is not read.
+/// The schema ships with the gateway. Enums are strings here and every
+/// field is optional, so one nonconforming object can't fail the list.
+/// `status` is the gateway's and is not read.
 #[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[kube(
     group = "gateway.linkerd.io",

@@ -19,7 +19,6 @@ use super::api::KubeApi;
 use super::leader::{self, LeaderElectionConfig};
 use super::metrics::ControllerMetrics;
 use super::policy::PolicyConfig;
-use super::policy::binding::BindingWriter;
 use super::policy::gateway_backends::GatewayBackendWatcher;
 use super::policy::secrets::SecretWatcher;
 use super::policy::status::{StatusHandles, StatusWriter};
@@ -44,7 +43,7 @@ pub struct ControllerHandles {
     pub manager: PoolManager,
     pub pools: Arc<PoolRegistry>,
     pub scrape: Arc<MetricsRegistry>,
-    /// `None` when policy is off: no CRD watch, no writers, no election.
+    /// `None` when policy is off: no CRD watch, no status writer, no election.
     pub store: Option<Arc<PolicyStore>>,
     /// `None` when the config stream is off: no Secret watch.
     pub secrets: Option<Arc<SecretStore>>,
@@ -81,8 +80,8 @@ impl Controller {
 /// Connect to the API server when `kubernetes.enabled` or policy is on, then
 /// start what runs: the worker-set watch or the reap sweep, with a Secret
 /// store the Secret watch, with a `GatewayBackend` store the `GatewayBackend`
-/// watch, and with policy on the CRD watch, the elector, the status and
-/// binding writers. Registers the controller's metric families in
+/// watch, and with policy on the CRD watch, the elector and the status
+/// writer. Registers the controller's metric families in
 /// `registry`.
 pub async fn start(
     cfg: ControllerConfig,
@@ -208,7 +207,7 @@ pub async fn start(
         (rx, Some(task))
     } else {
         // Always leader. The sender is leaked so the channel never closes,
-        // which the writers would log as an error.
+        // which the status writer would log as an error.
         let (tx, rx) = watch::channel(true);
         std::mem::forget(tx);
         (rx, None)
@@ -217,27 +216,17 @@ pub async fn start(
     // A conforming gateway won't program a route until the pool reports
     // Accepted=True, so nothing routes until this runs.
     let status = StatusWriter::new(
-        api.clone(),
+        api,
         StatusHandles {
-            store: store.clone(),
+            store,
             pools,
             rejections,
             metrics: scrape,
-            leader: leader_rx.clone(),
+            leader: leader_rx,
             prom,
         },
     );
-    tokio::spawn({
-        let cancel = cancel.clone();
-        async move { status.run(cancel).await }
-    });
-
-    // `BackendBinding`s let a gateway resolve a route naming an
-    // `InferencePool`. Leader-gated like status.
-    if cfg.policy.backend_bindings {
-        let binding = BindingWriter::new(api, cfg.policy.namespace.clone(), store, leader_rx);
-        tokio::spawn(async move { binding.run(cancel).await });
-    }
+    tokio::spawn(async move { status.run(cancel).await });
 
     Ok(Controller { leader })
 }

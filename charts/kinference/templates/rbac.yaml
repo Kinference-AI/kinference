@@ -62,10 +62,6 @@ rules:
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["httproutes"]
     verbs: ["get", "list", "watch"]
-  # The only objects kinference writes (`config.policy.backend_bindings`).
-  - apiGroups: ["gateway.linkerd.io"]
-    resources: ["backendbindings"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Gates cross-namespace destinations and provider backendRefs.
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["referencegrants"]

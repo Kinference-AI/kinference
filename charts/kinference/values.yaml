@@ -148,9 +148,6 @@ config:
 
   policy:
     enabled: true
-    # One BackendBinding per InferencePool, so a gateway can resolve routes
-    # to pools. Needs the gateway's BackendBinding CRD.
-    backend_bindings: true
     # All namespaces, which keeps every Service in memory; on big clusters
     # name one instead.
     namespace: ""
