@@ -1,17 +1,22 @@
 # Architecture
 
-Kinference picks the endpoint that serves an LLM request fastest. A gateway
-streams the request body to Kinference and asks for a pick. Kinference
-tokenizes the prompt, matches the prompt's prefix against the blocks that
-each worker has cached, reads each worker's load from the last metrics
-scrape, predicts a wait time for each worker, and returns the winner. If
-the request named an `InferencePool`, the pool's `InferencePolicy` first
-narrows and ranks the candidates, and the winner may be a provider outside
-the cluster. Later the caller reports the first and the final token. That
-report closes the pick's in-flight state and leaves a row that operators
-use to tune the predictor. A control plane watches the custom resources,
-turns worker sets into pools and writes their status. The replicas elect
-one of themselves to do the writing.
+Kinference picks the endpoint that serves an LLM request fastest. Two
+processes do the work. gatewayd is the proxy, and it picks in its own
+process. gatewayd buffers the request body, tokenizes the prompt, matches
+the prompt's prefix against the blocks that each worker has cached, reads
+each worker's load, predicts a wait time for each worker, and dials the
+winner. The `InferencePolicy` of the route's `InferencePool` first narrows
+and ranks the candidates, and the winner may be a provider outside the
+cluster. gatewayd reads the first token and the usage from the response.
+That report closes the pick's in-flight state and leaves a row that
+operators use to tune the predictor.
+
+Kinference is gatewayd's control plane, and it serves no request.
+Kinference discovers the workers, ingests their KV events, scrapes their
+metrics, and sends the pools, the workers, the cached blocks and the load
+to gatewayd on the config stream. Kinference also watches the custom
+resources, turns worker sets into pools and writes their status. The
+replicas elect one of themselves to do the writing.
 
 This page is the map: where code lives, which way imports go, what must
 stay true, and where new code goes. Change it in the same pull request as
@@ -39,12 +44,12 @@ any move. To follow one request step by step, read
   prefix matching.
 - Index: the radix tree of blocks that each worker has cached. Kinference
   builds it from the KV events, one index per pool.
-- Pick: one routing decision. The body goes in; an endpoint and a request
-  id come out.
-- In-flight: picks that Kinference has dispatched but not yet observed,
+- Pick: one routing decision, which gatewayd's router makes. The body
+  goes in; an endpoint and a request id come out.
+- In-flight: picks that a gatewayd has dispatched but not yet observed,
   and dispatched prefixes that are not yet in the index. Both credit a
-  worker before the engine reports.
-- Observation: what a pick leaves behind until the caller reports.
+  worker before the engine reports. Each gatewayd counts only its own.
+- Observation: what a pick leaves behind until gatewayd reports.
   Finishing an observation releases the in-flight state and logs an event
   of predicted versus observed latency.
 - `InferencePool`: the resource that names the destinations that a route
@@ -56,13 +61,12 @@ any move. To follow one request step by step, read
 - `GatewayBackend`: the gateway's object that holds a provider's URL, TLS
   settings and credential reference. Only the config stream reads it.
 - Snapshot: the resolved view of pools, worker sets, providers and
-  compiled policies. The controller publishes it; the router and the admin
-  API read it.
+  compiled policies. The controller publishes it; the config stream and
+  the admin API read it. gatewayd builds its own from the stream.
 - `BackendBinding`: the object that the controller writes for each
   `InferencePool`, so that the gateway can resolve a backend reference that
   it has no schema for.
-- Leader: the one replica that writes status and bindings. Every replica
-  routes.
+- Leader: the one replica that writes status and bindings.
 
 ## Entry points
 

@@ -7,7 +7,7 @@ Cargo.lock                              high
 Dockerfile                              high
 rust-toolchain.toml                     high
 charts/kinference-crds/*                high
-crates/kinference-router/proto/*        high
+crates/gateway-cp-proto/proto/*         high
 charts/kinference/templates/*           medium
 charts/kinference/values.yaml           medium
 src/config/*                            medium

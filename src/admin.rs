@@ -179,23 +179,21 @@ async fn metrics(State(st): State<MetricsState>) -> Response {
         .into_response()
 }
 
-/// K8s readinessProbe target: can this process answer a `Pick`?
+/// K8s readinessProbe target: has the control plane listed its resources?
 ///
-/// Not "is there anywhere to route to": a `Pick` for a model nothing serves
-/// has a correct answer (`NO_WORKERS`), and a provider-only deployment has no
+/// Not "is there anywhere to route to": a provider-only deployment has no
 /// workers at all.
 ///
 /// The one gate is policy: when enabled but the CRD reflectors haven't
-/// listed, a `Pick` naming an `InferencePool` would route on load alone,
-/// bypassing the policy. Returns 503 until then.
+/// listed, the policy snapshot is empty and the config stream has nothing
+/// to send. Returns 503 until then.
 async fn readyz(State(st): State<ReadyzState>) -> Response {
     if let Some(store) = st.policy.as_ref()
         && !store.snapshot().listed()
     {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
-            "policy is enabled but the CRD watch has not listed yet; a Pick naming a pool \
-             would silently bypass its policy\n",
+            "policy is enabled but the CRD watch has not listed yet\n",
         )
             .into_response();
     }

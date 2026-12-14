@@ -159,16 +159,25 @@ allows agents to lint policies before applying them to the cluster. See the
 
 To install Kinference, you'll need a Kubernetes cluster, `kubectl`, and Helm.
 
+The chart installs Kinference and gatewayd, the proxy that picks a worker
+for each request. The values below give gatewayd one listener on port 8080
+for the `InferencePool` named `chat` in the `default` namespace.
+
 ```sh
-GWAPI_VERSION=1.5.1
-kubectl apply --server-side --force-conflicts -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v$GWAPI_VERSION/standard-install.yaml
-
-helm upgrade -i gateway-crds oci://ghcr.io/buoyantio/charts/gateway-crds --devel
-helm upgrade -i gateway oci://ghcr.io/buoyantio/charts/gateway --devel --wait
-
 helm upgrade -i kinference-crds oci://cr.kinference.ai/kinference-ai/charts/kinference-crds --devel
 helm upgrade -i kinference oci://cr.kinference.ai/kinference-ai/charts/kinference \
-  --devel --wait
+  --devel --wait -f - <<EOF
+config:
+  gateway:
+    enabled: true
+    gateways:
+      - name: default/llm
+        listeners:
+          - {name: http, port: 8080, pool: default/chat}
+gatewayd:
+  enabled: true
+  clientId: default/llm
+EOF
 ```
 
 See the [Kinference getting started

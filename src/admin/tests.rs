@@ -55,9 +55,8 @@ async fn status_and_body(
     (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Readiness doesn't wait for anywhere to route to: a Pick for a model
-/// nothing serves answers `NO_WORKERS`, and a provider-only deployment has no
-/// workers.
+/// Readiness doesn't wait for anywhere to route to: a provider-only
+/// deployment has no workers.
 #[tokio::test]
 async fn ready_with_no_pools_at_all() {
     let (status, body) = status_and_body(PoolRegistry::new(), None).await;
@@ -132,14 +131,13 @@ async fn the_first_scrape_shows_the_fleet_gauges_with_no_task_running() {
     );
 }
 
-/// The one gate: before the policy watch lists, a Pick naming a pool would
-/// route on load alone, bypassing the policy.
+/// The one gate: `/readyz` answers 503 before the policy watch lists.
 #[tokio::test]
 async fn not_ready_until_the_policy_watch_has_listed() {
     let store = kinference_policy::store::PolicyStore::new();
     let (status, body) = status_and_body(PoolRegistry::new(), Some(store.clone())).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(body.contains("silently bypass"), "got: {body:?}");
+    assert!(body.contains("has not listed"), "got: {body:?}");
 
     // A listed-but-empty snapshot is enough.
     store.publish(Arc::new(

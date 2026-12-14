@@ -25,7 +25,7 @@ Compatibility and rollout
 
 <!-- Whether a running deployment survives the upgrade: an existing
 config file, a chart values file, a CRD object, a BackendBinding, a
-gateway on the previous picker protocol. The order in which the
+gatewayd on the previous version of the config stream. The order in which the
 operator upgrades the pieces, and whether a rollback works. -->
 
 Validation

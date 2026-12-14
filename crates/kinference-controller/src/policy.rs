@@ -27,8 +27,8 @@ pub mod worker_sets;
 /// `policy`: routing policy from `kinference.buoyant.io` CRDs.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PolicyConfig {
-    /// Watch the CRDs and honor `PickRequest.inference_pool`. When off, a
-    /// pool-naming request falls back to model-based routing. Requires the RBAC
+    /// Watch the CRDs and resolve `InferencePool`s and their policies. The
+    /// config stream needs it on. Requires the RBAC
     /// in `charts/kinference/templates/rbac.yaml`.
     #[serde(default)]
     pub enabled: bool,

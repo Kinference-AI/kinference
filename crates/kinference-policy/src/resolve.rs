@@ -380,7 +380,7 @@ pub struct ResolvedPool {
     /// The object's UID, part of the status writer's cache key.
     pub uid: Option<String>,
     /// The revision this snapshot was built from, for the freshness check
-    /// against `PickRequest.inference_pool.resource_version`.
+    /// against the resource version that the caller of the pick holds.
     pub resource_version: String,
     pub generation: Option<i64>,
     /// Compiled policy, or the implicit serve-as-asked policy when `policyRef`
@@ -945,7 +945,7 @@ fn push_destination(
 /// `backendRef`, its `api` or a usable model row is `Incomplete`.
 ///
 /// Whether the `GatewayBackend` exists or the credential works is not checked;
-/// that arrives from the caller as `Abort(BACKEND_*)`.
+/// that arrives from the caller of the pick as an abort.
 fn resolve_provider(
     prov: &Arc<InferenceProvider>,
     grants: &[Arc<ReferenceGrant>],

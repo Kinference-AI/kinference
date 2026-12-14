@@ -153,7 +153,7 @@
       "id": 2,
       "type": "stat",
       "title": "Success rate",
-      "description": "Share of `Pick()` calls returning `ok`. Deliberately NOT clamped: at zero traffic this shows 'idle' rather than a synthetic 100%, because a fake success rate is indistinguishable from a real one. Thresholds are PLACEHOLDERS — the code supplies none. Recalibrate from your own baseline.\n\nRead it against the outcome graph below: a dip is either `no_workers` (discovery or readiness) or `bad_request` (the caller), and those need different people.",
+      "description": "Share of picks that return `ok`. Deliberately NOT clamped: at zero traffic this shows 'idle' rather than a synthetic 100%, because a fake success rate is indistinguishable from a real one. Thresholds are PLACEHOLDERS — the code supplies none. Recalibrate from your own baseline.\n\nRead it against the outcome graph below: a dip is either `no_workers` (discovery or readiness) or `bad_request` (the caller), and those need different people.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -458,7 +458,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "Responses",
-      "description": "Every `Pick()` by wire outcome. `no_workers` means discovery or readiness, not policy — cross-check against the worker graph on the left. Distinct from `kinference_policy_decisions_total` in the Routing row: a pick that resolved no policy at all still returns `ok`, so the two can disagree without either being wrong.",
+      "description": "Every pick by outcome. `no_workers` means discovery or readiness, not policy — cross-check against the worker graph on the left. Distinct from `kinference_policy_decisions_total` in the Routing row: a pick that resolved no policy at all still returns `ok`, so the two can disagree without either being wrong.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -572,7 +572,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "Decision latency",
-      "description": "How long kinference itself took to answer `Pick()`. This is NOT model latency — it is tokenize + prefix lookup + scoring + policy. Filtered to `outcome=\"ok\"` on purpose: `no_workers` picks fail fast and, left in, drag the aggregate p99 DOWN exactly when the fleet is broken. Buckets top out at 5000 ms.",
+      "description": "How long the router took to answer a pick. This is NOT model latency — it is tokenize + prefix lookup + scoring + policy. Filtered to `outcome=\"ok\"` on purpose: `no_workers` picks fail fast and, left in, drag the aggregate p99 DOWN exactly when the fleet is broken. Buckets top out at 5000 ms.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -835,7 +835,7 @@
       "id": 10,
       "type": "timeseries",
       "title": "CPU usage",
-      "description": "Container CPU per kinference pod against its limit, in cores. Like the memory panel beside it this comes from cAdvisor and kube-state-metrics, not from kinference — the registry is a fresh `Registry::new()` so there are no `process_*` collectors.\n\nTHE SERIES TO WATCH IS `throttled` ON THE RIGHT AXIS, not the cores line. CFS enforces a CPU limit per 100ms period, so a container at half its limit on average can still be stalled inside individual periods — and a picker being stalled shows up to callers as `Pick()` latency, not as high CPU. Cores can look comfortable while throttling is hurting; if `throttled` is persistently non-zero, raise the limit rather than reading the average as reassurance.\n\nCross-read with the decision-latency panel above: throttling and a p99 rise together mean the limit, not the workload.",
+      "description": "Container CPU per kinference pod against its limit, in cores. Like the memory panel beside it this comes from cAdvisor and kube-state-metrics, not from kinference — the registry is a fresh `Registry::new()` so there are no `process_*` collectors.\n\nTHE SERIES TO WATCH IS `throttled` ON THE RIGHT AXIS, not the cores line. CFS enforces a CPU limit per 100ms period, so a container at half its limit on average can still be stalled inside individual periods — and a picker being stalled shows up as pick latency, not as high CPU. Cores can look comfortable while throttling is hurting; if `throttled` is persistently non-zero, raise the limit rather than reading the average as reassurance.\n\nCross-read with the decision-latency panel above: throttling and a p99 rise together mean the limit, not the workload.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"

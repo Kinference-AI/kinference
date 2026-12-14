@@ -7,8 +7,8 @@
 //!   holds only snapshot readers, and `the_policy_api_changes_no_metric`
 //!   checks `/metrics` is unchanged by a burst of calls.
 //! - Bounded. Bodies, lists and `runs` are capped, and simulation runs on the
-//!   blocking pool behind a small semaphore, never on the runtime serving
-//!   `Pick`. Excess simulations get `429 Busy`.
+//!   blocking pool behind a small semaphore, never on the async runtime.
+//!   Excess simulations get `429 Busy`.
 //! - JSON, always, errors included, in one envelope:
 //!   `{"error": {"code", "message", "field"?}}`. Unknown request fields are
 //!   rejected by name.
@@ -193,7 +193,7 @@ pub(super) fn method_not_allowed(allow: &'static str) -> ApiError {
 
 /// What both handlers need, as one `State` extractor.
 ///
-/// Snapshot readers only: no Prometheus registry, body store, inflight registry, or
+/// Snapshot readers only: no Prometheus registry, inflight registry, or
 /// HTTP or kube client, which makes the API read-only by construction. The
 /// semaphore only bounds this API's own load.
 #[derive(Clone)]

@@ -13,8 +13,8 @@ outside the JSON is lost.
 - `risk` is how likely the change is to break a cluster, a gateway or a
   user once it merges. `low`: docs, tests, internal refactors with tests
   that cover them. `medium`: new behaviour behind a config field, changes
-  to the request path with tests. `high`: changes to a CRD, the picker
-  protocol, the `BackendBinding`, locking, the controller's writes, CI
+  to the request path with tests. `high`: changes to a CRD, the config
+  stream, the `BackendBinding`, locking, the controller's writes, CI
   workflows, dependencies, or anything that weakens an invariant in
   ARCHITECTURE.md.
 - `complexity` is how hard the change is to review. `low`: one idea in a
@@ -35,7 +35,7 @@ A finding is `blocking` only when it reports one of these problems:
 - a bug: wrong behaviour, a panic on reachable input, a race, a leak;
 - a security problem;
 - new behaviour without a test that exercises it;
-- a breaking change to a CRD, the picker protocol, a chart value or a
+- a breaking change to a CRD, the config stream, a chart value or a
   metric name without a migration;
 - behaviour that contradicts the linked issue.
 
