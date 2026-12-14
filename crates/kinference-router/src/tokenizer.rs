@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::Error;
 use crate::metrics::RouterMetrics;
-use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::models::{ModelClaim, ModelIndex};
 use kinference_fleet_state::pool::PoolRegistry;
 use kinference_fleet_state::profile::TokenizeMode;
 use kinference_fleet_state::samples::MetricsRegistry;
@@ -186,12 +186,30 @@ pub(crate) fn build(
         prom.clone(),
     )?);
     if cfg.local.warmup {
+        let claims = models.subscribe();
         local
             .clone()
-            .spawn_warmup(pools, models.subscribe(), cancel);
+            .spawn_warmup(pools, claims, claimed(models), cancel);
     }
     let compare = Arc::new(Compare::new(http.clone(), local.clone(), prom.clone()));
     Ok(Arc::new(ByMode::new(http, local, compare, prom)))
+}
+
+/// The claims that `models` holds now, one for each pool of each model.
+fn claimed(models: &ModelIndex) -> Vec<ModelClaim> {
+    models
+        .models()
+        .into_iter()
+        .flat_map(|model| {
+            models
+                .pools_for(&model)
+                .into_iter()
+                .map(move |pool| ModelClaim {
+                    pool,
+                    model: model.clone(),
+                })
+        })
+        .collect()
 }
 
 #[cfg(test)]
