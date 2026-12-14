@@ -2,7 +2,6 @@ use serde_json::{Value, json};
 
 use super::*;
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
-use kinference_router::metrics::TenantLabels;
 
 fn parse(v: Value) -> serde_json::Result<Config> {
     serde_json::from_value(v)
@@ -18,8 +17,7 @@ fn workerset(name: &str, profile: &str, service: &str) -> Value {
 
 #[test]
 fn config_without_worker_sets_fails_validate() {
-    let cfg =
-        parse(json!({"listen": "127.0.0.1:50051"})).expect("parses (pools defaults to empty)");
+    let cfg = parse(json!({})).expect("parses (pools defaults to empty)");
     let err = cfg
         .validate()
         .expect_err("empty worker_sets should fail validate");
@@ -32,7 +30,6 @@ fn config_without_worker_sets_fails_validate() {
 fn a_leftover_block_size_of_a_workerset_is_ignored() {
     let specs = |workerset: Value| {
         let cfg = parse(json!({
-            "listen": "127.0.0.1:50051",
             "profile": [{"name": "t"}],
             "workerset": [workerset],
         }))
@@ -51,7 +48,6 @@ fn a_leftover_block_size_of_a_workerset_is_ignored() {
 #[test]
 fn duplicate_workerset_names_fail_validate() {
     let cfg = parse(json!({
-        "listen": "127.0.0.1:50051",
         "profile": [{"name": "t"}],
         "workerset": [workerset("dup", "t", "a"), workerset("dup", "t", "b")],
     }))
@@ -68,7 +64,6 @@ fn render_base_url_reaches_the_pool_spec() {
     let mut ws = workerset("p", "t", "svc");
     ws["render_base_url"] = json!("http://render:8000");
     let cfg = parse(json!({
-        "listen": "127.0.0.1:50051",
         "profile": [{"name": "t"}],
         "workerset": [ws],
     }))
@@ -84,7 +79,6 @@ fn render_base_url_reaches_the_pool_spec() {
 #[test]
 fn workerset_without_service_name_fails_validate() {
     let cfg = parse(json!({
-        "listen": "127.0.0.1:50051",
         "profile": [{"name": "t"}],
         "workerset": [{"name": "p", "profile": "t"}],
     }))
@@ -98,7 +92,6 @@ fn workerset_without_service_name_fails_validate() {
 /// Build a minimal valid config with the given `leader_election` section.
 fn cfg_with_leader_election(section: Value) -> Config {
     parse(json!({
-        "listen": "127.0.0.1:50051",
         "profile": [{"name": "t"}],
         "workerset": [workerset("p", "t", "svc")],
         "leader_election": section,
@@ -163,7 +156,6 @@ fn leader_election_defaults_off_and_is_not_validated_when_off() {
 /// `gateway` section.
 fn cfg_with_gateway(section: Value) -> Config {
     parse(json!({
-        "listen": "127.0.0.1:50051",
         "profile": [{"name": "t"}],
         "policy": {"enabled": true},
         "kubernetes": {"enabled": true},
@@ -187,7 +179,6 @@ fn gateway_defaults_off_and_is_not_validated_when_off() {
 fn enabled_gateway_with_well_formed_names_is_accepted() {
     cfg_with_gateway(json!({
         "enabled": true,
-        "selector": {"service": "kinference.kinference.svc:50051"},
         "listen": "0.0.0.0:9443",
         "gateways": [{"name": "edge/llm"}, {"name": "edge/batch"}],
     }))
@@ -199,7 +190,6 @@ fn enabled_gateway_with_well_formed_names_is_accepted() {
 fn enabled_gateway_requires_policy_and_kubernetes() {
     for (off, other) in [("policy", "kubernetes"), ("kubernetes", "policy")] {
         let mut v = json!({
-            "listen": "127.0.0.1:50051",
             "profile": [{"name": "t"}],
             "workerset": [workerset("p", "t", "svc")],
             "gateway": {"enabled": true},
@@ -221,7 +211,6 @@ fn malformed_and_duplicate_gateway_names_are_rejected() {
     ] {
         cfg_with_gateway(json!({
             "enabled": true,
-            "selector": {"service": "kinference.kinference.svc:50051"},
             "gateways": gateways,
         }))
         .validate()
@@ -229,21 +218,11 @@ fn malformed_and_duplicate_gateway_names_are_rejected() {
     }
 }
 
-#[test]
-fn enabled_gateway_requires_the_selector_service() {
-    let err = cfg_with_gateway(json!({"enabled": true}))
-        .validate()
-        .unwrap_err();
-    let msg = format!("{err:#}");
-    assert!(msg.contains("selector.service"), "got: {msg}");
-}
-
 /// The `gateway` section of the config stream design, without `tls`.
 #[test]
 fn enabled_gateway_with_listeners_is_accepted() {
     let cfg = cfg_with_gateway(json!({
         "enabled": true,
-        "selector": {"service": "kinference.kinference.svc:50051"},
         "gateways": [{
             "name": "edge/llm",
             "listeners": [{
@@ -265,7 +244,6 @@ fn enabled_gateway_with_listeners_is_accepted() {
 fn cfg_with_tls_listener(namespaces: &[&str]) -> Config {
     cfg_with_gateway(json!({
         "enabled": true,
-        "selector": {"service": "kinference.kinference.svc:50051"},
         "secret_namespaces": namespaces,
         "gateways": [{
             "name": "edge/llm",
@@ -302,7 +280,6 @@ fn a_listener_with_port_zero_or_without_a_pool_fails_parse() {
         json!({"name": "http", "port": 8080}),
     ] {
         parse(json!({
-            "listen": "127.0.0.1:50051",
             "gateway": {"gateways": [{"name": "edge/llm", "listeners": [listener]}]},
         }))
         .expect_err("rejected at parse");
@@ -312,7 +289,6 @@ fn a_listener_with_port_zero_or_without_a_pool_fails_parse() {
 #[test]
 fn unknown_gateway_key_fails_parse() {
     parse(json!({
-        "listen": "127.0.0.1:50051",
         "gateway": {"enabled": false, "listeners": []},
     }))
     .expect_err("unknown key in the gateway section");
@@ -323,7 +299,6 @@ fn a_profile_that_omits_everything_gets_the_struct_defaults() {
     // A profile with no predictor / picker sections still resolves;
     // expected_overlap_alpha defaults to 1.0.
     let cfg = parse(json!({
-        "listen": "127.0.0.1:50051",
         "profile": [{"name": "t"}],
         "workerset": [workerset("p", "t", "svc")],
     }))
@@ -348,7 +323,6 @@ fn a_profile_that_omits_everything_gets_the_struct_defaults() {
 #[test]
 fn an_undefined_profile_is_rejected_and_names_both_sides() {
     let cfg = parse(json!({
-        "listen": "127.0.0.1:50051",
         "profile": [{"name": "h100"}, {"name": "a100"}],
         "workerset": [workerset("ws", "typo-h100", "svc")],
     }))
@@ -371,7 +345,6 @@ fn an_undefined_profile_is_rejected_and_names_both_sides() {
 #[test]
 fn a_leftover_per_block_predictor_key_is_ignored() {
     let cfg = parse(json!({
-        "listen": "127.0.0.1:50051",
         "profile": [{"name": "t", "predictor": {
             "attention_uncached_block_ms": 2.3,
             "attention_uncached_per_every_block_ms": 0.009,
@@ -386,7 +359,6 @@ fn a_leftover_per_block_predictor_key_is_ignored() {
 #[test]
 fn the_per_token_predictor_keys_parse() {
     let cfg = parse(json!({
-        "listen": "127.0.0.1:50051",
         "profile": [{"name": "t", "predictor": {
             "attention_uncached_token_ms": 0.08,
             "attention_uncached_per_every_token_ms": 0.0000078125,
@@ -407,7 +379,6 @@ fn the_per_token_predictor_keys_parse() {
 #[test]
 fn two_worker_sets_sharing_a_profile_get_identical_tuning() {
     let cfg = parse(json!({
-        "listen": "127.0.0.1:50051",
         "profile": [{
             "name": "shared",
             "predictor": {"base_ms": 777.0, "expected_overlap_alpha": 0.8},
@@ -434,7 +405,6 @@ fn two_worker_sets_sharing_a_profile_get_identical_tuning() {
 #[test]
 fn duplicate_profile_names_fail_validate() {
     let cfg = parse(json!({
-        "listen": "127.0.0.1:50051",
         "profile": [{"name": "dup"}, {"name": "dup"}],
         "workerset": [workerset("ws", "dup", "svc")],
     }))
@@ -449,7 +419,6 @@ fn duplicate_profile_names_fail_validate() {
 #[test]
 fn a_workerset_without_a_profile_does_not_parse() {
     let err = parse(json!({
-        "listen": "127.0.0.1:50051",
         "workerset": [{"name": "ws", "discovery": {"service_name": "svc"}}],
     }))
     .expect_err("missing profile must not parse");
@@ -461,7 +430,7 @@ fn a_workerset_without_a_profile_does_not_parse() {
 #[test]
 fn tenant_labels_accepts_its_three_forms() {
     let labels = |metrics: Option<Value>| -> TenantLabels {
-        let mut v = json!({"listen": "127.0.0.1:50051"});
+        let mut v = json!({});
         if let Some(m) = metrics {
             v["metrics"] = m;
         }
@@ -501,7 +470,6 @@ fn tenant_labels_accepts_its_three_forms() {
 #[test]
 fn a_mistyped_tenant_labels_value_is_rejected_rather_than_defaulted() {
     let err = parse(json!({
-        "listen": "127.0.0.1:50051",
         "metrics": {"tenant_labels": "sure"},
     }))
     .expect_err("a bogus tenant_labels value must not parse");
@@ -523,7 +491,6 @@ fn a_mistyped_tenant_labels_value_is_rejected_rather_than_defaulted() {
 #[test]
 fn body_caps_are_configured_in_kb() {
     let cfg = parse(json!({
-        "listen": "127.0.0.1:50051",
         "body_max_total_kb": 1024,
         "body_max_request_kb": 64,
     }))
@@ -533,7 +500,6 @@ fn body_caps_are_configured_in_kb() {
 
     // The old spelling is a startup error.
     let err = parse(json!({
-        "listen": "127.0.0.1:50051",
         "body_max_total_bytes": 268435456,
     }))
     .expect_err("the old key must not parse");
@@ -557,7 +523,6 @@ fn integral_numbers_load_into_float_fields() {
     std::fs::write(
         &path,
         r#"{
-  "listen": "127.0.0.1:50051",
   "metrics_poll_ms": 1000,
   "profile": [{"name": "t", "predictor": {"base_ms": 400}}],
   "kubernetes": {"enabled": true}
@@ -574,11 +539,7 @@ fn integral_numbers_load_into_float_fields() {
 fn unknown_top_level_key_fails_load() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("config.json");
-    std::fs::write(
-        &path,
-        r#"{"listen": "127.0.0.1:50051", "dashboard_listen": "0.0.0.0:9001"}"#,
-    )
-    .expect("write json");
+    std::fs::write(&path, r#"{"dashboard_listen": "0.0.0.0:9001"}"#).expect("write json");
     let err = Config::load(&path).expect_err("unknown key must not load");
     assert!(
         format!("{err:#}").contains("dashboard_listen"),
@@ -588,22 +549,61 @@ fn unknown_top_level_key_fails_load() {
 
 fn minimal() -> Config {
     parse(json!({
-        "listen": "127.0.0.1:50051",
         "profile": [{"name": "t"}],
         "workerset": [workerset("p", "t", "svc")],
     }))
     .expect("parses")
 }
 
-/// The router's defaults: 256 MiB and 8 MiB in bytes, 60 s, 30 s, 600 s.
+/// The pick settings' defaults: 256 MiB and 8 MiB in bytes, and 600 s.
 #[test]
-fn router_settings_default() {
-    let router = minimal().router();
-    assert_eq!(router.bodies.max_total_bytes, 256 * 1024 * 1024);
-    assert_eq!(router.bodies.max_request_bytes, 8 * 1024 * 1024);
-    assert_eq!(router.bodies.ttl, Duration::from_secs(60));
-    assert_eq!(router.bodies.idle_timeout, Duration::from_secs(30));
-    assert_eq!(router.observation_ttl, Duration::from_secs(600));
+fn pick_settings_default() {
+    let settings = minimal().pick_settings();
+    assert_eq!(settings.body_max_total_bytes, 256 * 1024 * 1024);
+    assert_eq!(settings.body_max_request_bytes, 8 * 1024 * 1024);
+    assert_eq!(settings.observation_ttl_secs, 600);
+}
+
+/// The pick settings hold the body caps of the file, in bytes.
+#[test]
+fn pick_settings_send_the_body_caps_in_bytes() {
+    let mut cfg = minimal();
+    cfg.body_max_total_kb = Some(1024);
+    cfg.body_max_request_kb = Some(64);
+    let settings = cfg.pick_settings();
+    assert_eq!(settings.body_max_total_bytes, 1024 * 1024);
+    assert_eq!(settings.body_max_request_bytes, 64 * 1024);
+}
+
+/// The pick settings hold the `tokenize` and `metrics` sections of the file.
+#[test]
+fn pick_settings_send_the_tokenize_and_metrics_sections() {
+    let cfg = parse(json!({
+        "profile": [{"name": "t"}],
+        "workerset": [workerset("p", "t", "svc")],
+        "tokenize": {
+            "pool_max_idle_per_host": 32,
+            "local": {"mount_dir": "/etc/tokenizers", "warmup": false},
+        },
+        "metrics": {"tenant_labels": ["acme"]},
+    }))
+    .expect("parses");
+    let settings = cfg.pick_settings();
+    assert_eq!(
+        settings.tokenizer_mount_dir.as_deref(),
+        Some("/etc/tokenizers")
+    );
+    assert!(!settings.tokenizer_warmup);
+    assert_eq!(settings.render_pool_max_idle_per_host, Some(32));
+    assert_eq!(
+        settings.tenant_labels,
+        StreamTenantLabels::Allow(vec!["acme".into()])
+    );
+
+    let defaults = minimal().pick_settings();
+    assert_eq!(defaults.tokenizer_mount_dir, None);
+    assert!(defaults.tokenizer_warmup);
+    assert_eq!(defaults.tenant_labels, StreamTenantLabels::None);
 }
 
 /// An absurd KB value clamps at `u64::MAX` instead of wrapping to a tiny cap.
@@ -612,9 +612,9 @@ fn body_limits_saturate_instead_of_wrapping() {
     let mut cfg = minimal();
     cfg.body_max_total_kb = Some(u64::MAX);
     cfg.body_max_request_kb = Some(u64::MAX / 2);
-    let bodies = cfg.router().bodies;
-    assert_eq!(bodies.max_total_bytes, u64::MAX);
-    assert_eq!(bodies.max_request_bytes, u64::MAX);
+    let settings = cfg.pick_settings();
+    assert_eq!(settings.body_max_total_bytes, u64::MAX);
+    assert_eq!(settings.body_max_request_bytes, u64::MAX);
 }
 
 /// The fleet's defaults: one spec per workerset, 1000 ms, 30 s, a 30 s
@@ -640,5 +640,5 @@ fn reap_backstop_follows_a_longer_observation_ttl() {
     let fleet = cfg.fleet().expect("resolves");
     assert_eq!(fleet.workers.observation_ttl, Duration::from_secs(900));
     assert_eq!(fleet.reap.backstop, Duration::from_secs(900));
-    assert_eq!(cfg.router().observation_ttl, Duration::from_secs(900));
+    assert_eq!(cfg.pick_settings().observation_ttl_secs, 900);
 }

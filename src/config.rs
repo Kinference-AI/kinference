@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -19,10 +20,110 @@ use kinference_fleet::ingest::{DEFAULT_REPLAY_TIMEOUT, IngestConfig};
 use kinference_fleet::pool::{ReapPolicy, WorkerSetSpec};
 use kinference_fleet_state::pool::PoolSpec;
 use kinference_fleet_state::profile::ProfileConfig;
-use kinference_router::body_store::BodyLimits;
-use kinference_router::metrics::{MetricsConfig, TenantLabels};
-use kinference_router::service::RouterConfig;
-use kinference_router::tokenizer::TokenizeConfig;
+
+/// `tokenize`: the tokenization settings that gatewayd's pick uses for
+/// every pool. The mode is set per profile.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct TokenizeSettings {
+    /// Idle keep-alive connections that gatewayd keeps per render host.
+    /// `None` means 16.
+    #[serde(default)]
+    pub pool_max_idle_per_host: Option<usize>,
+    #[serde(default)]
+    pub local: LocalTokenizeSettings,
+}
+
+/// `tokenize.local`: the settings of gatewayd's local tokenizer.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LocalTokenizeSettings {
+    /// Directory in gatewayd's pod that holds
+    /// `{mount_dir}/{model_name}/{tokenizer,tokenizer_config}.json`.
+    #[serde(default)]
+    pub mount_dir: Option<PathBuf>,
+    /// Load tokenizers for newly discovered models in the background instead
+    /// of on first request.
+    #[serde(default = "default_warmup")]
+    pub warmup: bool,
+}
+
+impl Default for LocalTokenizeSettings {
+    fn default() -> Self {
+        Self {
+            mount_dir: None,
+            warmup: default_warmup(),
+        }
+    }
+}
+
+fn default_warmup() -> bool {
+    true
+}
+
+/// `metrics`: labelling of the pick's metrics.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct MetricsSettings {
+    /// Which tenants get their own `tenant` label value. Off by default because
+    /// tenants are caller-supplied and therefore unbounded.
+    #[serde(default)]
+    pub tenant_labels: TenantLabels,
+}
+
+/// Which tenants get their own `tenant` label value:
+///
+/// ```json
+/// "tenant_labels": "none"              // default; everything buckets under "default"
+/// "tenant_labels": "all"               // every tenant gets its own label
+/// "tenant_labels": ["acme", "globex"]  // these keep their identity; the rest bucket
+/// ```
+///
+/// `[]` is equivalent to `"none"`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum TenantLabels {
+    #[default]
+    None,
+    /// Unbounded cardinality: about 91 series per (model, qos, tenant).
+    All,
+    Allow(Vec<String>),
+}
+
+// Hand-written instead of `#[serde(untagged)]` so a typo like `"sure"` gets an
+// error naming what was expected, rather than untagged's generic message.
+impl<'de> serde::Deserialize<'de> for TenantLabels {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = TenantLabels;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str(r#""none", "all", or a list of tenant ids"#)
+            }
+
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                match v {
+                    "none" => Ok(TenantLabels::None),
+                    "all" => Ok(TenantLabels::All),
+                    other => Err(E::invalid_value(serde::de::Unexpected::Str(other), &self)),
+                }
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::new();
+                while let Some(s) = seq.next_element::<String>()? {
+                    out.push(s);
+                }
+                Ok(if out.is_empty() {
+                    TenantLabels::None
+                } else {
+                    TenantLabels::Allow(out)
+                })
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 // Unknown top-level keys are a startup error, so a mistyped or renamed key
@@ -30,8 +131,6 @@ use kinference_router::tokenizer::TokenizeConfig;
 // or to `WorkerConfig`.
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// gRPC bind address.
-    pub listen: SocketAddr,
     /// Named bundles of routing tuning that worker sets reference by name.
     ///
     /// Part of a profile is calibrated against hardware and workload, so name
@@ -65,42 +164,29 @@ pub struct Config {
     /// swept mid-flight. Defaults to 600.
     #[serde(default)]
     pub observation_ttl_secs: Option<u64>,
-    /// Server-wide ceiling on buffered request bodies (see `kinference_router::body_store`),
-    /// including uploads in progress. Once full, pushes are refused with
-    /// `RESOURCE_EXHAUSTED`; keep it well under the container memory limit.
-    /// Defaults to 262144 KB (256 MiB).
-    ///
-    /// 1 KB = 1024 bytes. `kinference_body_buffer_bytes` reports in bytes.
+    /// Ceiling on the request bodies that one gatewayd buffers for the pick
+    /// at one time. Keep it well under gatewayd's memory limit. Defaults to
+    /// 262144 KB (256 MiB). 1 KB = 1024 bytes.
     #[serde(default)]
     pub body_max_total_kb: Option<u64>,
-    /// Per-request ceiling on a buffered body, checked against
-    /// `kinference-declared-length` before the first chunk. A 150k-token prompt
-    /// is roughly 1 MiB of JSON. Defaults to 8192 KB (8 MiB).
+    /// Ceiling on one request body that gatewayd buffers for the pick. A
+    /// 150k-token prompt is roughly 1 MiB of JSON. Defaults to 8192 KB
+    /// (8 MiB).
     #[serde(default)]
     pub body_max_request_kb: Option<u64>,
-    /// TTL, in seconds, for a buffered body awaiting `Pick` or `PullBody`. This
-    /// is what guarantees release when a caller vanishes, since `Abort` is
-    /// best-effort. Defaults to 60.
-    #[serde(default)]
-    pub body_ttl_secs: Option<u64>,
-    /// Maximum seconds between two `PushBody` chunks before the push fails with
-    /// `DEADLINE_EXCEEDED`. The push as a whole has no deadline, since it may
-    /// span a slow client upload. Defaults to 30.
-    #[serde(default)]
-    pub body_idle_timeout_secs: Option<u64>,
     /// HTTP bind address for the admin listener: `/readyz`, `/metrics` and `/api`.
     /// Unset disables them.
     #[serde(default)]
     pub admin_listen: Option<SocketAddr>,
     #[serde(default)]
-    pub tokenize: TokenizeConfig,
+    pub tokenize: TokenizeSettings,
     #[serde(default)]
     pub policy: PolicyConfig,
-    /// Labelling of the metrics kinference *publishes* (`kinference_router::metrics`). Not to
-    /// be confused with `metrics_poll_ms` and friends, which concern scraping
+    /// Labelling of the pick's metrics, which gatewayd publishes. Not to be
+    /// confused with `metrics_poll_ms` and friends, which concern scraping
     /// the engines.
     #[serde(default)]
-    pub metrics: MetricsConfig,
+    pub metrics: MetricsSettings,
     /// Derive worker sets from `InferenceWorkerSet` CRs. Independent of
     /// `policy.enabled`, so CRD discovery doesn't require CRD routing rules.
     #[serde(default)]
@@ -157,9 +243,6 @@ impl Config {
                 .map(Duration::from_millis)
                 .unwrap_or(DEFAULT_REPLAY_TIMEOUT),
         };
-        self.tokenize.local.hub_token = std::env::var("HUGGING_FACE_HUB_TOKEN")
-            .ok()
-            .filter(|t| !t.is_empty());
         self.leader_election.identity = leader::identity(std::env::var("POD_NAME").ok());
     }
 
@@ -259,54 +342,37 @@ impl Config {
         Duration::from_secs(self.observation_ttl_secs.unwrap_or(600))
     }
 
-    /// The router's settings.
-    pub fn router(&self) -> RouterConfig {
-        // Config is in KB; everything downstream is in bytes. `saturating_mul`
-        // so an absurd value clamps instead of wrapping to a tiny cap.
-        const KB: u64 = 1024;
-        RouterConfig {
-            tokenize: self.tokenize.clone(),
-            metrics: self.metrics.clone(),
-            bodies: BodyLimits {
-                max_total_bytes: self
-                    .body_max_total_kb
-                    .unwrap_or(256 * 1024)
-                    .saturating_mul(KB),
-                max_request_bytes: self
-                    .body_max_request_kb
-                    .unwrap_or(8 * 1024)
-                    .saturating_mul(KB),
-                // Much shorter than `observation_ttl`: bodies are large and
-                // consumed immediately.
-                ttl: Duration::from_secs(self.body_ttl_secs.unwrap_or(60)),
-                idle_timeout: Duration::from_secs(self.body_idle_timeout_secs.unwrap_or(30)),
-            },
-            observation_ttl: self.observation_ttl(),
-        }
-    }
-
     /// The settings of a pick that the config stream sends to each gatewayd.
     pub fn pick_settings(&self) -> PickSettings {
-        let router = self.router();
+        // Config is in KB; gatewayd counts bytes. `saturating_mul` so an
+        // absurd value clamps instead of wrapping to a tiny cap.
+        const KB: u64 = 1024;
         PickSettings {
-            tokenizer_mount_dir: router
+            tokenizer_mount_dir: self
                 .tokenize
                 .local
                 .mount_dir
+                .as_ref()
                 .map(|dir| dir.to_string_lossy().into_owned()),
-            tokenizer_warmup: router.tokenize.local.warmup,
-            render_pool_max_idle_per_host: router
+            tokenizer_warmup: self.tokenize.local.warmup,
+            render_pool_max_idle_per_host: self
                 .tokenize
                 .pool_max_idle_per_host
                 .map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
-            body_max_request_bytes: router.bodies.max_request_bytes,
-            body_max_total_bytes: router.bodies.max_total_bytes,
-            tenant_labels: match router.metrics.tenant_labels {
+            body_max_request_bytes: self
+                .body_max_request_kb
+                .unwrap_or(8 * 1024)
+                .saturating_mul(KB),
+            body_max_total_bytes: self
+                .body_max_total_kb
+                .unwrap_or(256 * 1024)
+                .saturating_mul(KB),
+            tenant_labels: match &self.metrics.tenant_labels {
                 TenantLabels::None => StreamTenantLabels::None,
                 TenantLabels::All => StreamTenantLabels::All,
-                TenantLabels::Allow(tenants) => StreamTenantLabels::Allow(tenants),
+                TenantLabels::Allow(tenants) => StreamTenantLabels::Allow(tenants.clone()),
             },
-            observation_ttl_secs: router.observation_ttl.as_secs(),
+            observation_ttl_secs: self.observation_ttl().as_secs(),
         }
     }
 

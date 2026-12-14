@@ -2,8 +2,8 @@ apiVersion: v2
 name: kinference
 description: >-
   kinference — an LLM-aware monitor and endpoint picker. Watches a fleet of
-  vLLM/SGLang workers (metrics, KV-cache events, served models) and answers
-  Pick() with the endpoint predicted to serve a request fastest.
+  vLLM/SGLang workers (metrics, KV-cache events, served models), and its
+  gatewayd sends each request to the endpoint predicted to serve it fastest.
 type: application
 # Dev placeholders; the release workflow sets both.
 version: 0.1.0

@@ -4,7 +4,7 @@
 //! Unrelated to `kinference_fleet::scrape`, which scrapes each worker's `/metrics`.
 //!
 //! The server creates the one `Registry` here and lends it to each group,
-//! which registers its own families: `fleet::metrics`, `router::metrics`,
+//! which registers its own families: `fleet::metrics` and
 //! `kinference_controller::metrics`.
 
 use prometheus::{Encoder, Registry, TextEncoder};

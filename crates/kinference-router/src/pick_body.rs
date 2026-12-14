@@ -1,12 +1,12 @@
 //! Pick-time rewrites of the request body.
 //!
-//! `PullBody()` serves a (possibly rewritten) body that the caller forwards
-//! upstream in place of the one it sent. Two rewrites live here:
+//! A pick returns a (possibly rewritten) body that the caller forwards
+//! upstream in place of the client's body. Two rewrites live here:
 //!
 //! 1. The resolved model: `auto` (see `choose_model_for_auto`) or a declared
 //!    alias becomes the concrete model, which the engine requires.
 //! 2. Streaming usage: for `stream=true`, vLLM only emits the final `usage`
-//!    block, which `ReportFinalToken` reports, when
+//!    block, which the caller reports through `final_token`, when
 //!    `stream_options.include_usage=true`, so the flag is forced on. Chat
 //!    completions only: a Messages stream always reports usage.
 //!
@@ -76,7 +76,7 @@ pub(crate) fn apply_pick_body_mutations(
     }
 
     // (2) For streaming chat completions, ensure stream_options.include_usage=true so
-    //     the response carries the final usage block ReportFinalToken reports.
+    //     the response carries the final usage block that `final_token` takes.
     if streaming {
         // Ensure `stream_options` exists AND is an object. `entry` avoids a
         // second borrow of `map`; coercing a malformed value in place (rather

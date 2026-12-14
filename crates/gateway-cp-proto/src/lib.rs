@@ -51,7 +51,7 @@ mod tests {
         let extension_upsert = v1::ExtensionUpsert {
             namespace: "inference".into(),
             name: "picker".into(),
-            class: "kinference_selector".into(),
+            class: "example_selector".into(),
             failure_mode: v1::FailureMode::Closed as i32,
             limits: Some(v1::ExtensionLimits {
                 request_body: v1::RequestBodyLimit::Stream as i32,

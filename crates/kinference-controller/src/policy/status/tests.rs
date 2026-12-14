@@ -110,10 +110,6 @@ fn pcond<'a>(s: &'a InferenceProviderStatus, ty: &str) -> &'a Condition {
 #[test]
 fn no_condition_message_has_a_double_space() {
     let d = dest("workers-h100", &[]);
-    let health = |suppressed, fail| ProviderHealth {
-        suppressed,
-        last_failure: fail,
-    };
     let mut msgs: Vec<String> = Vec::new();
     let mut collect = |conds: &[Condition]| {
         msgs.extend(conds.iter().map(|c| c.message.clone()));
@@ -141,14 +137,7 @@ fn no_condition_message_has_a_double_space() {
         )
         .conditions,
     );
-    collect(&desired_provider_status(&health(false, None), None).conditions);
-    collect(
-        &desired_provider_status(
-            &health(true, Some((FailureKind::Unauthorized, "401".into()))),
-            None,
-        )
-        .conditions,
-    );
+    collect(&desired_provider_status(None).conditions);
     for r in [
         UnresolvedReason::UnsupportedApiFormat,
         UnresolvedReason::Incomplete,
@@ -215,18 +204,13 @@ fn state_tokens_compose_across_the_kinds() {
         Some("Accepted,UnresolvedDestinations,PolicyRefWrongKind")
     );
 
-    // Provider: well-formed but producing nothing.
-    let suppressed = desired_provider_status(
-        &ProviderHealth {
-            suppressed: true,
-            last_failure: Some((FailureKind::Unauthorized, "401".into())),
-        },
-        None,
-    );
+    // Provider: the verdict alone, with no health qualifier.
     assert_eq!(
-        suppressed.state.as_deref(),
-        Some("Accepted,BackendUnauthorized,Suppressed")
+        desired_provider_status(None).state.as_deref(),
+        Some("Accepted")
     );
+    let refused = rejected_provider_status(UnresolvedReason::Incomplete, None);
+    assert_eq!(refused.state.as_deref(), Some("Incomplete"));
 }
 
 /// Never empty on any kind, so a blank column means no status was written.
@@ -244,31 +228,17 @@ fn state_always_carries_at_least_one_token() {
         )
         .state
         .clone(),
-        desired_provider_status(
-            &ProviderHealth {
-                suppressed: false,
-                last_failure: None,
-            },
-            None,
-        )
-        .state
-        .clone(),
+        desired_provider_status(None).state.clone(),
     ] {
         let st = st.expect("state is always written");
         assert!(!st.is_empty(), "and never the empty string");
     }
 }
 
-/// A healthy provider carries `Accepted=True`.
+/// A resolved provider carries `Accepted=True`.
 #[test]
-fn a_healthy_provider_reports_accepted() {
-    let s = desired_provider_status(
-        &ProviderHealth {
-            suppressed: false,
-            last_failure: None,
-        },
-        None,
-    );
+fn a_resolved_provider_reports_accepted() {
+    let s = desired_provider_status(None);
     assert_eq!(pcond(&s, "Accepted").status, "True");
     assert_eq!(pcond(&s, "Accepted").reason, "Accepted");
     assert_eq!(
@@ -276,7 +246,20 @@ fn a_healthy_provider_reports_accepted() {
         "first, like every other kind, since a printer column reads it"
     );
     assert_eq!(pcond(&s, "ResolvedRefs").status, "True");
-    assert_eq!(pcond(&s, "Ready").status, "True");
+}
+
+/// Neither an accepted nor a refused provider reports `Ready`.
+#[test]
+fn a_provider_status_holds_no_ready_condition() {
+    let types = |s: &InferenceProviderStatus| -> Vec<String> {
+        s.conditions.iter().map(|c| c.r#type.clone()).collect()
+    };
+    assert_eq!(
+        types(&desired_provider_status(None)),
+        ["Accepted", "ResolvedRefs"]
+    );
+    let refused = rejected_provider_status(UnresolvedReason::Incomplete, None);
+    assert_eq!(types(&refused), ["Accepted"]);
 }
 
 /// Rejected then fixed lands on True, not on a missing condition.
@@ -284,13 +267,7 @@ fn a_healthy_provider_reports_accepted() {
 fn a_provider_that_recovers_flips_accepted_to_true() {
     let broken = rejected_provider_status(UnresolvedReason::Incomplete, None);
     assert_eq!(pcond(&broken, "Accepted").status, "False");
-    let fixed = desired_provider_status(
-        &ProviderHealth {
-            suppressed: false,
-            last_failure: None,
-        },
-        Some(&broken),
-    );
+    let fixed = desired_provider_status(Some(&broken));
     assert_eq!(pcond(&fixed, "Accepted").status, "True");
 }
 
@@ -632,7 +609,6 @@ fn writer_over(
         pools: kinference_fleet_state::pool::PoolRegistry::new(),
         rejections: crate::policy::worker_sets::RejectionStore::new(),
         metrics: Arc::new(MetricsRegistry::new()),
-        provider_health: Arc::new(kinference_policy::provider_health::ProviderHealthStore::new()),
         leader: rx,
         prom: Arc::new(crate::metrics::ControllerMetrics::new(&registry)),
     };
@@ -1306,9 +1282,6 @@ fn a_refused_provider_reports_the_reason_and_the_fix() {
         "{}",
         accepted.message
     );
-
-    assert_eq!(s.conditions[1].r#type, "Ready");
-    assert_eq!(s.conditions[1].status, "False");
 
     // A refused provider's status carries nothing beyond its verdict. Checked
     // by key set, so any new field leaking through fails here.

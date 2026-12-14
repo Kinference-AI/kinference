@@ -16,7 +16,7 @@
 //!   the live pool set.
 //! - An `InferenceProvider` lives outside the cluster. It resolves to a
 //!   `GatewayBackend` reference, a wire format and a declared model table, and
-//!   the caller of `Pick` dials it. Routing never reads that backend, so
+//!   gatewayd dials it. Routing never reads that backend, so
 //!   what it knows about the provider's health comes from the caller (see
 //!   [`provider_health`]). Only the config stream reads the backend.
 //!
@@ -79,7 +79,7 @@ impl PoolRef {
     }
 }
 
-/// The API call of a request, as the caller of `Pick` named it.
+/// The API call of a request, as the caller of the pick named it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ApiCall {
     #[default]

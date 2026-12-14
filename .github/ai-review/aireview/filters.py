@@ -109,7 +109,7 @@ def size_label(lines, files, config):
 
 
 _TEST_ATTR = re.compile(r"^\+\s*#\[(tokio::)?test")
-_API_PATHS = ("charts/kinference-crds/", "crates/kinference-router/proto/", "charts/kinference/values.yaml")
+_API_PATHS = ("charts/kinference-crds/", "crates/gateway-cp-proto/proto/", "charts/kinference/values.yaml")
 
 
 def heuristics(paths, diff):
@@ -124,7 +124,7 @@ def heuristics(paths, diff):
     api = any(p.startswith(_API_PATHS) for p in paths)
     docs = any(p.startswith("docs/") or p.endswith(".md") for p in paths)
     if api and not docs:
-        warnings.append("A CRD, the picker protocol or the chart values changed, and no doc changed.")
+        warnings.append("A CRD, the config stream or the chart values changed, and no doc changed.")
     return warnings
 
 

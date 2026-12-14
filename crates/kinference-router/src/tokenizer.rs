@@ -14,7 +14,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use futures::future::BoxFuture;
-use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::Error;
@@ -36,16 +35,13 @@ use self::compare::Compare;
 use self::http::HttpRender;
 use self::local::{LocalTokenizeConfig, LocalTokenizer};
 
-/// `tokenize`: tokenization settings shared by all pools. The mode is set
-/// per profile.
-#[derive(Debug, Clone, Deserialize, Default)]
+/// Tokenization settings shared by all pools. The mode is set per profile.
+#[derive(Debug, Clone, Default)]
 pub struct TokenizeConfig {
     /// Idle keep-alive connections kept per host. Set it at or above peak
     /// concurrency when all renders go to a single `render_base_url`. `None` means
     /// 16.
-    #[serde(default)]
     pub pool_max_idle_per_host: Option<usize>,
-    #[serde(default)]
     pub local: LocalTokenizeConfig,
 }
 

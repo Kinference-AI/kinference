@@ -12,11 +12,10 @@ what it is and where its design decisions are written down.
 
 ## The gateway
 
-- Buoyant gateway, `BuoyantIO/gateway`. The proxy that calls
-  Kinference's `Picker` over gRPC and resolves the `BackendBinding`
-  that the controller writes. Its `design/` directory holds the
-  extension and binding designs, and
-  `documents/kinference-manual-verification.md` the full request path.
+- Buoyant gateway, `BuoyantIO/gateway`. The proxy that gatewayd comes
+  from, and that resolves the `BackendBinding` that the controller
+  writes. Its `design/` directory holds the extension and binding
+  designs.
 
 ## Inference routing
 
@@ -28,7 +27,7 @@ what it is and where its design decisions are written down.
 - Gateway API Inference Extension, `kubernetes-sigs/gateway-api-inference-extension`.
   The `InferencePool` API and the ext_proc protocol between a proxy and
   an endpoint picker. Designs in `docs/proposals/`. Bears on the
-  picker contract and on the CRDs.
+  pick and on the CRDs.
 - NVIDIA Dynamo, `ai-dynamo/dynamo` and `ai-dynamo/enhancements`. The
   KV-aware router whose `dynamo-kv-router` crate Kinference depends on
   for the radix tree. Designs in the enhancements repo under `deps/`.
@@ -50,10 +49,10 @@ what it is and where its design decisions are written down.
 - Envoy, `envoyproxy/envoy`. The ext_proc filter is the protocol that
   every other endpoint picker speaks. Its docs under `docs/root/` and
   the api protos describe the body modes and the per-stage metadata.
-  Bears on the picker contract and the body store.
+  Bears on how a proxy holds a body for the pick.
 - agentgateway, `agentgateway/agentgateway`. A Rust proxy that
   implements the client side of the inference extension. Designs in
-  `design/`. Bears on the picker contract.
+  `design/`. Bears on the pick in the proxy.
 - kgateway, `kgateway-dev/kgateway`. An Envoy-based gateway with the
   inference extension. Designs in `design/`. Bears on the
   `BackendBinding` and the route attachment.

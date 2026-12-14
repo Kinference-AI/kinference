@@ -505,7 +505,7 @@ pub fn parse_duration_ms(s: &str) -> Result<f64, String> {
     Ok(total)
 }
 
-/// The closed QoS domain, matching `PickRequest.QosClass`. Also checked here
+/// The closed QoS domain, matching the router's `Qos`. Also checked here
 /// since the policy may have been admitted by an older schema.
 ///
 /// Excludes `unknown`, which `Qos::as_label` emits only on the terminal-report

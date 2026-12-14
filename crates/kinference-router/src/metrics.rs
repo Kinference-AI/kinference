@@ -5,21 +5,16 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use prometheus::{
-    HistogramVec, IntCounter, IntCounterVec, IntGauge, Registry, exponential_buckets,
-};
-use serde::Deserialize;
+use prometheus::{HistogramVec, IntCounter, IntCounterVec, Registry, exponential_buckets};
 
-use kinference_fleet_state::metrics::{histogram_vec, int_counter, int_counter_vec, int_gauge};
+use kinference_fleet_state::metrics::{histogram_vec, int_counter, int_counter_vec};
 use kinference_policy::ApiCall;
 
-/// `metrics`: labelling of the metrics kinference publishes.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Deserialize, Default)]
+/// Labelling of the metrics that the router publishes.
+#[derive(Debug, Clone, Default)]
 pub struct MetricsConfig {
     /// Which tenants get their own `tenant` label value. Off by default because
     /// tenants are caller-supplied and therefore unbounded.
-    #[serde(default)]
     pub tenant_labels: TenantLabels,
 }
 
@@ -27,15 +22,8 @@ pub struct MetricsConfig {
 /// named `default` shares this series under an allowlist.
 pub const DEFAULT_TENANT_LABEL: &str = "default";
 
-/// Which tenants get their own `tenant` label value:
-///
-/// ```json
-/// "tenant_labels": "none"              // default; everything buckets under "default"
-/// "tenant_labels": "all"               // every tenant gets its own label
-/// "tenant_labels": ["acme", "globex"]  // these keep their identity; the rest bucket
-/// ```
-///
-/// `[]` is equivalent to `"none"`.
+/// Which tenants get their own `tenant` label value. `None` buckets every
+/// tenant under [`DEFAULT_TENANT_LABEL`], and `Allow` buckets the rest.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum TenantLabels {
     #[default]
@@ -46,54 +34,15 @@ pub enum TenantLabels {
     Allow(Vec<String>),
 }
 
-// Hand-written instead of `#[serde(untagged)]` so a typo like `"sure"` gets an
-// error naming what was expected, rather than untagged's generic message.
-impl<'de> serde::Deserialize<'de> for TenantLabels {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> serde::de::Visitor<'de> for V {
-            type Value = TenantLabels;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str(r#""none", "all", or a list of tenant ids"#)
-            }
-
-            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
-                match v {
-                    "none" => Ok(TenantLabels::None),
-                    "all" => Ok(TenantLabels::All),
-                    other => Err(E::invalid_value(serde::de::Unexpected::Str(other), &self)),
-                }
-            }
-
-            fn visit_seq<A: serde::de::SeqAccess<'de>>(
-                self,
-                mut seq: A,
-            ) -> Result<Self::Value, A::Error> {
-                let mut out = Vec::new();
-                while let Some(s) = seq.next_element::<String>()? {
-                    out.push(s);
-                }
-                Ok(if out.is_empty() {
-                    TenantLabels::None
-                } else {
-                    TenantLabels::Allow(out)
-                })
-            }
-        }
-        d.deserialize_any(V)
-    }
-}
-
-/// Inter-token-latency bucket layout version. MUST match
-/// `ReportFinalTokenRequest.itl_bucket_layout` in `proto/kinference.proto`; bump
-/// both together if the edges below change. Reports carrying a different
-/// layout are skipped rather than mis-bucketed.
+/// Inter-token-latency bucket layout version. Must match the layout that the
+/// caller puts into `FinalTokenReport::itl_bucket_layout`; bump both together
+/// if the edges below change. Reports carrying a different layout are skipped
+/// rather than mis-bucketed.
 const ITL_BUCKET_LAYOUT: u32 = 1;
 
 /// Prometheus `le` labels for ITL Layout 1, index-aligned to the client's
 /// `itl_bucket_counts`. Upper edges (ms) `[5,10,15,20,30,40,50,75,100,150,
-/// 200,300,500,1000]` plus `+Inf`. Must stay in sync with the proto's Layout 1.
+/// 200,300,500,1000]` plus `+Inf`. Must stay in sync with the caller's Layout 1.
 const ITL_LE_LABELS: [&str; 15] = [
     "5", "10", "15", "20", "30", "40", "50", "75", "100", "150", "200", "300", "500", "1000",
     "+Inf",
@@ -122,18 +71,9 @@ const TOKENIZE_PATHS: [&str; 3] = ["local", "http_fallback", "unavailable"];
 /// Only moves in compare mode.
 const TOKENIZE_COMPARE_RESULTS: [&str; 3] = ["match", "divergence", "error"];
 
-/// `kinference_body_rejected_total{reason}`.
-/// Source: [`crate::body_store::RejectReason::as_label`].
-const BODY_REJECT_REASONS: [&str; 3] = ["declared_too_large", "request_too_large", "server_full"];
-
-/// `kinference_body_aborted_total{reason}`. Source: `crate::grpc::abort_reason_label`.
-const BODY_ABORT_REASONS: [&str; 5] = [
-    "unspecified",
-    "not_dispatched",
-    "pull_failed",
-    "backend_unresolved",
-    "backend_unauthorized",
-];
+/// `kinference_body_aborted_total{reason}`.
+/// Source: `crate::service::AbortKind::as_label`.
+const BODY_ABORT_REASONS: [&str; 2] = ["not_dispatched", "backend_unresolved"];
 
 /// `kinference_policy_decisions_total{outcome}`.
 ///
@@ -154,22 +94,19 @@ const POLICY_DECISION_OUTCOMES: [&str; 9] = [
 /// Outcome of one pick, as the `outcome` label on `kinference_picks_total` and
 /// `kinference_pick_duration_ms`.
 ///
-/// Distinct from the WIRE outcome (`pick_response::Outcome` in the proto):
-/// `DEGRADED` counts as a success here, because a worker was chosen.
+/// A pick on load alone counts as a success here, because a worker was
+/// chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickOutcome {
-    /// Picker returned a worker. `outcome=OK` or `DEGRADED` in the response.
+    /// The pick chose a worker or a provider.
     Success,
     /// The body did not parse, or carried nothing to route on.
-    /// `outcome=BAD_REQUEST`.
     NoOpinion,
-    /// No workers serve the requested model. `outcome=NO_WORKERS`.
+    /// No workers serve the requested model, or a policy refused the request.
     NotFound,
 }
 
 impl PickOutcome {
-    /// Named for the WIRE outcome rather than the variant, since that is what
-    /// an operator sees in a response and in the proto.
     pub fn as_label(self) -> &'static str {
         match self {
             PickOutcome::Success => "ok",
@@ -189,9 +126,9 @@ pub struct RouterMetrics {
     tenants: TenantPolicy,
     /// Whether an ITL report with the wrong bucket count has been logged.
     itl_length_warned: AtomicBool,
-    /// `kinference_prompt_tokens_total{model,qos}`: prompt tokens, from ReportFinalToken.
+    /// `kinference_prompt_tokens_total{model,qos}`: prompt tokens, from `final_token`.
     prompt_tokens: IntCounterVec,
-    /// `kinference_completion_tokens_total{model,qos}`: completion tokens, from ReportFinalToken.
+    /// `kinference_completion_tokens_total{model,qos}`: completion tokens, from `final_token`.
     completion_tokens: IntCounterVec,
     /// `kinference_cached_prompt_tokens_total{model,qos,tenant}`: prompt tokens
     /// the engine served from its prefix cache.
@@ -210,14 +147,14 @@ pub struct RouterMetrics {
     /// per-request completion token counts. Same buckets as `prompt_length`.
     completion_length: HistogramVec,
     /// `kinference_request_duration_ms{model,qos,tenant}`: pick to
-    /// ReportFinalToken.
+    /// `final_token`.
     request_duration_ms: HistogramVec,
     /// `kinference_ttft_ms{model,qos}`: time-to-first-token in milliseconds,
-    /// from `ReportFirstToken`. Streaming requests only; for non-streaming the
+    /// from `first_token`. Streaming requests only; for non-streaming the
     /// reported time is total latency.
     ttft_ms: HistogramVec,
     /// `kinference_provider_ttft_ms{provider,model}`: time-to-first-token for
-    /// off-cluster picks, in milliseconds, from the caller's `ReportFirstToken`.
+    /// off-cluster picks, in milliseconds, from the caller's `first_token`.
     /// A separate family because provider picks never reach
     /// `Observations::finalize`, where `record_ttft` is called.
     ///
@@ -237,29 +174,12 @@ pub struct RouterMetrics {
     /// `kinference_itl_ms_count{model,qos}`: total ITL gap samples (equals the
     /// `le="+Inf"` bucket). Companion to `itl_bucket`.
     itl_count: IntCounterVec,
-    // --- Body buffer (PushBody, Pick, PullBody). ---
-    //
-    // Not labeled by {model,qos}: no model is known at push time.
-    /// `kinference_body_buffer_bytes`: bytes currently held (uploads in progress
-    /// and bodies awaiting a pull). Compare against `body_max_total_kb`, which
-    /// is in KB.
-    body_buffer_bytes: IntGauge,
-    /// `kinference_body_buffer_entries`: buffered bodies currently tracked.
-    body_buffer_entries: IntGauge,
-    /// `kinference_body_pushed_total` / `..._bytes_total`: completed pushes.
-    body_pushed: IntCounter,
-    body_pushed_bytes: IntCounter,
-    /// `kinference_body_rejected_total{reason}`: pushes refused over budget,
-    /// a sign the buffer is under-provisioned.
-    body_rejected: IntCounterVec,
-    /// `kinference_body_reaped_total`: bodies reclaimed by the TTL sweep, i.e.
-    /// callers that vanished without aborting.
-    body_reaped: IntCounter,
-    /// `kinference_body_aborted_total{reason}`: explicit `Abort` calls.
+    /// `kinference_body_aborted_total{reason}`: requests that the caller
+    /// aborted after the pick.
     body_aborted: IntCounterVec,
     // --- CRD routing policy. Not {model,qos}-labeled: these describe the
     // policy machinery, and `rule` is already the useful dimension.
-    /// `kinference_picks_total{api,outcome}`: every Pick() by wire outcome.
+    /// `kinference_picks_total{api,outcome}`: every pick by outcome.
     picks: IntCounterVec,
     /// `kinference_pick_duration_ms{api,outcome}`: the router's own decision latency.
     pick_duration_ms: HistogramVec,
@@ -365,7 +285,7 @@ impl RouterMetrics {
             registry,
             "kinference_cached_prompt_tokens_total",
             "Prompt tokens the ENGINE reports it served from its own prefix \
-                 cache, from ReportFinalToken. Measured by the engine, not \
+                 cache, from the final token report. Measured by the engine, not \
                  predicted by the router: subtract from kinference_prompt_tokens_total \
                  for the prompt tokens that actually cost prefill compute",
             &["model", "qos", "tenant"],
@@ -418,8 +338,8 @@ impl RouterMetrics {
             registry,
             "kinference_request_duration_ms",
             "Router-observed end-to-end request duration in milliseconds: the \
-                 interval from the pick to the caller's ReportFinalToken. Includes \
-                 the caller's own handling and the report's network hop, so it is \
+                 interval from the pick to the final token report. Includes \
+                 the proxy's own handling, so it is \
                  NOT client-observed latency. Only requests that report are counted",
             vec![
                 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0,
@@ -464,48 +384,16 @@ impl RouterMetrics {
             "Total inter-token-latency gap samples, by model and QoS",
             &["model", "qos", "tenant"],
         );
-        // Body-buffer stats.
-        let body_buffer_bytes = int_gauge(
-            registry,
-            "kinference_body_buffer_bytes",
-            "Request-body bytes currently buffered (uploads in progress + bodies awaiting PullBody)",
-        );
-        let body_buffer_entries = int_gauge(
-            registry,
-            "kinference_body_buffer_entries",
-            "Request bodies currently tracked by the body store",
-        );
-        let body_pushed = int_counter(
-            registry,
-            "kinference_body_pushed_total",
-            "Request bodies successfully pushed and buffered",
-        );
-        let body_pushed_bytes = int_counter(
-            registry,
-            "kinference_body_pushed_bytes_total",
-            "Total request-body bytes accepted by PushBody",
-        );
-        let body_rejected = int_counter_vec(
-            registry,
-            "kinference_body_rejected_total",
-            "PushBody calls refused because a buffer budget was exceeded",
-            &["reason"],
-        );
-        let body_reaped = int_counter(
-            registry,
-            "kinference_body_reaped_total",
-            "Buffered bodies reclaimed by the TTL sweep (caller vanished without aborting)",
-        );
         let body_aborted = int_counter_vec(
             registry,
             "kinference_body_aborted_total",
-            "Abort calls, by reason",
+            "Aborted requests, by reason",
             &["reason"],
         );
         let picks = int_counter_vec(
             registry,
             "kinference_picks_total",
-            "Pick() calls by API call and wire outcome: ok, bad_request (the body did not \
+            "Picks by API call and outcome: ok, bad_request (the body did not \
                  parse or carried nothing to route on), no_workers (nothing serves \
                  the requested model). The router's top-line request outcome — \
                  distinct from kinference_policy_decisions_total, which is about CRD \
@@ -515,8 +403,8 @@ impl RouterMetrics {
         let pick_duration_ms = histogram_vec(
             registry,
             "kinference_pick_duration_ms",
-            "How long the router took to answer a Pick(), in milliseconds. This \
-                 is kinference's OWN service latency, not the model's — it covers \
+            "How long the router took to answer a pick, in milliseconds. This \
+                 is the router's OWN latency, not the model's — it covers \
                  scoring and any tokenize round-trip, and ends when the response is \
                  built. Labeled by outcome because a rejected pick is fast and \
                  would otherwise flatter the distribution",
@@ -679,12 +567,6 @@ impl RouterMetrics {
             provider_ttft_ms,
             itl_bucket,
             itl_count,
-            body_buffer_bytes,
-            body_buffer_entries,
-            body_pushed,
-            body_pushed_bytes,
-            body_rejected,
-            body_reaped,
             body_aborted,
             tokenize_failed,
             score_degraded,
@@ -721,9 +603,6 @@ impl RouterMetrics {
         for result in TOKENIZE_COMPARE_RESULTS {
             self.tokenize_compare.with_label_values(&[result]);
         }
-        for reason in BODY_REJECT_REASONS {
-            self.body_rejected.with_label_values(&[reason]);
-        }
         for reason in BODY_ABORT_REASONS {
             self.body_aborted.with_label_values(&[reason]);
         }
@@ -732,30 +611,12 @@ impl RouterMetrics {
         }
     }
 
-    /// One body accepted by `PushBody`.
-    pub fn record_body_pushed(&self, bytes: u64) {
-        self.body_pushed.inc();
-        self.body_pushed_bytes.inc_by(bytes);
-    }
-
-    /// One `PushBody` refused over budget. `reason` comes from
-    /// [`crate::body_store::RejectReason::as_label`] so the label and the
-    /// caller-facing message can't drift.
-    pub fn record_body_rejected(&self, reason: &str) {
-        self.body_rejected.with_label_values(&[reason]).inc();
-    }
-
-    /// One `Abort`, by reason.
+    /// One aborted request, by reason.
     pub fn record_body_aborted(&self, reason: &str) {
         self.body_aborted.with_label_values(&[reason]).inc();
     }
 
-    /// Bodies reclaimed by the TTL sweep.
-    pub fn record_bodies_reaped(&self, count: u64) {
-        self.body_reaped.inc_by(count);
-    }
-
-    /// One completed `Pick()`: its wire outcome and how long the router took.
+    /// One completed pick: its outcome and how long the router took.
     ///
     /// `outcome` is the result handed back to the caller, distinct from the
     /// policy decision in `record_policy_decision`.
@@ -894,12 +755,6 @@ impl RouterMetrics {
         self.policy_revision_mismatch.inc();
     }
 
-    /// Publish the body store's current occupancy. Called from the sweep task.
-    pub fn set_body_buffer(&self, entries: u64, bytes: u64) {
-        self.body_buffer_entries.set(entries as i64);
-        self.body_buffer_bytes.set(bytes as i64);
-    }
-
     /// Prompt tokens the ENGINE served from its prefix cache, if it said.
     ///
     /// `None` means the caller sent no `cached_tokens`, which is not zero; it
@@ -929,7 +784,7 @@ impl RouterMetrics {
         }
     }
 
-    /// Record one `ReportFinalToken`: add the token counts to the per-model/qos
+    /// Record one `final_token`: add the token counts to the per-model/qos
     /// counters and observe the lengths into the per-model/qos histograms. A
     /// blank `model` (undetermined by the caller) is skipped rather than
     /// bucketed under an empty label.
@@ -961,10 +816,10 @@ impl RouterMetrics {
             .observe(completion_tokens as f64);
     }
 
-    /// One completed request, from the pick to `ReportFinalToken`.
+    /// One completed request, from the pick to `final_token`.
     ///
     /// The router's view, not the client's: it includes the caller's own
-    /// handling and the report's network hop. Only requests that report are
+    /// handling. Only requests that report are
     /// counted.
     pub fn record_request_duration(&self, model: &str, qos: &str, tenant: &str, ms: u64) {
         if model.is_empty() {
@@ -1001,12 +856,12 @@ impl RouterMetrics {
     }
 
     /// Merge one request's inter-token-latency bucket counts (from
-    /// `ReportFinalToken.itl_bucket_counts`) into the fleet-wide per-(model,qos)
+    /// `FinalTokenReport::itl_bucket_counts`) into the fleet-wide per-(model,qos)
     /// histogram. `counts[i]` is the number of gaps in Layout-1 bucket `i`
-    /// (non-cumulative on the wire); we accumulate the cumulative count into
+    /// (non-cumulative in the report); we accumulate the cumulative count into
     /// each `le` bucket, which is additive across requests. Skips on empty
     /// `model`, a `layout` that doesn't match [`ITL_BUCKET_LAYOUT`], or a
-    /// `counts` length that doesn't match the layout, as the proto requires.
+    /// `counts` length that doesn't match the layout.
     pub fn record_itl(&self, model: &str, qos: &str, tenant: &str, layout: u32, counts: &[u32]) {
         if model.is_empty() {
             return;
@@ -1019,7 +874,7 @@ impl RouterMetrics {
             );
             return;
         }
-        // Empty is valid: the proto sends it for responses with fewer than two
+        // Empty is valid: the caller sends it for responses with fewer than two
         // chunks.
         if counts.is_empty() {
             return;

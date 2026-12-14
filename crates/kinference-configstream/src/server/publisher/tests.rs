@@ -15,7 +15,6 @@ use kinference_policy::crd::GatewayBackend;
 
 fn cfg() -> GatewayConfig {
     let cfg: GatewayConfig = serde_json::from_value(serde_json::json!({
-        "selector": {"service": "kinference.kinference.svc:50051"},
         "gateways": [{
             "name": "edge/llm",
             "listeners": [{"name": "http", "port": 8080, "pool": "prod/chat"}],
@@ -29,7 +28,6 @@ fn cfg() -> GatewayConfig {
 /// One gateway, `edge/llm`, with a TLS listener that names `edge/llm-cert`.
 fn tls_cfg() -> GatewayConfig {
     let cfg: GatewayConfig = serde_json::from_value(serde_json::json!({
-        "selector": {"service": "kinference.kinference.svc:50051"},
         "secret_namespaces": ["edge"],
         "gateways": [{
             "name": "edge/llm",

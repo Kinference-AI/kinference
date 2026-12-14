@@ -21,8 +21,6 @@ impl fmt::Display for ListenerRef {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// An empty `selector.service`.
-    SelectorService,
     /// A `secret_namespaces` entry that is empty or repeats.
     SecretNamespace(String),
     /// A gateway name that is not `{namespace}/{name}`.
@@ -58,7 +56,6 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::SelectorService => write!(f, "selector.service must be set"),
             Self::SecretNamespace(ns) => write!(
                 f,
                 "secret_namespaces entries must be non-empty and unique, got {ns:?}"

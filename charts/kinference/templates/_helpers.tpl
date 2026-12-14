@@ -37,7 +37,6 @@ values.yaml as a float64, and `toJson` still writes `1000` as `1000`.
 */}}
 {{- define "kinference.config" -}}
 {{- $cfg := deepCopy (.Values.config | default dict) -}}
-{{- $_ := set $cfg "listen" (printf "0.0.0.0:%d" (int .Values.service.grpcPort)) -}}
 {{- $_ := set $cfg "admin_listen" (printf "0.0.0.0:%d" (int .Values.service.adminPort)) -}}
 {{- /* Maps keyed by name become the lists kinference reads, so one entry (or
 one field of it) can be overridden without restating the rest. A null entry
@@ -69,11 +68,6 @@ drops it. */ -}}
 {{- if include "kinference.gatewayEnabled" . -}}
 {{- $gateway := get $cfg "gateway" -}}
 {{- $_ := set $gateway "listen" (printf "0.0.0.0:%d" (int .Values.service.gatewayPort)) -}}
-{{- $selector := get $gateway "selector" | default dict -}}
-{{- $_ := set $gateway "selector" $selector -}}
-{{- if not (hasKey $selector "service") -}}
-{{- $_ := set $selector "service" (printf "%s.%s.svc:%d" (include "kinference.fullname" .) .Release.Namespace (int .Values.service.grpcPort)) -}}
-{{- end -}}
 {{- end -}}
 {{- if or .Values.tokenizers.existingClaim .Values.tokenizers.configMap -}}
 {{- $tokenize := get $cfg "tokenize" | default dict -}}

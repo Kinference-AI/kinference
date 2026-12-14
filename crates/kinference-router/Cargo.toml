@@ -1,6 +1,6 @@
 [package]
 name = "kinference-router"
-description = "The request path: the service, scoring, the picker, the body store, the tokenizer, observations and gRPC"
+description = "The request path: the service, scoring, the picker, the tokenizer and observations"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,12 +10,8 @@ license.workspace = true
 kinference-policy.workspace = true
 kinference-fleet-state.workspace = true
 dynamo-kv-router.workspace = true
-tonic.workspace = true
-prost = "0.14"
-tonic-prost = "0.14"
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tokio-util.workspace = true
-tokio-stream = "0.1"
 futures.workspace = true
 bytes = "1"
 serde.workspace = true
@@ -45,11 +41,6 @@ axum.workspace = true
 tempfile.workspace = true
 # `json`, so the observation test parses the event as a log pipeline would.
 tracing-subscriber = { workspace = true, features = ["json"] }
-
-[build-dependencies]
-tonic-prost-build = "0.14"
-# Bundled `protoc`, so no system protobuf compiler is needed.
-protoc-bin-vendored.workspace = true
 
 [lints]
 workspace = true

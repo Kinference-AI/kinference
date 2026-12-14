@@ -275,8 +275,8 @@ pub struct EndpointCounts {
 /// stream reads the `GatewayBackend` and its Secrets.
 ///
 /// So routing can't tell whether `backendRef` resolves. A dangling ref or a
-/// missing Secret looks healthy until the caller reports otherwise via
-/// `Abort(BACKEND_UNRESOLVED)`.
+/// missing Secret looks healthy until the caller reports otherwise with
+/// an abort.
 #[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[kube(
     group = "kinference.buoyant.io",

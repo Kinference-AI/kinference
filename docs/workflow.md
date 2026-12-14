@@ -142,7 +142,7 @@ form opens the issue again. The same variable turns the closing on.
   - The change needs more than one pull request to land with `main`
     shippable between them.
   - The change alters a contract that something outside this
-    repository depends on: the picker protocol that the gateway calls,
+    repository depends on: the config stream that gatewayd receives,
     the `BackendBinding` that the controller writes, or the schema of
     a CRD. A new chart value or config field does not count on its
     own.

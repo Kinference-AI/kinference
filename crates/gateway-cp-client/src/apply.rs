@@ -701,7 +701,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
             body: Some(pb::upsert::Body::Extension(pb::ExtensionUpsert {
                 namespace: "ns".into(),
                 name: name.into(),
-                class: "kinference_selector".into(),
+                class: "example_selector".into(),
                 failure_mode: pb::FailureMode::Open as i32,
                 limits: Some(pb::ExtensionLimits {
                     request_body: pb::RequestBodyLimit::Stream as i32,
@@ -730,7 +730,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
             .read()
             .extension(&gateway_state::ExtensionKey::new("ns", "picker"))
             .expect("extension present");
-        assert_eq!(ext.class, "kinference_selector");
+        assert_eq!(ext.class, "example_selector");
         assert_eq!(
             ext.failure_mode,
             gateway_config::extension::FailureMode::Open

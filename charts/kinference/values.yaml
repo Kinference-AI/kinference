@@ -33,19 +33,19 @@ logFormat: text
 # Contends with tokenize HTTP and can adopt blocks the engine has evicted.
 enableReplay: false
 
-# Secret with a HUGGING_FACE_HUB_TOKEN key, for gated models.
+# Secret with a HUGGING_FACE_HUB_TOKEN key, for gated models. gatewayd's
+# pod reads it.
 hfTokenSecret: ""
 
-# Tokenizer files mounted at /etc/tokenizers/{model}/tokenizer.json, so
-# local tokenize needs no Hub egress. Set at most one. gatewayd's pod
-# mounts the same source, so a claim must allow both pods.
+# Tokenizer files that gatewayd's pod mounts at
+# /etc/tokenizers/{model}/tokenizer.json, so local tokenize needs no Hub
+# egress. Set at most one.
 tokenizers:
   existingClaim: ""
   configMap: ""
 
 service:
   type: ClusterIP
-  grpcPort: 50051
   adminPort: 9001
   # The config stream. Exposed only when `config.gateway.enabled`.
   gatewayPort: 8443
@@ -60,16 +60,6 @@ podMonitor:
 # For the kube-prometheus-stack Grafana sidecar.
 grafanaDashboard:
   enabled: false
-
-# The gateway Extension (needs the gateway's CRDs), named `name` in the
-# release namespace. No BackendBinding references it.
-extension:
-  enabled: false
-  name: chat-picker
-  # Request header carrying the tenant id.
-  tenantHeader: ""
-  # Interactive (default) | Batch | Deferrable.
-  qos: ""
 
 # One gatewayd next to kinference, from the same image. Needs
 # `config.gateway.enabled`.
@@ -95,7 +85,7 @@ gatewayd:
       memory: 512Mi
 
 # The kinference config (src/config.rs), rendered to JSON. The chart sets
-# listen and admin_listen.
+# admin_listen.
 # When absent it sets policy.namespace and kubernetes.namespace to the
 # release namespace ("" means all) and tokenize.local.mount_dir when
 # `tokenizers` mounts something.
@@ -105,12 +95,10 @@ config:
   # Raise above the worst-case non-streaming response time.
   # observation_ttl_secs: 600
 
-  # Body buffer defaults. Keep the total under the memory limit; raise both
-  # together if kinference_body_rejected_total climbs.
-  # body_max_total_kb: 262144         # 256 MiB server-wide (KB = 1024 bytes)
+  # Caps on the request bodies that gatewayd buffers for the pick. Keep
+  # the total under gatewayd's memory limit.
+  # body_max_total_kb: 262144         # 256 MiB per gatewayd (KB = 1024 bytes)
   # body_max_request_kb: 8192         # 8 MiB per request
-  # body_ttl_secs: 60                 # backstop release (Abort only shortens it)
-  # body_idle_timeout_secs: 30        # max silence between PushBody chunks
 
   # tenant_labels: all is unbounded (about 91 series per model, qos and
   # tenant). Bound it with a list such as [acme, globex]; others go under
@@ -178,8 +166,7 @@ config:
       replay_port: 5558
 
   # Serve the config stream to gatewayd, on `service.gatewayPort`. Needs
-  # `policy` and `kubernetes` enabled. When absent, the chart sets
-  # `selector.service` to this release's Service on `service.grpcPort`.
+  # `policy` and `kubernetes` enabled.
   gateway:
     enabled: false
     # The namespaces whose Secrets kinference watches. The chart renders

@@ -1073,20 +1073,22 @@ async fn a_pick_is_counted_by_tenant_and_destination() {
 /// Not the alias the client asked for, nor what the report says.
 #[tokio::test]
 async fn token_metrics_name_the_model_each_body_was_sent_with() {
-    use crate::proto::picker_server::Picker;
+    use crate::observations::FinalTokenReport;
 
     let (t, _) = local_and_cloud_picks().await;
     for (response_id, prompt_tokens) in [(1, 10), (2, 7)] {
-        t.svc
-            .report_final_token(tonic::Request::new(crate::proto::ReportFinalTokenRequest {
-                response_id,
+        let known = t.svc.final_token(
+            response_id,
+            &FinalTokenReport {
                 model: "what-the-vendor-said".into(),
                 prompt_tokens,
                 completion_tokens: 1,
-                ..Default::default()
-            }))
-            .await
-            .expect("report accepted");
+                cached_tokens: None,
+                itl_bucket_layout: 0,
+                itl_bucket_counts: Vec::new(),
+            },
+        );
+        assert!(known, "the pick left labels for {response_id}");
     }
     let out = t.metrics();
     for line in [
@@ -1143,7 +1145,7 @@ async fn a_good_pick_returns_the_worker_and_reserves_its_state() {
     assert_eq!(model, "qwen");
     assert_eq!(t.render_calls(), 1);
 
-    // What ReportFirstToken and ReportFinalToken will find.
+    // What `first_token` and `final_token` will find.
     assert_eq!(t.svc.observations.pending.len(), 1);
     let meta = t
         .svc
@@ -1623,20 +1625,13 @@ async fn two_pools_serving_one_model_pick_the_less_loaded() {
     ));
 }
 
-/// `start` builds the service from empty handles, and `grpc::server`
-/// serves it.
+/// `start` builds the service from empty handles.
 #[tokio::test]
 async fn start_builds_from_empty_handles() {
     let registry = prometheus::Registry::new();
     let config = RouterConfig {
         tokenize: TokenizeConfig::default(),
         metrics: MetricsConfig::default(),
-        bodies: BodyLimits {
-            max_total_bytes: 1024,
-            max_request_bytes: 512,
-            ttl: Duration::from_secs(1),
-            idle_timeout: Duration::from_secs(1),
-        },
         observation_ttl: Duration::from_secs(1),
     };
     let fleet = FleetHandles {
@@ -1654,7 +1649,6 @@ async fn start_builds_from_empty_handles() {
         KinferenceService::start(config, fleet, policy, &registry, CancellationToken::new())
             .expect("a service");
     assert!(service.policy.is_none());
-    let _server = crate::grpc::server(service);
 }
 
 const MESSAGES_BODY: &[u8] = br#"{"model":"qwen","max_tokens":8,"stream":true,"system":"be brief","messages":[{"role":"user","content":"hi"}]}"#;

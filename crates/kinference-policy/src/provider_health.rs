@@ -1,13 +1,13 @@
-//! What kinference learns about a provider from the caller, and nothing else.
+//! What the router learns about a provider from its caller, and nothing else.
 //!
-//! kinference never talks to a provider or reads its `GatewayBackend`, so
-//! everything here arrives from the caller, over `ReportFirstToken` and
-//! `Abort`:
+//! The router never talks to a provider or reads its `GatewayBackend`, so
+//! everything here arrives from the caller, through the router's
+//! `first_token` and `abort`:
 //!
 //! - Latency, as a trailing-window p95 of caller-reported TTFT, used by
 //!   `EstimatedTTFT` and `backend.observedTTFTP95` predicates.
 //! - Whether it works at all. A dangling `backendRef` or a bad credential is
-//!   invisible to kinference, so without these reports a misconfigured provider
+//!   invisible to the router, so without these reports a misconfigured provider
 //!   would keep winning picks.
 //!
 //! Repeated failures suppress a provider briefly, per replica. Suppression
@@ -39,10 +39,9 @@ const SUPPRESS_FOR: Duration = Duration::from_secs(30);
 /// Why a provider stopped being dispatched to. Ordered by how actionable it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
-    /// `Abort(BACKEND_UNRESOLVED)`: the caller could not resolve the
-    /// `GatewayBackend`.
+    /// The caller could not resolve the `GatewayBackend`.
     Unresolved,
-    /// `Abort(BACKEND_UNAUTHORIZED)`, or a 401/403 from the vendor.
+    /// A 401 or a 403 from the vendor.
     Unauthorized,
     /// A 5xx from the vendor, or no response at all.
     Upstream,

@@ -153,7 +153,7 @@
       "id": 2,
       "type": "stat",
       "title": "Success rate",
-      "description": "Share of `Pick()` calls returning `ok`. Deliberately NOT clamped: at zero traffic this shows 'idle' rather than a synthetic 100%, because a fake success rate is indistinguishable from a real one. Thresholds are PLACEHOLDERS — the code supplies none. Recalibrate from your own baseline.\n\nRead it against the outcome graph below: a dip is either `no_workers` (discovery or readiness) or `bad_request` (the caller), and those need different people.",
+      "description": "Share of picks that return `ok`. Deliberately NOT clamped: at zero traffic this shows 'idle' rather than a synthetic 100%, because a fake success rate is indistinguishable from a real one. Thresholds are PLACEHOLDERS — the code supplies none. Recalibrate from your own baseline.\n\nRead it against the outcome graph below: a dip is either `no_workers` (discovery or readiness) or `bad_request` (the caller), and those need different people.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -458,7 +458,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "Responses",
-      "description": "Every `Pick()` by wire outcome. `no_workers` means discovery or readiness, not policy — cross-check against the worker graph on the left. Distinct from `kinference_policy_decisions_total` in the Routing row: a pick that resolved no policy at all still returns `ok`, so the two can disagree without either being wrong.",
+      "description": "Every pick by outcome. `no_workers` means discovery or readiness, not policy — cross-check against the worker graph on the left. Distinct from `kinference_policy_decisions_total` in the Routing row: a pick that resolved no policy at all still returns `ok`, so the two can disagree without either being wrong.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -572,7 +572,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "Decision latency",
-      "description": "How long kinference itself took to answer `Pick()`. This is NOT model latency — it is tokenize + prefix lookup + scoring + policy. Filtered to `outcome=\"ok\"` on purpose: `no_workers` picks fail fast and, left in, drag the aggregate p99 DOWN exactly when the fleet is broken. Buckets top out at 5000 ms.",
+      "description": "How long the router took to answer a pick. This is NOT model latency — it is tokenize + prefix lookup + scoring + policy. Filtered to `outcome=\"ok\"` on purpose: `no_workers` picks fail fast and, left in, drag the aggregate p99 DOWN exactly when the fleet is broken. Buckets top out at 5000 ms.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -725,7 +725,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "Memory usage",
-      "description": "Container working set per kinference pod, against its configured limit. NOT a kinference metric: the registry is a fresh `Registry::new()` rather than the default one, so there are no `process_*` collectors and this comes from cAdvisor and kube-state-metrics instead.\n\nWorth a panel because kinference's memory is dominated by things that grow with traffic rather than with time: the radix prefix index and the request-body buffer. Working set climbing toward the limit while `kinference_index_blocks` climbs too is the index; climbing while `kinference_body_buffer_bytes` climbs is a body leak.",
+      "description": "Container working set per kinference pod, against its configured limit. NOT a kinference metric: the registry is a fresh `Registry::new()` rather than the default one, so there are no `process_*` collectors and this comes from cAdvisor and kube-state-metrics instead.\n\nWorth a panel because kinference's memory is dominated by the radix prefix index, which grows with traffic rather than with time. Working set climbing toward the limit while `kinference_index_blocks` climbs too is the index.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -835,7 +835,7 @@
       "id": 10,
       "type": "timeseries",
       "title": "CPU usage",
-      "description": "Container CPU per kinference pod against its limit, in cores. Like the memory panel beside it this comes from cAdvisor and kube-state-metrics, not from kinference — the registry is a fresh `Registry::new()` so there are no `process_*` collectors.\n\nTHE SERIES TO WATCH IS `throttled` ON THE RIGHT AXIS, not the cores line. CFS enforces a CPU limit per 100ms period, so a container at half its limit on average can still be stalled inside individual periods — and a picker being stalled shows up to callers as `Pick()` latency, not as high CPU. Cores can look comfortable while throttling is hurting; if `throttled` is persistently non-zero, raise the limit rather than reading the average as reassurance.\n\nCross-read with the decision-latency panel above: throttling and a p99 rise together mean the limit, not the workload.",
+      "description": "Container CPU per kinference pod against its limit, in cores. Like the memory panel beside it this comes from cAdvisor and kube-state-metrics, not from kinference — the registry is a fresh `Registry::new()` so there are no `process_*` collectors.\n\nTHE SERIES TO WATCH IS `throttled` ON THE RIGHT AXIS, not the cores line. CFS enforces a CPU limit per 100ms period, so a container at half its limit on average can still be stalled inside individual periods — and a picker being stalled shows up as pick latency, not as high CPU. Cores can look comfortable while throttling is hurting; if `throttled` is persistently non-zero, raise the limit rather than reading the average as reassurance.\n\nCross-read with the decision-latency panel above: throttling and a p99 rise together mean the limit, not the workload.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -4629,7 +4629,7 @@
     {
       "id": 66,
       "type": "row",
-      "title": "Admission control & body store",
+      "title": "Aborted requests",
       "description": "The request-body buffer.",
       "collapsed": true,
       "gridPos": {
@@ -4640,327 +4640,10 @@
       },
       "panels": [
         {
-          "id": 61,
-          "type": "timeseries",
-          "title": "Body buffer",
-          "description": "Request bodies currently held for the pull-based body flow. PER REPLICA, never summed: the body store is per-process and one hot replica is exactly the failure mode a fleet sum erases. Reported in BYTES, while the config knob that bounds it (`body_max_total_kb`) is in KB.",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "gridPos": {
-            "h": 7,
-            "w": 12,
-            "x": 0,
-            "y": 166
-          },
-          "fieldConfig": {
-            "defaults": {
-              "custom": {
-                "drawStyle": "line",
-                "lineInterpolation": "linear",
-                "lineWidth": 2,
-                "fillOpacity": 10,
-                "spanNulls": true,
-                "showPoints": "never",
-                "stacking": {
-                  "mode": "none"
-                },
-                "axisPlacement": "auto"
-              },
-              "unit": "bytes",
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "green",
-                    "value": null
-                  }
-                ]
-              }
-            },
-            "overrides": [
-              {
-                "matcher": {
-                  "id": "byRegexp",
-                  "options": "^entries"
-                },
-                "properties": [
-                  {
-                    "id": "custom.axisPlacement",
-                    "value": "right"
-                  },
-                  {
-                    "id": "unit",
-                    "value": "short"
-                  }
-                ]
-              }
-            ]
-          },
-          "options": {
-            "legend": {
-              "showLegend": false,
-              "displayMode": "list",
-              "placement": "bottom",
-              "calcs": []
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "${DS_PROMETHEUS}"
-              },
-              "editorMode": "code",
-              "expr": "kinference_body_buffer_bytes{namespace=\"$namespace\", pod=~\"$pod\"}",
-              "refId": "A",
-              "range": true,
-              "legendFormat": "bytes · {{pod}}"
-            },
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "${DS_PROMETHEUS}"
-              },
-              "editorMode": "code",
-              "expr": "kinference_body_buffer_entries{namespace=\"$namespace\", pod=~\"$pod\"}",
-              "refId": "B",
-              "range": true,
-              "legendFormat": "entries · {{pod}}"
-            }
-          ]
-        },
-        {
-          "id": 62,
-          "type": "timeseries",
-          "title": "Body store",
-          "description": "`pushed − reaped` sustained above zero is the leak rate driving the buffer panel upward. Bodies are reclaimed by a TTL sweep, so a healthy system has these two tracking each other with a lag equal to the TTL.",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "gridPos": {
-            "h": 7,
-            "w": 6,
-            "x": 12,
-            "y": 166
-          },
-          "fieldConfig": {
-            "defaults": {
-              "custom": {
-                "drawStyle": "line",
-                "lineInterpolation": "linear",
-                "lineWidth": 2,
-                "fillOpacity": 10,
-                "spanNulls": true,
-                "showPoints": "never",
-                "stacking": {
-                  "mode": "none"
-                },
-                "axisPlacement": "auto"
-              },
-              "unit": "suffix:rpm",
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "green",
-                    "value": null
-                  }
-                ]
-              }
-            },
-            "overrides": [
-              {
-                "matcher": {
-                  "id": "byRegexp",
-                  "options": ".*bytes"
-                },
-                "properties": [
-                  {
-                    "id": "custom.axisPlacement",
-                    "value": "right"
-                  },
-                  {
-                    "id": "unit",
-                    "value": "Bps"
-                  }
-                ]
-              }
-            ]
-          },
-          "options": {
-            "legend": {
-              "showLegend": false,
-              "displayMode": "list",
-              "placement": "bottom",
-              "calcs": []
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "${DS_PROMETHEUS}"
-              },
-              "editorMode": "code",
-              "expr": "60 * sum(rate(kinference_body_pushed_total{namespace=\"$namespace\", pod=~\"$pod\"}[$__rate_interval]))",
-              "refId": "A",
-              "range": true,
-              "legendFormat": "pushed"
-            },
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "${DS_PROMETHEUS}"
-              },
-              "editorMode": "code",
-              "expr": "60 * sum(rate(kinference_body_reaped_total{namespace=\"$namespace\", pod=~\"$pod\"}[$__rate_interval]))",
-              "refId": "B",
-              "range": true,
-              "legendFormat": "reaped"
-            },
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "${DS_PROMETHEUS}"
-              },
-              "editorMode": "code",
-              "expr": "sum(rate(kinference_body_pushed_bytes_total{namespace=\"$namespace\", pod=~\"$pod\"}[$__rate_interval]))",
-              "refId": "C",
-              "range": true,
-              "legendFormat": "pushed bytes"
-            }
-          ]
-        },
-        {
-          "id": 63,
-          "type": "timeseries",
-          "title": "Body rejections",
-          "description": "`server_full` is a CAPACITY signal needing operator action; `declared_too_large` and `request_too_large` are CLIENT errors needing none. Three different meanings in one family — never alert on their sum.",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "gridPos": {
-            "h": 7,
-            "w": 6,
-            "x": 18,
-            "y": 166
-          },
-          "fieldConfig": {
-            "defaults": {
-              "custom": {
-                "drawStyle": "line",
-                "lineInterpolation": "linear",
-                "lineWidth": 2,
-                "fillOpacity": 10,
-                "spanNulls": true,
-                "showPoints": "never",
-                "stacking": {
-                  "mode": "none"
-                },
-                "axisPlacement": "auto"
-              },
-              "unit": "suffix:rpm",
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "green",
-                    "value": null
-                  }
-                ]
-              }
-            },
-            "overrides": [
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "server_full"
-                },
-                "properties": [
-                  {
-                    "id": "color",
-                    "value": {
-                      "mode": "fixed",
-                      "fixedColor": "#D32F2F"
-                    }
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "declared_too_large"
-                },
-                "properties": [
-                  {
-                    "id": "color",
-                    "value": {
-                      "mode": "fixed",
-                      "fixedColor": "#FF9800"
-                    }
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "request_too_large"
-                },
-                "properties": [
-                  {
-                    "id": "color",
-                    "value": {
-                      "mode": "fixed",
-                      "fixedColor": "#FF9800"
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          "options": {
-            "legend": {
-              "showLegend": false,
-              "displayMode": "list",
-              "placement": "bottom",
-              "calcs": []
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "${DS_PROMETHEUS}"
-              },
-              "editorMode": "code",
-              "expr": "60 * sum by (reason) (rate(kinference_body_rejected_total{namespace=\"$namespace\"}[$__rate_interval]))",
-              "refId": "A",
-              "range": true,
-              "legendFormat": "{{reason}}"
-            }
-          ]
-        },
-        {
           "id": 64,
           "type": "timeseries",
-          "title": "Body aborts",
-          "description": "`backend_unauthorized` and `backend_unresolved` are routing or config bugs. `not_dispatched` is the normal outcome for a client that changed its mind and is not a fault at all. `pull_failed` is a backend problem. Same family, three different meanings — the colour split is what makes this readable.",
+          "title": "Aborted requests",
+          "description": "Requests that gatewayd aborted after the pick, by reason. `backend_unresolved` is a routing or config bug: gatewayd could not resolve the provider's backend. `not_dispatched` means that gatewayd never sent the request to the destination, for example because the client went away.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
@@ -4969,7 +4652,7 @@
             "h": 6,
             "w": 12,
             "x": 0,
-            "y": 173
+            "y": 166
           },
           "fieldConfig": {
             "defaults": {
@@ -4999,8 +4682,8 @@
             "overrides": [
               {
                 "matcher": {
-                  "id": "byRegexp",
-                  "options": "backend_(unauthorized|unresolved)"
+                  "id": "byName",
+                  "options": "backend_unresolved"
                 },
                 "properties": [
                   {
@@ -5016,36 +4699,6 @@
                 "matcher": {
                   "id": "byName",
                   "options": "not_dispatched"
-                },
-                "properties": [
-                  {
-                    "id": "color",
-                    "value": {
-                      "mode": "fixed",
-                      "fixedColor": "#9E9E9E"
-                    }
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "pull_failed"
-                },
-                "properties": [
-                  {
-                    "id": "color",
-                    "value": {
-                      "mode": "fixed",
-                      "fixedColor": "#FF9800"
-                    }
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "unspecified"
                 },
                 "properties": [
                   {

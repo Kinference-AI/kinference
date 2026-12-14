@@ -61,9 +61,10 @@ worker set is `Accepted`. The script then sends one chat completion to
 gatewayd's listener. gatewayd makes the pick in its own process, so the
 script checks that
 `kinference_picks_total{api="chat_completions",outcome="ok"}` on
-gatewayd's `/metrics` rose by one, and that the same family on
-Kinference's `/metrics` did not change. Every wait is bounded; when a step
-fails, the script says which step timed out.
+gatewayd's `/metrics` rose by one. The script also checks that
+Kinference's `/metrics` serves no `kinference_picks_total`, and that the
+Service of Kinference lists only the `admin` and `gateway` ports. Every
+wait is bounded; when a step fails, the script says which step timed out.
 
 You can also apply the manifests yourself and do the rest by hand:
 
@@ -255,10 +256,6 @@ curl -s localhost:18080/v1/chat/completions \
 gatewayd picks a worker in its own process and forwards the request to
 that worker. `kinference_picks_total` on gatewayd's admin port, 9002,
 counts the pick.
-
-To put Kinference behind the Buoyant gateway and its control plane
-instead, follow `documents/kinference-manual-verification.md` in the
-gateway repo.
 
 ## Tear down
 

@@ -2,7 +2,7 @@
 #
 # The image ships no config; mount one and pass --config, e.g.
 #
-#   docker run --rm -p 50051:50051 \
+#   docker run --rm -p 9001:9001 \
 #       -v $(pwd)/config.json:/etc/kinference/config.json:ro \
 #       kinference --config /etc/kinference/config.json
 
@@ -67,7 +67,6 @@ COPY --from=builder --chown=10001:10001 /out/home /home/app
 ENV HOME=/home/app
 
 USER 10001
-EXPOSE 50051
 
 ENV RUST_LOG=info
 

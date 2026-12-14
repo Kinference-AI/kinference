@@ -206,9 +206,9 @@ fn pending_observations_sweep_keeps_fresh() {
     assert_eq!(pending.len(), 1);
 }
 
-/// `RequestLabels` round-trips the labels a feedback RPC reads back.
+/// `RequestLabels` round-trips the labels that `final_token` reads back.
 ///
-/// `ReportFinalToken` uses these to label the token and ITL metrics. Both
+/// `final_token` uses these to label the token and ITL metrics. Both
 /// local and provider picks carry the caller's real `qos`.
 #[test]
 fn request_labels_round_trip_the_metric_labels() {
@@ -233,7 +233,7 @@ fn request_labels_round_trip_the_metric_labels() {
     assert_eq!(got.tenant, "acme");
     assert!(got.provider.is_none());
 
-    // Taking consumes, so a second ReportFinalToken finds nothing.
+    // Taking consumes, so a second `final_token` finds nothing.
     assert!(labels.take(1).is_none(), "take must consume the entry");
 
     // A provider pick carries the same request-side labels plus `provider`.

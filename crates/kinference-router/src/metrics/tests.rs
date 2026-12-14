@@ -751,7 +751,7 @@ fn has_line(out: &str, line: &str) -> bool {
 fn preinit_creates_every_closed_set_series_at_zero() {
     let out = metrics().render();
 
-    let counters: [(&str, &[&str]); 6] = [
+    let counters: [(&str, &[&str]); 5] = [
         (
             r#"kinference_picks_total{api="chat_completions",outcome="#,
             &PICK_OUTCOMES,
@@ -764,10 +764,6 @@ fn preinit_creates_every_closed_set_series_at_zero() {
         (
             "kinference_tokenize_compare_total{result=",
             &TOKENIZE_COMPARE_RESULTS,
-        ),
-        (
-            "kinference_body_rejected_total{reason=",
-            &BODY_REJECT_REASONS,
         ),
         ("kinference_body_aborted_total{reason=", &BODY_ABORT_REASONS),
     ];
@@ -846,16 +842,16 @@ fn degrade_reason_labels_match_the_enum() {
 }
 
 #[test]
-fn body_reject_reason_labels_match_the_enum() {
-    use crate::body_store::RejectReason as R;
-    let all = [R::DeclaredTooLarge, R::RequestTooLarge, R::ServerFull];
+fn body_abort_reason_labels_match_the_enum() {
+    use crate::service::AbortKind as K;
+    let all = [K::NotDispatched, K::BackendUnresolved];
     for v in all {
         match v {
-            R::DeclaredTooLarge | R::RequestTooLarge | R::ServerFull => {}
+            K::NotDispatched | K::BackendUnresolved => {}
         }
     }
-    let from_enum: Vec<&str> = all.into_iter().map(|r| r.as_label()).collect();
-    assert_eq!(from_enum, BODY_REJECT_REASONS);
+    let from_enum: Vec<&str> = all.into_iter().map(|k| k.as_label()).collect();
+    assert_eq!(from_enum, BODY_ABORT_REASONS);
 }
 
 /// `cached_tokens_absent` and `cached_tokens_reported` partition every
@@ -931,21 +927,6 @@ fn unknown_qos_is_its_own_label_value() {
         ),
         "{out}"
     );
-}
-
-/// The PICK path must keep mapping an unrecognized wire value to `Interactive`.
-///
-/// Policy matches on QoS, so declassifying there would change routing.
-#[test]
-fn from_proto_never_yields_unknown() {
-    use crate::observations::Qos;
-    for wire in [-1i32, 0, 1, 2, 3, 99] {
-        assert_ne!(
-            Qos::from_proto(wire).as_label(),
-            "unknown",
-            "wire value {wire} must not declassify a pick"
-        );
-    }
 }
 
 /// The prediction histogram is labelled per worker and shares `kinference_ttft_ms`'s

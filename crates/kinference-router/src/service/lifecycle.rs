@@ -1,4 +1,4 @@
-//! The pick path behind `Pick()`: one request from body to chosen endpoint,
+//! The pick path behind `pick`: one request from body to chosen endpoint,
 //! and the observation it leaves behind.
 //!
 //! `pick_and_record` is five steps, each a method with a typed result the
@@ -12,9 +12,9 @@ use std::time::Instant;
 use super::*;
 use crate::observations::PendingObservation;
 
-/// What `Pick()` carried, read by every step of the pick.
+/// What the caller of `pick` passed, read by every step of the pick.
 pub(crate) struct PickInput<'a> {
-    /// The pushed body, forwarded unchanged unless a step rewrites it.
+    /// The request body, forwarded unchanged unless a step rewrites it.
     pub body: &'a [u8],
     /// Minted by the caller; see `mint_response_id`.
     pub request_id: u64,
@@ -39,7 +39,7 @@ struct BodyFacts {
     max_tokens: Option<i64>,
 }
 
-/// The body as `PullBody` will serve it. `None`: the pushed body goes out
+/// The body that the caller forwards. `None`: the request body goes out
 /// unchanged, which the outcome spells as an empty body.
 struct WireBody {
     rewritten: Option<Vec<u8>>,
@@ -117,7 +117,7 @@ enum Selected {
 }
 
 impl KinferenceService {
-    /// The full pick path behind gRPC `Pick()`. A refusal returns from the
+    /// The full pick path behind `pick`. A refusal returns from the
     /// step that found it and writes no state.
     pub(crate) async fn pick_and_record(&self, req: PickInput<'_>) -> PickAndRecordOutcome {
         let parsed = match Self::parse(&req) {
@@ -882,8 +882,8 @@ impl KinferenceService {
                     qos: req.qos,
                     tenant: req.identity.tenant.clone(),
                 });
-                // For ReportFinalToken; the record above is consumed earlier, at
-                // ReportFirstToken.
+                // For `final_token`; the record above is consumed earlier, at
+                // `first_token`.
                 self.observations.labels.insert(
                     req.request_id,
                     RequestMeta {
@@ -964,18 +964,10 @@ impl KinferenceService {
     }
 
     /// Release everything held for `response_id` because the request will never
-    /// complete. Backs the `Abort` RPC.
-    ///
-    /// Returns `(released, bytes_released)`. `released` is false only for an
-    /// unknown id or a duplicate abort; never an error, since `Abort` is
-    /// idempotent.
-    ///
-    /// Releases the inflight dispatch for both abort reasons, since after
-    /// `PULL_FAILED` no `ReportFirstToken` is coming either.
-    pub(crate) fn abort_request(&self, response_id: u64) -> (bool, u64) {
-        let (body_released, bytes) = self.bodies.store.abort(response_id);
-        let obs_released = self.observations.abort(response_id);
+    /// complete. Returns false for an unknown id or a second abort.
+    pub(crate) fn abort_request(&self, response_id: u64) -> bool {
+        let released = self.observations.abort(response_id);
         self.observations.labels.take(response_id);
-        (body_released || obs_released, bytes)
+        released
     }
 }

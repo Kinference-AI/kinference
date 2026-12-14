@@ -1,13 +1,10 @@
-# More than one replica multiplies ZMQ ingest traffic and splits in-flight
-# tracking (less precise waits); every replica still sees every KV event.
+# More than one replica multiplies ZMQ ingest traffic; every replica still
+# sees every KV event.
 #
 # To scale past one replica:
 #  1. Set `config.leader_election.enabled=true`; one replica writes CRD status.
 #  2. Set strategyType=RollingUpdate.
 #  3. Add a PodDisruptionBudget with minAvailable: 1.
-#
-# Every call for one request (PushBody, Pick, PullBody, the reports) must
-# reach the same replica: stream_id and response_id are process-local.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -64,19 +61,9 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            {{- if .Values.hfTokenSecret }}
-            - name: HUGGING_FACE_HUB_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.hfTokenSecret }}
-                  key: HUGGING_FACE_HUB_TOKEN
-            {{- end }}
           ports:
             - name: admin
               containerPort: {{ .Values.service.adminPort }}
-              protocol: TCP
-            - name: grpc
-              containerPort: {{ .Values.service.grpcPort }}
               protocol: TCP
             {{- if include "kinference.gatewayEnabled" . }}
             - name: gateway
@@ -87,13 +74,8 @@ spec:
             - name: config
               mountPath: /etc/kinference
               readOnly: true
-            {{- if or .Values.tokenizers.existingClaim .Values.tokenizers.configMap }}
-            - name: tokenizers
-              mountPath: /etc/tokenizers
-              readOnly: true
-            {{- end }}
-          # Ready means able to serve a Pick, not that any worker exists; it
-          # only fails while policy is on and the CRD watch has not listed.
+          # Ready does not mean that any worker exists; it only fails while
+          # policy is on and the CRD watch has not listed.
           readinessProbe:
             httpGet:
               path: /readyz
@@ -104,7 +86,7 @@ spec:
           # Catches hard hangs only.
           livenessProbe:
             tcpSocket:
-              port: grpc
+              port: admin
             initialDelaySeconds: 30
             periodSeconds: 30
             failureThreshold: 3
@@ -114,12 +96,3 @@ spec:
         - name: config
           configMap:
             name: {{ include "kinference.fullname" . }}-config
-        {{- if .Values.tokenizers.existingClaim }}
-        - name: tokenizers
-          persistentVolumeClaim:
-            claimName: {{ .Values.tokenizers.existingClaim }}
-        {{- else if .Values.tokenizers.configMap }}
-        - name: tokenizers
-          configMap:
-            name: {{ .Values.tokenizers.configMap }}
-        {{- end }}

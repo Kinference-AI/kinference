@@ -30,8 +30,7 @@ pub struct ProfileTokenizeConfig {
 
 /// Latency-model coefficients consumed by
 /// `router::picker::predicted_wait_ms` / `compute_queue_cost`. Refit these
-/// from the `kinference::observation` log events. Same values drive every routing decision
-/// regardless of which front-end (gRPC `Pick()`) accepted the request.
+/// from the `kinference::observation` log events.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct PredictorConfig {
     /// Fixed per-request overhead added to every prediction, in

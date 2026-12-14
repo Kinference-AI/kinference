@@ -11,38 +11,37 @@ each module owns; this page says only when each module runs.
 
 1. Load and validate the config from the path on the command line. This
    is the only read of the environment.
-2. Bind the gRPC listener, so that a port clash fails before anything else
-   starts.
+2. Bind the listener of the config stream, if the `gateway` section is
+   enabled, so that a port clash fails before anything else starts.
 3. Create the one Prometheus registry. Every subsystem below registers its
    families in it.
-4. Create the policy store, if policy is enabled, and the store of
-   provider health. The policy store starts empty, and `/readyz` reports
-   not ready until the control plane has filled it.
+4. Create the policy store, if policy is enabled. The policy store starts
+   empty, and `/readyz` reports not ready until the control plane has
+   filled it.
 5. Build the discovery factory from the controller crate. Through the
    factory, the fleet gets Kubernetes discovery without holding a client.
 6. Call `Fleet::new`, which builds the pool registry, the model index, the
    scrape registry, the coordinator and the pool manager. Nothing runs
-   yet; the handles exist so that the server can build the router against
-   them.
-7. Call `KinferenceService::start`, which builds the tokenizer, the scoring
-   reads over the fleet handles, the body store and the observations. It
-   also spawns the two sweeps that expire bodies and observations past
-   their TTL.
-8. Call `Fleet::start`, which materializes the worker sets that the config
+   yet.
+7. Call `Fleet::start`, which materializes the worker sets that the config
    declares and runs the coordinator loop. From here on, the coordinator
    can add workers.
-9. Call `controller::start`. It connects to the API server and runs the
+8. Call `controller::start`. It connects to the API server and runs the
    worker-set watch (or, with Kubernetes off, only the reap sweep), then
    the CRD watch, the elector, and the status and binding writers. It
    returns a handle, and the server awaits the handle's `shutdown` at the
    end.
-10. Call `admin::spawn`, if the config sets an admin address. The admin
-    listener serves `/readyz`, `/metrics` and the read-only policy API.
-11. Log that kinference is ready and serve the `Picker` service until
-    SIGTERM or SIGINT arrives.
+9. Call `admin::spawn`, if the config sets an admin address. The admin
+   listener serves `/readyz`, `/metrics` and the read-only policy API.
+10. Spawn the publisher and the server of the config stream, if the
+    `gateway` section is enabled.
+11. Log that kinference is ready and wait until SIGTERM or SIGINT arrives.
 
-Shutdown runs in reverse. The signal stops the gRPC server from accepting
-requests. The server cancels the token that it gave every task. Then
+Kinference starts no router. gatewayd calls `KinferenceService::start` in
+its own process, when the first pick settings arrive.
+
+Shutdown runs in reverse. The server cancels the token that it gave every
+task, and waits for the tasks of the config stream. Then
 `Controller::shutdown` waits a bounded moment for the elector to vacate
 its Lease, so that a peer can take over without waiting for the Lease to
 expire.
@@ -54,8 +53,7 @@ reference to an inference pool, and `gateway-runtime` adds the pick as
 the last instance of such a route. The pick reads the fleet state and the
 policy that the config stream delivers to gatewayd's store. The code of
 the pick is in `kinference-router`, and gatewayd calls it through
-`proxy::pick` in `gateway-runtime`. Kinference still serves the `Picker`
-service, and gatewayd never calls it.
+`proxy::pick` in `gateway-runtime`.
 
 gatewayd derives the API call of each request from the path of the
 client's request, and never guesses it from the body. The three API calls
