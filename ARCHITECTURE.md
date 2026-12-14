@@ -204,9 +204,9 @@ The CLI. It imports `kinference-policy` and nothing else of ours.
 The proxy that sits in front of the workers: `gatewayd` is its binary,
 `gateway-runtime` serves the traffic, `gateway-state` and `gateway-config`
 hold the routing state and its types, `gateway-extension` and
-`gateway-extension-impls` hook extensions into a request (one of them is
-the Kinference picker client), `gateway-cp-client` and `gateway-cp-proto`
-receive the config stream, and `gateway-drain` coordinates shutdown.
+`gateway-extension-impls` hook extensions into a request,
+`gateway-cp-client` and `gateway-cp-proto` receive the config stream, and
+`gateway-drain` coordinates shutdown.
 
 `gateway-state` also holds the fleet state that the config stream sends:
 inference pools, worker sets, workers and the settings of a pick. The

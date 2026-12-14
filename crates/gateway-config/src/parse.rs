@@ -288,7 +288,7 @@ gatewayConfig:
   binds: []
   extensions:
     - name: chat-picker
-      class: kinference_selector
+      class: example_selector
       failureMode: Open
       limits: { requestBody: Buffer, maxBufferBytes: 1048576 }
       config:
@@ -299,7 +299,7 @@ gatewayConfig:
         .unwrap();
         let ext = &cfg.extensions[0];
         assert_eq!(ext.name, "chat-picker");
-        assert_eq!(ext.class, "kinference_selector");
+        assert_eq!(ext.class, "example_selector");
         assert_eq!(ext.failure_mode, crate::extension::FailureMode::Open);
         assert_eq!(
             ext.limits.request_body,
