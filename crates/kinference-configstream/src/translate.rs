@@ -14,6 +14,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use gateway_cp_proto::v1 as pb;
 use gateway_state::{BackendKey, BindKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey};
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
+use kinference_policy::backend;
 use kinference_policy::crd::ApiFormat;
 use kinference_policy::gateway_backends::GatewayBackendIndex;
 use kinference_policy::resolve::{
@@ -284,9 +285,10 @@ fn insert_provider(
     let Some(object) = backends.get(ns, &p.backend_ref.name) else {
         return;
     };
-    let Ok(dialable) = dialable(ns, &object.spec) else {
+    let Ok(backend) = backend::validate(&object.spec) else {
         return;
     };
+    let dialable = dialable(ns, &backend);
     if let Some(ca) = dialable.tls.as_ref().and_then(|tls| tls.ca.as_ref())
         && let Some(secret) = tls_secret(&ca.namespace, &ca.name, secrets)
     {

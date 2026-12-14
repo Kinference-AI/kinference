@@ -2028,7 +2028,6 @@ dependencies = [
  "gateway-cp-client",
  "gateway-cp-proto",
  "gateway-state",
- "http",
  "k8s-openapi",
  "kinference-fleet",
  "kinference-fleet-state",
@@ -2103,6 +2102,7 @@ name = "kinference-policy"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
+ "http",
  "k8s-openapi",
  "kube",
  "schemars",

@@ -24,6 +24,8 @@
 //! without a cluster. `kinfctl` builds on it, and the router imports it; the
 //! controller holds the watchers and status writers.
 //!
+//! - `backend`: the checks of a backend's URL, TLS settings and credential
+//!   settings.
 //! - [`crd`]: the resource types. `charts/kinference-crds/templates/*.yaml` is
 //!   the source of truth.
 //! - `predicate`: the predicate grammar, compiled to a typed AST once per
@@ -43,6 +45,7 @@
 //! - `check`: validation of manifests before they are applied, behind
 //!   `kinfctl check`.
 
+pub mod backend;
 pub mod check;
 pub mod compile;
 pub mod crd;

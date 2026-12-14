@@ -1,15 +1,11 @@
+use kinference_policy::backend::validate;
+use kinference_policy::crd::GatewayBackendSpec;
+
 use super::*;
 
-fn spec(json: serde_json::Value) -> GatewayBackendSpec {
-    serde_json::from_value(json).expect("a GatewayBackend spec")
-}
-
 fn ok(json: serde_json::Value) -> pb::Dialable {
-    dialable("prod", &spec(json)).expect("a dialable backend")
-}
-
-fn err(json: serde_json::Value) -> InvalidBackend {
-    dialable("prod", &spec(json)).expect_err("an invalid backend")
+    let spec: GatewayBackendSpec = serde_json::from_value(json).expect("a GatewayBackend spec");
+    dialable("prod", &validate(&spec).expect("a valid backend"))
 }
 
 fn api_key(d: &pb::Dialable) -> &pb::ApiKeyAuth {
@@ -49,27 +45,6 @@ fn the_base_url_gives_the_host_the_port_and_the_path_prefix() {
         assert_eq!(d.tls.is_some(), tls, "{url}");
         assert_eq!(d.auth, None, "{url}");
     }
-}
-
-#[test]
-fn a_base_url_that_gatewayd_cannot_dial_is_invalid() {
-    for url in [
-        "",
-        "api.example.com",
-        "/v1",
-        "ftp://api.example.com",
-        "https://",
-        "https://api.example.com:0",
-        "https://api.example.com/v1?key=x",
-        "not a url",
-    ] {
-        assert_eq!(
-            err(serde_json::json!({"baseURL": url})),
-            InvalidBackend::BaseUrl,
-            "{url}",
-        );
-    }
-    assert_eq!(err(serde_json::json!({})), InvalidBackend::BaseUrl);
 }
 
 #[test]
@@ -113,37 +88,6 @@ fn an_empty_alpn_list_offers_none_and_an_absent_one_offers_both() {
     assert!(none.tls.unwrap().alpn.is_empty());
     let both = ok(serde_json::json!({"baseURL": "https://a.example.com", "tls": {}}));
     assert_eq!(both.tls.unwrap().alpn, BOTH);
-}
-
-#[test]
-fn invalid_tls_settings_are_named() {
-    for (tls, base_url, want) in [
-        (
-            serde_json::json!({}),
-            "http://a.example.com",
-            InvalidBackend::TlsWithoutHttps,
-        ),
-        (
-            serde_json::json!({"alpn": ["spdy"]}),
-            "https://a.example.com",
-            InvalidBackend::Alpn("spdy".to_string()),
-        ),
-        (
-            serde_json::json!({"ca": {}}),
-            "https://a.example.com",
-            InvalidBackend::CaRef,
-        ),
-        (
-            serde_json::json!({"ca": {"name": ""}}),
-            "https://a.example.com",
-            InvalidBackend::CaRef,
-        ),
-    ] {
-        assert_eq!(
-            err(serde_json::json!({"baseURL": base_url, "tls": tls})),
-            want
-        );
-    }
 }
 
 #[test]
@@ -217,73 +161,4 @@ fn oauth2_travels_with_the_basic_method_by_default() {
         oauth2(Some("ClientSecretPost")).client_auth_method,
         pb::ClientAuthMethod::ClientSecretPost as i32,
     );
-}
-
-#[test]
-fn invalid_auth_is_named() {
-    let secret_ref = serde_json::json!({"name": "s", "key": "k"});
-    let oauth2 = |patch: serde_json::Value| {
-        let mut block = serde_json::json!({
-            "tokenURL": "https://idp.example.com/token", "clientID": "gw",
-            "clientSecretRef": secret_ref,
-        });
-        block
-            .as_object_mut()
-            .unwrap()
-            .extend(patch.as_object().unwrap().clone());
-        serde_json::json!({"type": "OAuth2", "oauth2": block})
-    };
-    for (auth, want) in [
-        (serde_json::json!({}), InvalidBackend::AuthType),
-        (
-            serde_json::json!({"type": "Kerberos"}),
-            InvalidBackend::AuthType,
-        ),
-        (
-            serde_json::json!({"type": "ApiKey"}),
-            InvalidBackend::AuthBlock("apiKey"),
-        ),
-        (
-            serde_json::json!({"type": "OAuth2"}),
-            InvalidBackend::AuthBlock("oauth2"),
-        ),
-        (
-            serde_json::json!({"type": "ApiKey", "apiKey": {}}),
-            InvalidBackend::SecretRef("auth.apiKey.secretRef"),
-        ),
-        (
-            serde_json::json!({"type": "ApiKey", "apiKey": {"secretRef": {"name": "s", "key": ""}}}),
-            InvalidBackend::SecretRef("auth.apiKey.secretRef"),
-        ),
-        (
-            serde_json::json!({"type": "ApiKey", "apiKey": {
-                "secretRef": secret_ref, "header": "not a header"}}),
-            InvalidBackend::Header("not a header".to_string()),
-        ),
-        (
-            oauth2(serde_json::json!({"tokenURL": "/token"})),
-            InvalidBackend::TokenUrl,
-        ),
-        (
-            oauth2(serde_json::json!({"tokenURL": null})),
-            InvalidBackend::TokenUrl,
-        ),
-        (
-            oauth2(serde_json::json!({"clientID": ""})),
-            InvalidBackend::ClientId,
-        ),
-        (
-            oauth2(serde_json::json!({"clientSecretRef": {"key": "k"}})),
-            InvalidBackend::SecretRef("auth.oauth2.clientSecretRef"),
-        ),
-        (
-            oauth2(serde_json::json!({"clientAuthMethod": "Mutual"})),
-            InvalidBackend::ClientAuthMethod("Mutual".to_string()),
-        ),
-    ] {
-        assert_eq!(
-            err(serde_json::json!({"baseURL": "https://api.example.com", "auth": auth})),
-            want,
-        );
-    }
 }

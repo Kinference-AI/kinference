@@ -14,6 +14,7 @@ use gateway_state::{BackendKey, SecretKey};
 use kinference_fleet_state::pool::{PoolMap, PoolRegistry};
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::Membership;
+use kinference_policy::backend;
 use kinference_policy::gateway_backends::{GatewayBackendIndex, GatewayBackendStore};
 use kinference_policy::resolve::{PolicyIndex, ResolvedPool, UnresolvedReason};
 use kinference_policy::secrets::SecretStore;
@@ -24,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 use super::ServerState;
 use crate::config::GatewayConfig;
 use crate::snapshot::{GatewayId, Snapshot, parse_gateway_id, split_namespaced};
-use crate::translate::dialable::{credential, dialable};
+use crate::translate::dialable::credential;
 use crate::translate::{Fleet, PickSettings, Worker, WorkerSet, translate};
 
 /// What the publisher reads, built by the server.
@@ -186,7 +187,7 @@ fn unusable_backends(
             };
             let reason = match backends.get(ns, name) {
                 None => "not found".to_string(),
-                Some(object) => match dialable(ns, &object.spec) {
+                Some(object) => match backend::validate(&object.spec) {
                     Err(invalid) => invalid.to_string(),
                     Ok(_) => continue,
                 },
