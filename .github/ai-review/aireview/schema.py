@@ -1,5 +1,7 @@
 """Validates a value against the subset of JSON Schema that schema.json uses."""
 
+import json
+
 _TYPES = {
     "object": dict,
     "array": list,
@@ -39,3 +41,12 @@ def validate(value, schema, path="$"):
         for i, item in enumerate(value):
             errors += validate(item, schema["items"], f"{path}[{i}]")
     return errors
+
+
+def extract(text):
+    """Parses the JSON object in a model reply."""
+    # The route styles don't all enforce the schema, so a model may wrap the object in a code fence.
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < start:
+        raise ValueError("no JSON object in the reply")
+    return json.loads(text[start : end + 1])

@@ -3,9 +3,11 @@ name: ai-review
 # Reviews a pull request with a model before a maintainer does, as
 # docs/ai-review.md describes. The job checks out the base branch only.
 # It fetches the pull request head as data and never runs anything from
-# it. Only the agent step sees the model API key, and that step gets no
+# it. Only the agent step calls the model endpoint, and that step gets no
 # GitHub token. The repository variable AI_REVIEW_PHASE (shadow, handoff
-# or full) turns the review on.
+# or full) turns the review on. The variables AI_REVIEW_URL,
+# AI_REVIEW_API (anthropic or openai), AI_REVIEW_MODEL and
+# AI_REVIEW_AUDIENCE select the model endpoint.
 on:
   workflow_run:
     workflows: [ci]
@@ -30,6 +32,8 @@ permissions:
   contents: read
   pull-requests: write
   issues: write
+  # The agent step authenticates to the model endpoint with an OIDC token.
+  id-token: write
 
 jobs:
   review:
@@ -56,18 +60,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AI_REVIEW_WORK: ${{ runner.temp }}/ai-review
-      - name: "Step 2: agent, install the dependencies"
+      - name: "Step 2: agent"
         if: steps.prepare.outputs.action == 'review'
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes --only-binary :all: --no-deps \
-            -r .github/ai-review/requirements.txt
-      - name: "Step 2: agent, review the pull request"
-        if: steps.prepare.outputs.action == 'review'
-        run: '"$RUNNER_TEMP/venv/bin/python" .github/ai-review/review.py agent'
+        run: python3 .github/ai-review/review.py agent
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           AI_REVIEW_WORK: ${{ runner.temp }}/ai-review
+          AI_REVIEW_URL: ${{ vars.AI_REVIEW_URL }}
+          AI_REVIEW_API: ${{ vars.AI_REVIEW_API }}
+          AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL }}
+          AI_REVIEW_AUDIENCE: ${{ vars.AI_REVIEW_AUDIENCE }}
       # Runs after a failed agent step too, so the pull request still
       # reaches the maintainers with ai-review/error.
       - name: "Step 3: decide"
