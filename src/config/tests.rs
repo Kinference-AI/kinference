@@ -2,7 +2,6 @@ use serde_json::{Value, json};
 
 use super::*;
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
-use kinference_router::metrics::TenantLabels;
 
 fn parse(v: Value) -> serde_json::Result<Config> {
     serde_json::from_value(v)
@@ -574,6 +573,37 @@ fn pick_settings_send_the_body_caps_in_bytes() {
     let settings = cfg.pick_settings();
     assert_eq!(settings.body_max_total_bytes, 1024 * 1024);
     assert_eq!(settings.body_max_request_bytes, 64 * 1024);
+}
+
+/// The pick settings hold the `tokenize` and `metrics` sections of the file.
+#[test]
+fn pick_settings_send_the_tokenize_and_metrics_sections() {
+    let cfg = parse(json!({
+        "profile": [{"name": "t"}],
+        "workerset": [workerset("p", "t", "svc")],
+        "tokenize": {
+            "pool_max_idle_per_host": 32,
+            "local": {"mount_dir": "/etc/tokenizers", "warmup": false},
+        },
+        "metrics": {"tenant_labels": ["acme"]},
+    }))
+    .expect("parses");
+    let settings = cfg.pick_settings();
+    assert_eq!(
+        settings.tokenizer_mount_dir.as_deref(),
+        Some("/etc/tokenizers")
+    );
+    assert!(!settings.tokenizer_warmup);
+    assert_eq!(settings.render_pool_max_idle_per_host, Some(32));
+    assert_eq!(
+        settings.tenant_labels,
+        StreamTenantLabels::Allow(vec!["acme".into()])
+    );
+
+    let defaults = minimal().pick_settings();
+    assert_eq!(defaults.tokenizer_mount_dir, None);
+    assert!(defaults.tokenizer_warmup);
+    assert_eq!(defaults.tenant_labels, StreamTenantLabels::None);
 }
 
 /// An absurd KB value clamps at `u64::MAX` instead of wrapping to a tiny cap.

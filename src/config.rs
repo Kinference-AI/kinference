@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -19,8 +20,110 @@ use kinference_fleet::ingest::{DEFAULT_REPLAY_TIMEOUT, IngestConfig};
 use kinference_fleet::pool::{ReapPolicy, WorkerSetSpec};
 use kinference_fleet_state::pool::PoolSpec;
 use kinference_fleet_state::profile::ProfileConfig;
-use kinference_router::metrics::{MetricsConfig, TenantLabels};
-use kinference_router::tokenizer::TokenizeConfig;
+
+/// `tokenize`: the tokenization settings that gatewayd's pick uses for
+/// every pool. The mode is set per profile.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct TokenizeSettings {
+    /// Idle keep-alive connections that gatewayd keeps per render host.
+    /// `None` means 16.
+    #[serde(default)]
+    pub pool_max_idle_per_host: Option<usize>,
+    #[serde(default)]
+    pub local: LocalTokenizeSettings,
+}
+
+/// `tokenize.local`: the settings of gatewayd's local tokenizer.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LocalTokenizeSettings {
+    /// Directory in gatewayd's pod that holds
+    /// `{mount_dir}/{model_name}/{tokenizer,tokenizer_config}.json`.
+    #[serde(default)]
+    pub mount_dir: Option<PathBuf>,
+    /// Load tokenizers for newly discovered models in the background instead
+    /// of on first request.
+    #[serde(default = "default_warmup")]
+    pub warmup: bool,
+}
+
+impl Default for LocalTokenizeSettings {
+    fn default() -> Self {
+        Self {
+            mount_dir: None,
+            warmup: default_warmup(),
+        }
+    }
+}
+
+fn default_warmup() -> bool {
+    true
+}
+
+/// `metrics`: labelling of the pick's metrics.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct MetricsSettings {
+    /// Which tenants get their own `tenant` label value. Off by default because
+    /// tenants are caller-supplied and therefore unbounded.
+    #[serde(default)]
+    pub tenant_labels: TenantLabels,
+}
+
+/// Which tenants get their own `tenant` label value:
+///
+/// ```json
+/// "tenant_labels": "none"              // default; everything buckets under "default"
+/// "tenant_labels": "all"               // every tenant gets its own label
+/// "tenant_labels": ["acme", "globex"]  // these keep their identity; the rest bucket
+/// ```
+///
+/// `[]` is equivalent to `"none"`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum TenantLabels {
+    #[default]
+    None,
+    /// Unbounded cardinality: about 91 series per (model, qos, tenant).
+    All,
+    Allow(Vec<String>),
+}
+
+// Hand-written instead of `#[serde(untagged)]` so a typo like `"sure"` gets an
+// error naming what was expected, rather than untagged's generic message.
+impl<'de> serde::Deserialize<'de> for TenantLabels {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = TenantLabels;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str(r#""none", "all", or a list of tenant ids"#)
+            }
+
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                match v {
+                    "none" => Ok(TenantLabels::None),
+                    "all" => Ok(TenantLabels::All),
+                    other => Err(E::invalid_value(serde::de::Unexpected::Str(other), &self)),
+                }
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::new();
+                while let Some(s) = seq.next_element::<String>()? {
+                    out.push(s);
+                }
+                Ok(if out.is_empty() {
+                    TenantLabels::None
+                } else {
+                    TenantLabels::Allow(out)
+                })
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 // Unknown top-level keys are a startup error, so a mistyped or renamed key
@@ -76,14 +179,14 @@ pub struct Config {
     #[serde(default)]
     pub admin_listen: Option<SocketAddr>,
     #[serde(default)]
-    pub tokenize: TokenizeConfig,
+    pub tokenize: TokenizeSettings,
     #[serde(default)]
     pub policy: PolicyConfig,
-    /// Labelling of the metrics kinference *publishes* (`kinference_router::metrics`). Not to
-    /// be confused with `metrics_poll_ms` and friends, which concern scraping
+    /// Labelling of the pick's metrics, which gatewayd publishes. Not to be
+    /// confused with `metrics_poll_ms` and friends, which concern scraping
     /// the engines.
     #[serde(default)]
-    pub metrics: MetricsConfig,
+    pub metrics: MetricsSettings,
     /// Derive worker sets from `InferenceWorkerSet` CRs. Independent of
     /// `policy.enabled`, so CRD discovery doesn't require CRD routing rules.
     #[serde(default)]

@@ -8,18 +8,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use prometheus::{
     HistogramVec, IntCounter, IntCounterVec, IntGauge, Registry, exponential_buckets,
 };
-use serde::Deserialize;
 
 use kinference_fleet_state::metrics::{histogram_vec, int_counter, int_counter_vec, int_gauge};
 use kinference_policy::ApiCall;
 
-/// `metrics`: labelling of the metrics kinference publishes.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Deserialize, Default)]
+/// Labelling of the metrics that the router publishes.
+#[derive(Debug, Clone, Default)]
 pub struct MetricsConfig {
     /// Which tenants get their own `tenant` label value. Off by default because
     /// tenants are caller-supplied and therefore unbounded.
-    #[serde(default)]
     pub tenant_labels: TenantLabels,
 }
 
@@ -27,15 +24,8 @@ pub struct MetricsConfig {
 /// named `default` shares this series under an allowlist.
 pub const DEFAULT_TENANT_LABEL: &str = "default";
 
-/// Which tenants get their own `tenant` label value:
-///
-/// ```json
-/// "tenant_labels": "none"              // default; everything buckets under "default"
-/// "tenant_labels": "all"               // every tenant gets its own label
-/// "tenant_labels": ["acme", "globex"]  // these keep their identity; the rest bucket
-/// ```
-///
-/// `[]` is equivalent to `"none"`.
+/// Which tenants get their own `tenant` label value. `None` buckets every
+/// tenant under [`DEFAULT_TENANT_LABEL`], and `Allow` buckets the rest.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum TenantLabels {
     #[default]
@@ -44,45 +34,6 @@ pub enum TenantLabels {
     /// [`RouterMetrics::new`] warns at startup when set.
     All,
     Allow(Vec<String>),
-}
-
-// Hand-written instead of `#[serde(untagged)]` so a typo like `"sure"` gets an
-// error naming what was expected, rather than untagged's generic message.
-impl<'de> serde::Deserialize<'de> for TenantLabels {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> serde::de::Visitor<'de> for V {
-            type Value = TenantLabels;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str(r#""none", "all", or a list of tenant ids"#)
-            }
-
-            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
-                match v {
-                    "none" => Ok(TenantLabels::None),
-                    "all" => Ok(TenantLabels::All),
-                    other => Err(E::invalid_value(serde::de::Unexpected::Str(other), &self)),
-                }
-            }
-
-            fn visit_seq<A: serde::de::SeqAccess<'de>>(
-                self,
-                mut seq: A,
-            ) -> Result<Self::Value, A::Error> {
-                let mut out = Vec::new();
-                while let Some(s) = seq.next_element::<String>()? {
-                    out.push(s);
-                }
-                Ok(if out.is_empty() {
-                    TenantLabels::None
-                } else {
-                    TenantLabels::Allow(out)
-                })
-            }
-        }
-        d.deserialize_any(V)
-    }
 }
 
 /// Inter-token-latency bucket layout version. MUST match

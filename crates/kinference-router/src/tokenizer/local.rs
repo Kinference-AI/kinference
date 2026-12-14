@@ -38,7 +38,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use dashmap::DashMap;
-use serde::Deserialize;
 use tokenizers::tokenizer::Tokenizer;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -55,21 +54,18 @@ use kinference_fleet_state::models::ModelClaim;
 use kinference_fleet_state::pool::{Pool, PoolRegistry};
 use kinference_fleet_state::profile::TokenizeMode;
 
-/// `tokenize.local`. See `tokenizer::local`.
-#[derive(Debug, Clone, Deserialize)]
+/// The settings of the local tokenizer.
+#[derive(Debug, Clone)]
 pub struct LocalTokenizeConfig {
     /// Directory checked for tokenizer files before fetching from the Hub:
     /// `{mount_dir}/{model_name}/{tokenizer,tokenizer_config}.json`. A `/` in
     /// the model name is a nested directory.
-    #[serde(default)]
     pub mount_dir: Option<std::path::PathBuf>,
     /// Load tokenizers for newly discovered models in the background instead
     /// of on first request.
-    #[serde(default = "default_warmup")]
     pub warmup: bool,
     /// Bearer auth for Hub fetches of gated models. gatewayd reads it from
-    /// `HUGGING_FACE_HUB_TOKEN` at startup. Not a file key.
-    #[serde(skip)]
+    /// `HUGGING_FACE_HUB_TOKEN` at startup.
     pub hub_token: Option<String>,
 }
 
@@ -77,14 +73,10 @@ impl Default for LocalTokenizeConfig {
     fn default() -> Self {
         Self {
             mount_dir: None,
-            warmup: default_warmup(),
+            warmup: true,
             hub_token: None,
         }
     }
-}
-
-fn default_warmup() -> bool {
-    true
 }
 
 /// A render-mode pool never uses the local tokenizer. A pool missing from the
