@@ -239,13 +239,7 @@ pub async fn start(
     // `BackendBinding`s let a gateway resolve a route naming an
     // `InferencePool`. Leader-gated like status.
     if cfg.policy.backend_bindings {
-        let binding = BindingWriter::new(
-            api,
-            cfg.policy.namespace.clone(),
-            store,
-            cfg.policy.binding_extension(),
-            leader_rx,
-        );
+        let binding = BindingWriter::new(api, cfg.policy.namespace.clone(), store, leader_rx);
         tokio::spawn(async move { binding.run(cancel).await });
     }
 

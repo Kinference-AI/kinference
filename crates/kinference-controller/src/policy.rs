@@ -15,7 +15,6 @@
 //! - `binding`: publishes one `BackendBinding` per pool, so a gateway can
 //!   resolve an `InferencePool` backendRef it has no schema for.
 
-use kinference_policy::crd::ExtensionReference;
 use serde::Deserialize;
 
 pub mod binding;
@@ -39,41 +38,10 @@ pub struct PolicyConfig {
     /// Publish one `BackendBinding` per `InferencePool`.
     #[serde(default = "default_true")]
     pub backend_bindings: bool,
-    /// The `Extension` a published binding lists. Empty lists none, for routes
-    /// carrying their own `extensionRef` filter. kinference doesn't create or
-    /// read this object.
-    #[serde(default = "default_binding_extension")]
-    pub backend_binding_extension: String,
-    /// Namespace of that `Extension`; `None` is each binding's own. An
-    /// `Extension` elsewhere must admit the pools' namespaces in its
-    /// `allowedReferences`.
-    #[serde(default)]
-    pub backend_binding_extension_namespace: Option<String>,
 }
 
 fn default_true() -> bool {
     true
-}
-
-fn default_binding_extension() -> String {
-    "chat-picker".to_string()
-}
-
-impl PolicyConfig {
-    /// The extension to publish, or `None` when the name is empty or
-    /// whitespace. A blank namespace reads as the binding's own.
-    pub fn binding_extension(&self) -> Option<ExtensionReference> {
-        let name = self.backend_binding_extension.trim();
-        let namespace = self
-            .backend_binding_extension_namespace
-            .as_deref()
-            .map(str::trim)
-            .filter(|ns| !ns.is_empty());
-        (!name.is_empty()).then(|| ExtensionReference {
-            name: name.to_string(),
-            namespace: namespace.map(str::to_string),
-        })
-    }
 }
 
 // Not derived, so `backend_bindings` defaults to true like an absent `policy` section.
@@ -83,8 +51,6 @@ impl Default for PolicyConfig {
             enabled: false,
             namespace: None,
             backend_bindings: default_true(),
-            backend_binding_extension: default_binding_extension(),
-            backend_binding_extension_namespace: None,
         }
     }
 }

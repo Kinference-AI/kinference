@@ -24,12 +24,7 @@
 //! guessing could send traffic to the metrics port. Likewise nothing is
 //! published until the Service watch has listed.
 //!
-//! The binding also lists an `Extension`
-//! (`policy.backend_binding_extension`), which the gateway prepends to the
-//! filter chain of every rule routing to the pool; it asks kinference which
-//! endpoint each request goes to. It may live in another namespace
-//! (`policy.backend_binding_extension_namespace`), which the gateway honors
-//! only if the `Extension` admits the pool's namespace.
+//! The binding names no `Extension`.
 //!
 //! Destinations come from the resolved snapshot rather than
 //! `spec.destinations`, so a binding lists exactly what kinference would pick
@@ -47,7 +42,7 @@ use std::sync::{Arc, Mutex};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kinference_policy::crd::{
     BackendBinding, BackendBindingSpec, BindingBackendRef, BindingClaim, BindingObjectReference,
-    ExtensionReference, InferencePool,
+    InferencePool,
 };
 use kinference_policy::resolve::{
     GATEWAY_BACKEND_GROUP, GATEWAY_BACKEND_KIND, POLICY_GROUP, ResolvedDestination, ResolvedPool,
@@ -88,14 +83,9 @@ pub struct Desired {
 
 /// The `BackendBinding` a pool should have, metadata included.
 ///
-/// `extension` is the picker `Extension`, `None` when the operator cleared it.
 /// `services` supplies the Service port numbers; if it hasn't listed, every
 /// worker set is omitted as [`UnresolvedPort::NotListed`].
-pub fn desired_binding(
-    pool: &ResolvedPool,
-    extension: Option<&ExtensionReference>,
-    services: &ServiceIndex,
-) -> Desired {
+pub fn desired_binding(pool: &ResolvedPool, services: &ServiceIndex) -> Desired {
     let mut backend_refs = Vec::with_capacity(pool.destinations.len());
     let mut omitted = Vec::new();
 
@@ -173,19 +163,7 @@ pub fn desired_binding(
                 name: pool.name.clone(),
             },
             backend_refs,
-            // Empty when the operator cleared the name; since this writer owns
-            // the field, that removes the extension from existing bindings.
-            extensions: extension
-                .map(|e| {
-                    vec![ExtensionReference {
-                        name: e.name.clone(),
-                        namespace: e
-                            .namespace
-                            .as_deref()
-                            .and_then(|ns| qualify(&pool.namespace, ns)),
-                    }]
-                })
-                .unwrap_or_default(),
+            extensions: Vec::new(),
         },
         status: None,
     };
@@ -244,8 +222,6 @@ pub struct BindingWriter<A: ApiServer> {
     /// namespace.
     namespace: Option<String>,
     store: Arc<PolicyStore>,
-    /// See `PolicyConfig::binding_extension`.
-    extension: Option<ExtensionReference>,
     /// Whether this replica may write.
     leader: watch::Receiver<bool>,
     /// Warnings logged at the last reconcile, so a standing one is logged once.
@@ -259,14 +235,12 @@ impl<A: ApiServer> BindingWriter<A> {
         api: A,
         namespace: Option<String>,
         store: Arc<PolicyStore>,
-        extension: Option<ExtensionReference>,
         leader: watch::Receiver<bool>,
     ) -> Self {
         Self {
             api,
             namespace,
             store,
-            extension,
             leader,
             warned: Mutex::new(HashSet::new()),
         }
@@ -351,8 +325,7 @@ impl<A: ApiServer> BindingWriter<A> {
         let desired: HashMap<(String, String), BackendBinding> = snapshot
             .pools()
             .map(|pool| {
-                let Desired { binding, omitted } =
-                    desired_binding(pool, self.extension.as_ref(), snapshot.services());
+                let Desired { binding, omitted } = desired_binding(pool, snapshot.services());
                 for (dest, why) in omitted {
                     port_warnings.insert(format!(
                         "{}/{}: left out destination {dest}, whose Service port did not \
