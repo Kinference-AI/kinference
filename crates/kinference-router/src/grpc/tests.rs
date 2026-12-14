@@ -49,14 +49,15 @@ async fn pick_with_api_call(
         .charge(body.len() as u64)
         .expect("within budget");
     let body_stream_id = store.commit(reservation, body.to_vec());
-    let out = t
-        .svc
-        .pick(Request::new(PickRequest {
+    let out = Picker::pick(
+        &t.svc,
+        Request::new(PickRequest {
             body_stream_id,
             api_call,
             ..Default::default()
-        }))
-        .await;
+        }),
+    )
+    .await;
     (t, out)
 }
 
@@ -130,15 +131,16 @@ async fn an_abort_after_a_token_count_pick_releases_the_body() {
     let (t, out) = pick_with_api_call(proto::ApiCall::MessagesCountTokens as i32).await;
     let response = out.expect("a response").into_inner();
 
-    let out = t
-        .svc
-        .abort(Request::new(AbortRequest {
+    let out = Picker::abort(
+        &t.svc,
+        Request::new(AbortRequest {
             response_id: response.response_id,
             ..Default::default()
-        }))
-        .await
-        .expect("a response")
-        .into_inner();
+        }),
+    )
+    .await
+    .expect("a response")
+    .into_inner();
     assert!(out.released);
     assert_eq!(t.svc.bodies.store.stats().1, 0, "the body is released");
 }

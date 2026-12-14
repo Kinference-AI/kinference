@@ -595,7 +595,7 @@ impl Observations {
 
 /// What `ReportFinalToken` carries: the served model, the token counts and
 /// the inter-token-latency buckets, free of the proto.
-pub(crate) struct FinalTokenReport {
+pub struct FinalTokenReport {
     pub model: String,
     pub prompt_tokens: u32,
     pub completion_tokens: u32,

@@ -12,16 +12,16 @@
 //!   report failures as gRPC status codes.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
-use tracing::Instrument;
 
-use crate::metrics::PickOutcome;
 use crate::observations::{FinalTokenReport, Qos};
-use crate::service::{KinferenceService, PickAndRecordOutcome, PickInput, api_call_from_proto};
+use crate::service::{
+    AbortKind, AbortReason, KinferenceService, PickArgs, PickResult, api_call_from_proto,
+};
 
 use crate::proto;
 use crate::proto::picker_server::{Picker, PickerServer};
@@ -100,7 +100,6 @@ impl Picker for KinferenceService {
     /// routing outcomes come back in the `PickResponse`.
     async fn pick(&self, request: Request<PickRequest>) -> Result<Response<PickResponse>, Status> {
         let req = request.into_inner();
-        let start = Instant::now();
         // Claim the body first: no point minting ids or scoring if the caller
         // named a body we don't have.
         let handle = self.bodies.store.begin_pick(req.body_stream_id)?;
@@ -113,13 +112,11 @@ impl Picker for KinferenceService {
         };
         let pushed = handle.body().clone();
 
-        let response_id = self.mint_response_id();
         let client_request_id = if req.client_request_id.is_empty() {
             None
         } else {
             Some(req.client_request_id.as_str())
         };
-        let qos = Qos::from_proto(req.qos_class);
         // An absent `inference_pool` means pick across everything served.
         let pool_ref = req
             .inference_pool
@@ -129,138 +126,97 @@ impl Picker for KinferenceService {
                 name: p.name.clone(),
                 resource_version: p.resource_version.clone(),
             });
-        // Verbatim, including "", which a policy can match.
-        let identity = kinference_policy::RequestIdentity { tenant: req.tenant };
-        // `model` is recorded once the pick resolves it.
-        let span = tracing::info_span!(
-            "pick",
-            req = %client_request_id.unwrap_or("-"),
-            response_id,
-            model = tracing::field::Empty,
-        );
-        let outcome = self
-            .pick_and_record(PickInput {
+        let result = self
+            .pick(PickArgs {
                 body: &pushed,
-                request_id: response_id,
                 client_request_id,
-                qos,
+                qos: Qos::from_proto(req.qos_class),
                 api_call,
-                pool_ref: pool_ref.as_ref(),
-                identity: &identity,
+                pool: pool_ref.as_ref(),
+                tenant: &req.tenant,
             })
-            .instrument(span)
             .await;
-        let latency_ms = start.elapsed().as_secs_f64() * 1000.0;
 
-        // `Degraded` counts as `Success` in the pick metric: a worker was
-        // chosen, on load alone.
-        let (response, pick_outcome) = match outcome {
-            PickAndRecordOutcome::Ok {
+        let response = match result {
+            PickResult::Worker {
                 endpoint,
                 response_id,
                 body,
                 model,
-            } => (
+                degraded,
+            } => {
+                let (outcome, reason) = match degraded {
+                    Some(reason) => (WireOutcome::Degraded, reason),
+                    None => (WireOutcome::Ok, String::new()),
+                };
                 commit_picked_body(handle, response_id, body, &pushed, |total| PickResponse {
-                    outcome: WireOutcome::Ok as i32,
-                    destination: Some(local_destination(endpoint)),
-                    response_id,
-                    reason: String::new(),
-                    body_total_bytes: total,
-                    requested_model: model,
-                }),
-                PickOutcome::Success,
-            ),
-            PickAndRecordOutcome::Degraded {
-                endpoint,
-                response_id,
-                reason,
-                body,
-                model,
-            } => (
-                commit_picked_body(handle, response_id, body, &pushed, |total| PickResponse {
-                    outcome: WireOutcome::Degraded as i32,
+                    outcome: outcome as i32,
                     destination: Some(local_destination(endpoint)),
                     response_id,
                     reason,
                     body_total_bytes: total,
                     requested_model: model,
-                }),
-                PickOutcome::Success,
-            ),
+                })
+            }
             // An off-cluster destination. `OK`, not `DEGRADED`, which is about
             // the prefix-cache signal a provider never has.
-            PickAndRecordOutcome::Provider {
+            PickResult::Provider {
                 pick,
                 response_id,
                 body,
             } => {
                 let canonical = pick.canonical_model.clone();
-                (
-                    commit_picked_body(handle, response_id, body, &pushed, |total| {
-                        PickResponse {
-                            outcome: WireOutcome::Ok as i32,
-                            destination: Some(provider_destination(&pick)),
-                            response_id,
-                            reason: String::new(),
-                            body_total_bytes: total,
-                            // The name the client asked for; the body has the
-                            // vendor's.
-                            requested_model: canonical,
-                        }
-                    }),
-                    PickOutcome::Success,
-                )
+                commit_picked_body(handle, response_id, Some(body), &pushed, |total| {
+                    PickResponse {
+                        outcome: WireOutcome::Ok as i32,
+                        destination: Some(provider_destination(&pick)),
+                        response_id,
+                        reason: String::new(),
+                        body_total_bytes: total,
+                        // The name the client asked for; the body has the
+                        // vendor's.
+                        requested_model: canonical,
+                    }
+                })
             }
             // Non-OK outcomes release the body now; callers don't `Abort` a
             // failed `Pick`.
-            PickAndRecordOutcome::NoWorkers { model } => {
+            PickResult::NoWorkers { model } => {
                 handle.discard();
-                (
-                    PickResponse {
-                        outcome: WireOutcome::NoWorkers as i32,
-                        destination: None,
-                        response_id: 0,
-                        reason: format!("no workers serve model `{model}`"),
-                        body_total_bytes: 0,
-                        requested_model: model,
-                    },
-                    PickOutcome::NotFound,
-                )
+                PickResponse {
+                    outcome: WireOutcome::NoWorkers as i32,
+                    destination: None,
+                    response_id: 0,
+                    reason: format!("no workers serve model `{model}`"),
+                    body_total_bytes: 0,
+                    requested_model: model,
+                }
             }
             // Distinct from NoWorkers: workers may be available, but a rule
             // declined to use them.
-            PickAndRecordOutcome::PolicyRejected { reason, model } => {
+            PickResult::PolicyRejected { reason, model } => {
                 handle.discard();
-                (
-                    PickResponse {
-                        outcome: WireOutcome::PolicyRejected as i32,
-                        destination: None,
-                        response_id: 0,
-                        reason,
-                        body_total_bytes: 0,
-                        requested_model: model,
-                    },
-                    PickOutcome::NotFound,
-                )
+                PickResponse {
+                    outcome: WireOutcome::PolicyRejected as i32,
+                    destination: None,
+                    response_id: 0,
+                    reason,
+                    body_total_bytes: 0,
+                    requested_model: model,
+                }
             }
-            PickAndRecordOutcome::BadRequest { reason, model } => {
+            PickResult::BadRequest { reason, model } => {
                 handle.discard();
-                (
-                    PickResponse {
-                        outcome: WireOutcome::BadRequest as i32,
-                        destination: None,
-                        response_id: 0,
-                        reason,
-                        body_total_bytes: 0,
-                        requested_model: model,
-                    },
-                    PickOutcome::NoOpinion,
-                )
+                PickResponse {
+                    outcome: WireOutcome::BadRequest as i32,
+                    destination: None,
+                    response_id: 0,
+                    reason,
+                    body_total_bytes: 0,
+                    requested_model: model,
+                }
             }
         };
-        self.prom
-            .record_pick(api_call, pick_outcome.as_label(), latency_ms);
         Ok(Response::new(response))
     }
 
@@ -316,29 +272,13 @@ impl Picker for KinferenceService {
         request: Request<ReportFirstTokenRequest>,
     ) -> Result<Response<ReportFirstTokenResponse>, Status> {
         let req = request.into_inner();
-        // Before releasing, which clears the label this is attributed by. A
-        // no-op for a local pick.
-        let was_provider = self.observations.record_provider_first_token(
+        // A status outside the range of an HTTP status counts as no response.
+        let acknowledged = self.first_token(
             req.response_id,
-            req.observed_ttft_ms,
-            req.upstream_status,
+            Duration::from_millis(u64::from(req.observed_ttft_ms)),
+            u16::try_from(req.upstream_status).unwrap_or(0),
         );
-        let acknowledged = if req.upstream_status == 0 {
-            tracing::debug!(
-                response_id = req.response_id,
-                "no upstream response; releasing the pick"
-            );
-            let (released, _) = self.abort_request(req.response_id);
-            released
-        } else {
-            self.observations
-                .finalize(req.response_id, req.observed_ttft_ms, req.upstream_status)
-        };
-        Ok(Response::new(ReportFirstTokenResponse {
-            // A provider pick is known even though it holds no pending
-            // observation for `Observations::finalize` to find.
-            acknowledged: acknowledged || was_provider,
-        }))
+        Ok(Response::new(ReportFirstTokenResponse { acknowledged }))
     }
 
     /// Final-token report for an earlier `Pick()`. Carries the served model,
@@ -363,9 +303,7 @@ impl Picker for KinferenceService {
             itl_bucket_layout: req.itl_bucket_layout,
             itl_bucket_counts: req.itl_bucket_counts,
         };
-        let acknowledged = self
-            .observations
-            .record_final_token(req.response_id, &report);
+        let acknowledged = self.final_token(req.response_id, &report);
         Ok(Response::new(ReportFinalTokenResponse { acknowledged }))
     }
 
@@ -382,22 +320,16 @@ impl Picker for KinferenceService {
         let req = request.into_inner();
         let reason = proto::abort_request::Reason::try_from(req.reason)
             .unwrap_or(proto::abort_request::Reason::Unspecified);
-        // Before releasing, which clears the label this is attributed by.
-        if let Some(kind) = abort_failure_kind(reason) {
-            self.observations
-                .record_provider_abort(req.response_id, kind, &req.detail);
-        }
-        let (released, bytes_released) = self.abort_request(req.response_id);
-        self.prom.record_body_aborted(abort_reason_label(reason));
-        tracing::debug!(
-            response_id = req.response_id,
-            req = %req.client_request_id,
-            reason = abort_reason_label(reason),
-            detail = %req.detail,
-            released,
-            bytes_released,
-            "request aborted"
-        );
+        let span = tracing::debug_span!("abort", req = %req.client_request_id);
+        let released = span.in_scope(|| {
+            self.abort(
+                req.response_id,
+                AbortReason {
+                    kind: abort_kind(reason),
+                    detail: &req.detail,
+                },
+            )
+        });
         Ok(Response::new(AbortResponse { released }))
     }
 }
@@ -405,48 +337,29 @@ impl Picker for KinferenceService {
 /// Re-key a successfully-picked body to `response_id` and build the response
 /// with the exact outbound length.
 ///
-/// `wire` is `pick_and_record`'s rewritten body, or empty when unchanged, in
-/// which case the pushed body is reused.
+/// `wire` is the rewritten body, or `None` when the pushed body goes out
+/// unchanged.
 fn commit_picked_body(
     handle: crate::body_store::PickHandle,
     response_id: u64,
-    wire: Vec<u8>,
+    wire: Option<Vec<u8>>,
     pushed: &Arc<Vec<u8>>,
     build: impl FnOnce(u64) -> PickResponse,
 ) -> PickResponse {
-    let outbound = if wire.is_empty() {
-        pushed.clone()
-    } else {
-        Arc::new(wire)
-    };
+    let outbound = wire.map_or_else(|| pushed.clone(), Arc::new);
     let total = outbound.len() as u64;
     handle.commit(response_id, outbound);
     build(total)
 }
 
-/// The provider failure an abort reason reports, if any.
-///
-/// `NOT_DISPATCHED` (the caller changed its mind) and `PULL_FAILED`
-/// (kinference's body stream broke) are not provider failures.
-fn abort_failure_kind(
-    reason: proto::abort_request::Reason,
-) -> Option<kinference_policy::provider_health::FailureKind> {
-    use kinference_policy::provider_health::FailureKind;
+fn abort_kind(reason: proto::abort_request::Reason) -> AbortKind {
     use proto::abort_request::Reason;
     match reason {
-        Reason::BackendUnresolved => Some(FailureKind::Unresolved),
-        Reason::BackendUnauthorized => Some(FailureKind::Unauthorized),
-        Reason::Unspecified | Reason::NotDispatched | Reason::PullFailed => None,
-    }
-}
-
-fn abort_reason_label(reason: proto::abort_request::Reason) -> &'static str {
-    match reason {
-        proto::abort_request::Reason::Unspecified => "unspecified",
-        proto::abort_request::Reason::NotDispatched => "not_dispatched",
-        proto::abort_request::Reason::PullFailed => "pull_failed",
-        proto::abort_request::Reason::BackendUnresolved => "backend_unresolved",
-        proto::abort_request::Reason::BackendUnauthorized => "backend_unauthorized",
+        Reason::Unspecified => AbortKind::Unspecified,
+        Reason::NotDispatched => AbortKind::NotDispatched,
+        Reason::PullFailed => AbortKind::PullFailed,
+        Reason::BackendUnresolved => AbortKind::BackendUnresolved,
+        Reason::BackendUnauthorized => AbortKind::BackendUnauthorized,
     }
 }
 

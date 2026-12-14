@@ -166,7 +166,7 @@ pub(crate) enum PolicySelection {
 /// A backend named by reference, the path to dispatch on, and the vendor's
 /// spelling of the model. No URL or credential.
 #[derive(Debug, Clone)]
-pub(crate) struct ProviderPick {
+pub struct ProviderPick {
     pub provider: kinference_policy::engine::ObjectKey,
     pub backend_ref: kinference_policy::engine::ObjectKey,
     pub path: Option<String>,
@@ -860,10 +860,12 @@ pub(crate) enum PickAndRecordOutcome {
     BadRequest { reason: String, model: String },
 }
 
+mod calls;
 mod lifecycle;
 mod policy_driver;
 mod scoring;
 
+pub use calls::{AbortKind, AbortReason, PickArgs, PickResult};
 pub(crate) use lifecycle::PickInput;
 pub(crate) use scoring::Scoring;
 
