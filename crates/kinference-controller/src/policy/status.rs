@@ -23,7 +23,6 @@ use kinference_policy::crd::{
     InferenceWorkerSet, InferenceWorkerSetStatus, KvEventsStatus, ParentStatus, PoolModelStatus,
     UnresolvedDestination, WorkerSetModelStatus,
 };
-use kinference_policy::provider_health::{FailureKind, ProviderHealth};
 use kinference_policy::resolve::{
     DanglingPolicy, ResolvedPolicy, ResolvedPool, ResolvedWorkerSet, UnresolvedReason,
 };
@@ -424,91 +423,15 @@ pub fn rejected_worker_set_status(
     }
 }
 
-/// Desired `InferenceProvider` status.
-///
-/// Health comes entirely from the caller's reports: kinference never dials the
-/// vendor, reads the `GatewayBackend`, or holds a credential.
-///
-/// - `ResolvedRefs=False`: the configuration is wrong (a `backendRef` that
-///   doesn't resolve, or rejected credentials).
-/// - `Ready=False`: the vendor is failing (5xx, or no response).
+/// Desired `InferenceProvider` status for a provider that resolved into a
+/// pool destination. The status holds no health: gatewayd dials the vendor,
+/// and Kinference sees none of the responses.
 pub fn desired_provider_status(
-    health: &ProviderHealth,
     previous: Option<&InferenceProviderStatus>,
 ) -> InferenceProviderStatus {
     let prev = previous.map(|s| s.conditions.as_slice());
-    let config_error = health
-        .last_failure
-        .as_ref()
-        .filter(|(kind, _)| kind.is_configuration_error());
-    let upstream_error = health
-        .last_failure
-        .as_ref()
-        .filter(|(kind, _)| !kind.is_configuration_error());
-
-    let refs = match config_error {
-        Some((kind, detail)) => condition(
-            "ResolvedRefs",
-            false,
-            kind.as_str(),
-            &format!(
-                "the caller could not dispatch through this provider's backendRef: {detail}. \
-                 kinference does not read GatewayBackends, so this is reported rather than \
-                 observed"
-            ),
-            None,
-            find(prev, "ResolvedRefs"),
-        ),
-        // Only means the ref is well-formed and permitted, not that the backend
-        // exists; kinference can't see that.
-        None => condition(
-            "ResolvedRefs",
-            true,
-            "Resolved",
-            "backendRef is well-formed and permitted; whether it resolves is the \
-             caller's to report",
-            None,
-            find(prev, "ResolvedRefs"),
-        ),
-    };
-
-    let ready = if health.suppressed {
-        let detail = health
-            .last_failure
-            .as_ref()
-            .map(|(_, d)| d.clone())
-            .unwrap_or_else(|| "repeated dispatch failures".to_string());
-        condition(
-            "Ready",
-            false,
-            "DispatchFailing",
-            &format!("producing no candidates after repeated dispatch failures: {detail}"),
-            None,
-            find(prev, "Ready"),
-        )
-    } else if let Some((_, detail)) = upstream_error {
-        // Not suppressed, so still serving, but surface the error.
-        condition(
-            "Ready",
-            true,
-            "Serving",
-            &format!("serving, with a recent upstream error: {detail}"),
-            None,
-            find(prev, "Ready"),
-        )
-    } else {
-        condition(
-            "Ready",
-            true,
-            "Serving",
-            "producing candidates",
-            None,
-            find(prev, "Ready"),
-        )
-    };
-
-    // Written on the healthy path too, so a fixed provider flips to True
-    // instead of losing the condition.
+    // Written on this path too, so a fixed provider flips to True instead of
+    // losing the condition.
     let accepted = condition(
         "Accepted",
         true,
@@ -517,26 +440,20 @@ pub fn desired_provider_status(
         None,
         find(prev, "Accepted"),
     );
-
+    // The status writer does not read the `GatewayBackend`, so True does not
+    // mean that the backend exists.
+    let refs = condition(
+        "ResolvedRefs",
+        true,
+        "Resolved",
+        "backendRef is well-formed and permitted",
+        None,
+        find(prev, "ResolvedRefs"),
+    );
     InferenceProviderStatus {
-        // `Suppressed`: well-formed but producing no candidates. The backend
-        // tokens come from the caller's reports.
-        state: state(
-            "Accepted",
-            &[
-                (
-                    matches!(config_error, Some((FailureKind::Unresolved, _))),
-                    "BackendUnresolved",
-                ),
-                (
-                    matches!(config_error, Some((FailureKind::Unauthorized, _))),
-                    "BackendUnauthorized",
-                ),
-                (health.suppressed, "Suppressed"),
-            ],
-        ),
+        state: state("Accepted", &[]),
         // `Accepted` first, as in every other kind.
-        conditions: vec![accepted, refs, ready],
+        conditions: vec![accepted, refs],
     }
 }
 
@@ -572,24 +489,14 @@ pub fn rejected_provider_status(
     };
     InferenceProviderStatus {
         state: state(reason.as_str(), &[]),
-        conditions: vec![
-            condition(
-                "Accepted",
-                false,
-                reason.as_str(),
-                msg,
-                None,
-                find(prev, "Accepted"),
-            ),
-            condition(
-                "Ready",
-                false,
-                "NotAccepted",
-                "refused, so it produces no candidates",
-                None,
-                find(prev, "Ready"),
-            ),
-        ],
+        conditions: vec![condition(
+            "Accepted",
+            false,
+            reason.as_str(),
+            msg,
+            None,
+            find(prev, "Accepted"),
+        )],
     }
 }
 
@@ -853,9 +760,6 @@ pub struct StatusHandles {
     /// Worker sets that produced no pool, which appear in no `PolicyIndex`.
     pub rejections: Arc<super::worker_sets::RejectionStore>,
     pub metrics: Arc<MetricsRegistry>,
-    /// Caller-reported provider health, the only source for a provider's
-    /// status.
-    pub provider_health: Arc<kinference_policy::provider_health::ProviderHealthStore>,
     /// Whether this replica may write. Always `true` when leader election is
     /// disabled.
     pub leader: watch::Receiver<bool>,
@@ -869,7 +773,6 @@ pub struct StatusWriter<A: ApiServer> {
     pools: Arc<kinference_fleet_state::pool::PoolRegistry>,
     rejections: Arc<super::worker_sets::RejectionStore>,
     metrics: Arc<MetricsRegistry>,
-    provider_health: Arc<kinference_policy::provider_health::ProviderHealthStore>,
     /// Last status we wrote, per [`cache_key`]. Both the loop-breaker and the
     /// source of stable `lastTransitionTime`s.
     last: Mutex<HashMap<CacheKey, serde_json::Value>>,
@@ -890,7 +793,6 @@ impl<A: ApiServer> StatusWriter<A> {
             pools,
             rejections,
             metrics,
-            provider_health,
             leader,
             prom,
         } = handles;
@@ -902,7 +804,6 @@ impl<A: ApiServer> StatusWriter<A> {
             pools,
             rejections,
             metrics,
-            provider_health,
             leader,
             prom,
             last: Mutex::new(HashMap::new()),
@@ -1017,15 +918,13 @@ impl<A: ApiServer> StatusWriter<A> {
 
             // --- providers -------------------------------------------------
             for prov in resolved.destinations.iter().filter_map(|d| d.as_provider()) {
-                let key = kinference_policy::engine::ObjectKey::new(&prov.namespace, &prov.name);
                 let prev = self.previous::<InferenceProviderStatus>(
                     "InferenceProvider",
                     &prov.namespace,
                     &prov.name,
                     prov.uid.as_deref(),
                 );
-                let desired =
-                    desired_provider_status(&self.provider_health.health(&key), prev.as_ref());
+                let desired = desired_provider_status(prev.as_ref());
                 self.patch::<InferenceProvider>(
                     "InferenceProvider",
                     &prov.namespace,

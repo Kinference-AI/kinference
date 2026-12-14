@@ -69,10 +69,8 @@ pub async fn run() -> Result<()> {
     // the admin listener renders it on `/metrics`.
     let registry = metrics::registry();
     // `None` when policy is off, which `/readyz` treats as nothing to wait
-    // for. Provider health exists either way: the feedback RPCs record it
-    // and the status writer publishes it.
+    // for.
     let policy_store = cfg.policy.enabled.then(PolicyStore::new);
-    let provider_health = Arc::new(ProviderHealthStore::new());
     let secrets = cfg.gateway.enabled.then(SecretStore::new);
     let gateway_backends = cfg.gateway.enabled.then(GatewayBackendStore::new);
 
@@ -87,7 +85,7 @@ pub async fn run() -> Result<()> {
         handles.clone(),
         PolicyHandles {
             store: policy_store.clone(),
-            provider_health: provider_health.clone(),
+            provider_health: Arc::new(ProviderHealthStore::new()),
         },
         &registry,
         cancel.clone(),
@@ -106,7 +104,6 @@ pub async fn run() -> Result<()> {
             pools: handles.pools.clone(),
             scrape: handles.scrape.clone(),
             store: policy_store.clone(),
-            provider_health,
             secrets: secrets.clone(),
             gateway_backends: gateway_backends.clone(),
         },

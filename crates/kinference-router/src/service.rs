@@ -356,8 +356,7 @@ pub struct PolicyHandles {
     /// `None` when policy is off: a request naming a pool falls back to
     /// model-based routing.
     pub store: Option<Arc<PolicyStore>>,
-    /// Shared with the status writer, which publishes what the feedback
-    /// RPCs record here.
+    /// What `first_token` and `abort` record about each provider.
     pub provider_health: Arc<ProviderHealthStore>,
 }
 

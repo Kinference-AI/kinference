@@ -50,8 +50,9 @@ any move. To follow one request step by step, read
 - `InferencePool`: the resource that names the destinations that a route
   may reach, and the policy that chooses among them. Not a pool.
 - Provider: a destination outside the cluster, which an
-  `InferenceProvider` declares. The caller dials it; Kinference learns the
-  provider's health only from what the caller reports.
+  `InferenceProvider` declares. gatewayd dials it. gatewayd's router
+  learns the provider's health from the responses that gatewayd sees, and
+  Kinference does not know the health.
 - `GatewayBackend`: the gateway's object that holds a provider's URL, TLS
   settings and credential reference. Only the config stream reads it.
 - Snapshot: the resolved view of pools, worker sets, providers and

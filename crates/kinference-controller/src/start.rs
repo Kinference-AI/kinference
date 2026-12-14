@@ -8,7 +8,6 @@ use kinference_fleet_state::pool::PoolRegistry;
 use kinference_fleet_state::profile::ProfileConfig;
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_policy::gateway_backends::GatewayBackendStore;
-use kinference_policy::provider_health::ProviderHealthStore;
 use kinference_policy::secrets::{SecretIndex, SecretStore};
 use kinference_policy::store::PolicyStore;
 use tokio::sync::watch;
@@ -47,7 +46,6 @@ pub struct ControllerHandles {
     pub scrape: Arc<MetricsRegistry>,
     /// `None` when policy is off: no CRD watch, no writers, no election.
     pub store: Option<Arc<PolicyStore>>,
-    pub provider_health: Arc<ProviderHealthStore>,
     /// `None` when the config stream is off: no Secret watch.
     pub secrets: Option<Arc<SecretStore>>,
     /// `None` when the config stream is off: no `GatewayBackend` watch.
@@ -97,7 +95,6 @@ pub async fn start(
         pools,
         scrape,
         store,
-        provider_health,
         secrets,
         gateway_backends,
     } = handles;
@@ -226,7 +223,6 @@ pub async fn start(
             pools,
             rejections,
             metrics: scrape,
-            provider_health,
             leader: leader_rx.clone(),
             prom,
         },
