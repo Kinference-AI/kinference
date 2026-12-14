@@ -6,7 +6,7 @@ use std::future::Future;
 use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use kube::Api;
-use kube::api::{DeleteParams, ListParams, Patch, PatchParams, PostParams};
+use kube::api::{Patch, PatchParams, PostParams};
 use kube::core::NamespaceResourceScope;
 use kube::runtime::watcher;
 use serde::Serialize;
@@ -50,11 +50,6 @@ pub trait ApiServer: Clone + Send + Sync + 'static {
         cfg: watcher::Config,
     ) -> BoxStream<'static, Result<watcher::Event<K>, watcher::Error>>;
 
-    fn list<K: Object>(
-        &self,
-        namespace: Option<&str>,
-    ) -> impl Future<Output = Result<Vec<K>, kube::Error>> + Send;
-
     fn get<K: Object>(
         &self,
         namespace: &str,
@@ -74,21 +69,6 @@ pub trait ApiServer: Clone + Send + Sync + 'static {
         name: &str,
         object: &K,
     ) -> impl Future<Output = Result<K, kube::Error>> + Send;
-
-    /// Server-side apply as `manager`, taking back conflicting fields.
-    fn apply<K: Object>(
-        &self,
-        namespace: &str,
-        name: &str,
-        manager: &str,
-        object: &K,
-    ) -> impl Future<Output = Result<(), kube::Error>> + Send;
-
-    fn delete<K: Object>(
-        &self,
-        namespace: &str,
-        name: &str,
-    ) -> impl Future<Output = Result<(), kube::Error>> + Send;
 
     /// Merge-patch `{"status": status}` on the status subresource.
     fn patch_status<K: Object>(
@@ -149,14 +129,6 @@ impl ApiServer for KubeApi {
         watcher::watcher(self.scoped::<K>(namespace), cfg).boxed()
     }
 
-    async fn list<K: Object>(&self, namespace: Option<&str>) -> Result<Vec<K>, kube::Error> {
-        let list = self
-            .scoped::<K>(namespace)
-            .list(&ListParams::default())
-            .await?;
-        Ok(list.items)
-    }
-
     async fn get<K: Object>(&self, namespace: &str, name: &str) -> Result<K, kube::Error> {
         self.namespaced::<K>(namespace).get(name).await
     }
@@ -176,30 +148,6 @@ impl ApiServer for KubeApi {
         self.namespaced::<K>(namespace)
             .replace(name, &PostParams::default(), object)
             .await
-    }
-
-    async fn apply<K: Object>(
-        &self,
-        namespace: &str,
-        name: &str,
-        manager: &str,
-        object: &K,
-    ) -> Result<(), kube::Error> {
-        self.namespaced::<K>(namespace)
-            .patch(
-                name,
-                &PatchParams::apply(manager).force(),
-                &Patch::Apply(object),
-            )
-            .await?;
-        Ok(())
-    }
-
-    async fn delete<K: Object>(&self, namespace: &str, name: &str) -> Result<(), kube::Error> {
-        self.namespaced::<K>(namespace)
-            .delete(name, &DeleteParams::default())
-            .await?;
-        Ok(())
     }
 
     async fn patch_status<K: Object>(

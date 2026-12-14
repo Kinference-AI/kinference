@@ -143,9 +143,8 @@ form opens the issue again. The same variable turns the closing on.
     shippable between them.
   - The change alters a contract that something outside this
     repository depends on: the config stream that gatewayd receives,
-    the `BackendBinding` that the controller writes, or the schema of
-    a CRD. A new chart value or config field does not count on its
-    own.
+    or the schema of a CRD. A new chart value or config field does not
+    count on its own.
   - The change touches an invariant in
     [ARCHITECTURE.md](../ARCHITECTURE.md): the import direction, who
     talks to the API server, who writes, the purity of the picker and

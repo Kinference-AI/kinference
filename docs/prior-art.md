@@ -13,8 +13,7 @@ what it is and where its design decisions are written down.
 ## The gateway
 
 - Buoyant gateway, `BuoyantIO/gateway`. The proxy that gatewayd comes
-  from, and that resolves the `BackendBinding` that the controller
-  writes. Its `design/` directory holds the extension and binding
+  from. Its `design/` directory holds the extension and binding
   designs.
 
 ## Inference routing
@@ -54,8 +53,8 @@ what it is and where its design decisions are written down.
   implements the client side of the inference extension. Designs in
   `design/`. Bears on the pick in the proxy.
 - kgateway, `kgateway-dev/kgateway`. An Envoy-based gateway with the
-  inference extension. Designs in `design/`. Bears on the
-  `BackendBinding` and the route attachment.
+  inference extension. Designs in `design/`. Bears on the route
+  attachment.
 - Gateway API, `kubernetes-sigs/gateway-api`. The route and backend
   model that the gateway implements. GEPs in `geps/`. Bears on the
   CRDs and on how a route names a pool.

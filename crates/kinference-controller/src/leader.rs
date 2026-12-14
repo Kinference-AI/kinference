@@ -1,8 +1,7 @@
 //! Leader election over a `coordination.k8s.io/v1` Lease.
 //!
-//! Exactly one replica writes CRD status and `BackendBinding`s; every
-//! replica still routes. The claiming
-//! rules: the holder renews inside a grace window before expiry, a
+//! Exactly one replica writes CRD status; every replica still routes.
+//! The claiming rules: the holder renews inside a grace window before expiry, a
 //! rival waits out the current claim's expiry before trying,
 //! takeovers bump `leaseTransitions`, and a
 //! clean shutdown vacates the lease so the peer takes over

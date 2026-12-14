@@ -26,8 +26,6 @@ fn kind<K: Object>() -> String {
 pub enum Write {
     Create(Key),
     Replace(Key),
-    Apply { key: Key, manager: String },
-    Delete(Key),
     PatchStatus { key: Key, status: serde_json::Value },
 }
 
@@ -66,7 +64,7 @@ impl Recorded {
         self
     }
 
-    /// `K`'s CRD is not installed: its list and watch answer 404.
+    /// `K`'s CRD is not installed: its watch answers 404.
     pub fn without<K: Object>(self) -> Self {
         self.lock().absent.insert(kind::<K>());
         self
@@ -193,20 +191,6 @@ impl ApiServer for Recorded {
         stream::iter(events).chain(stream::pending()).boxed()
     }
 
-    async fn list<K: Object>(&self, namespace: Option<&str>) -> Result<Vec<K>, kube::Error> {
-        let kind = kind::<K>();
-        let inner = self.lock();
-        if inner.absent.contains(&kind) {
-            return Err(no_such_kind(&kind));
-        }
-        Ok(inner
-            .objects
-            .iter()
-            .filter(|(k, _)| k.0 == kind && namespace.is_none_or(|ns| k.1 == ns))
-            .map(|(_, v)| decode(v.clone()))
-            .collect())
-    }
-
     async fn get<K: Object>(&self, namespace: &str, name: &str) -> Result<K, kube::Error> {
         let key = key::<K>(namespace, name);
         self.lock()
@@ -257,38 +241,6 @@ impl ApiServer for Recorded {
         }
         inner.writes.push(Write::Replace(key.clone()));
         Ok(decode(inner.store(key, value)))
-    }
-
-    async fn apply<K: Object>(
-        &self,
-        namespace: &str,
-        name: &str,
-        manager: &str,
-        object: &K,
-    ) -> Result<(), kube::Error> {
-        let key = key::<K>(namespace, name);
-        let mut inner = self.lock();
-        inner.check_failing(&key)?;
-        let mut value = encode(object);
-        value["metadata"]["name"] = serde_json::Value::String(name.to_string());
-        value["metadata"]["namespace"] = serde_json::Value::String(namespace.to_string());
-        inner.writes.push(Write::Apply {
-            key: key.clone(),
-            manager: manager.to_string(),
-        });
-        inner.store(key, value);
-        Ok(())
-    }
-
-    async fn delete<K: Object>(&self, namespace: &str, name: &str) -> Result<(), kube::Error> {
-        let key = key::<K>(namespace, name);
-        let mut inner = self.lock();
-        inner.check_failing(&key)?;
-        if inner.objects.remove(&key).is_none() {
-            return Err(not_found(&key));
-        }
-        inner.writes.push(Write::Delete(key));
-        Ok(())
     }
 
     /// Replaces `status` wholesale, which is what a merge patch of a

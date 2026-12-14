@@ -11,7 +11,6 @@ fn dest(name: &str, aliases: &[(&str, &str)]) -> ResolvedWorkerSet {
         labels: BTreeMap::new(),
         pool_id: PoolId::from_raw(0),
         service_name: "vllm-h100".into(),
-        service_port: None,
         kv_events_declared: false,
         aliases: aliases
             .iter()

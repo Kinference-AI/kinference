@@ -78,18 +78,6 @@ async fn replace_with_a_stale_resource_version_conflicts() {
 }
 
 #[tokio::test]
-async fn an_absent_kind_lists_as_404() {
-    let api = Recorded::default().with([lease("l")]);
-    let listed: Vec<Lease> = api.list(Some("infra")).await.unwrap();
-    assert_eq!(listed.len(), 1);
-    let elsewhere: Vec<Lease> = api.list(Some("other")).await.unwrap();
-    assert!(elsewhere.is_empty());
-
-    let api = api.without::<Lease>();
-    assert_eq!(code(api.list::<Lease>(None).await), Some(404));
-}
-
-#[tokio::test]
 async fn a_watch_lists_the_recording_and_stays_open() {
     use futures::StreamExt as _;
     use kube::runtime::watcher::{self, Config, Event};

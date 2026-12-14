@@ -115,7 +115,6 @@ fn ws(aliases: &[(&str, &str)]) -> kinference_policy::resolve::ResolvedWorkerSet
         labels: std::collections::BTreeMap::new(),
         pool_id: kinference_policy::PoolId::from_raw(0),
         service_name: "svc".into(),
-        service_port: None,
         kv_events_declared: false,
         aliases: aliases
             .iter()

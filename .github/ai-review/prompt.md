@@ -14,7 +14,7 @@ outside the JSON is lost.
   user once it merges. `low`: docs, tests, internal refactors with tests
   that cover them. `medium`: new behaviour behind a config field, changes
   to the request path with tests. `high`: changes to a CRD, the config
-  stream, the `BackendBinding`, locking, the controller's writes, CI
+  stream, locking, the controller's writes, CI
   workflows, dependencies, or anything that weakens an invariant in
   ARCHITECTURE.md.
 - `complexity` is how hard the change is to review. `low`: one idea in a
