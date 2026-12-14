@@ -48,6 +48,17 @@ pub(super) enum DrainMode {
     DeliverOnly,
 }
 
+impl DrainMode {
+    /// Retaining modes are memory-bounded; deliver-only retains nothing
+    /// and gets the abuse bound instead.
+    pub(super) fn default_cap(self) -> u64 {
+        match self {
+            Self::ForwardBuffered | Self::RetainForSelection => REQUEST_BODY_MAX_BYTES,
+            Self::DeliverOnly => STREAM_BODY_MAX_BYTES,
+        }
+    }
+}
+
 /// How a drain ended.
 pub(super) enum GateOutcome {
     /// Body fully drained; forward this upstream.
@@ -91,7 +102,7 @@ enum Delivery {
 pub(super) async fn run<B>(
     instances: &mut [Instance],
     parts: &http::request::Parts,
-    mut body: B,
+    body: B,
     cx: &mut Cx,
     mode: DrainMode,
 ) -> GateOutcome
@@ -99,13 +110,22 @@ where
     B: Body<Data = Bytes> + Unpin,
     B::Error: Into<BoxError>,
 {
-    // Retaining modes are memory-bounded; deliver-only retains
-    // nothing and gets the abuse bound instead.
-    let cap = match mode {
-        DrainMode::ForwardBuffered | DrainMode::RetainForSelection => REQUEST_BODY_MAX_BYTES,
-        DrainMode::DeliverOnly => STREAM_BODY_MAX_BYTES,
-    };
+    run_capped(instances, parts, body, cx, mode, mode.default_cap()).await
+}
 
+/// [`run`] with the size cap of the caller's choice, in bytes.
+pub(super) async fn run_capped<B>(
+    instances: &mut [Instance],
+    parts: &http::request::Parts,
+    mut body: B,
+    cx: &mut Cx,
+    mode: DrainMode,
+    cap: u64,
+) -> GateOutcome
+where
+    B: Body<Data = Bytes> + Unpin,
+    B::Error: Into<BoxError>,
+{
     // A declared length past the cap needs no reading to reject.
     if content_length(parts).is_some_and(|len| len > cap) {
         return GateOutcome::Halt(Halt::TooLarge);
@@ -490,6 +510,38 @@ mod tests {
 
         let rec = rec.lock().unwrap();
         assert_eq!(rec.calls, vec![(b"payload".to_vec(), true)]);
+    }
+
+    /// A caller's cap replaces the mode's default cap.
+    #[tokio::test]
+    async fn a_callers_cap_bounds_the_body() {
+        let (m, _rec) = instance(BodyMode::Buffer, None);
+        let mut instances = [m];
+        let mut cx = Cx::new();
+        let out = run_capped(
+            &mut instances,
+            &parts(),
+            chunked(&[b"12345"]),
+            &mut cx,
+            DrainMode::RetainForSelection,
+            4,
+        )
+        .await;
+        assert!(matches!(out, GateOutcome::Halt(Halt::TooLarge)));
+
+        let (m, _rec) = instance(BodyMode::Buffer, None);
+        let mut instances = [m];
+        let mut cx = Cx::new();
+        let out = run_capped(
+            &mut instances,
+            &parts(),
+            chunked(&[b"1234"]),
+            &mut cx,
+            DrainMode::RetainForSelection,
+            4,
+        )
+        .await;
+        assert!(matches!(out, GateOutcome::Drained));
     }
 
     #[tokio::test]
