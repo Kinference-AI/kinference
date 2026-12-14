@@ -35,7 +35,6 @@
 //!   reads, and their store.
 //! - `resolve`: the CRDs to the resolved snapshot, as a pure function.
 //! - `secrets`: the Secrets that the config stream reads, and their store.
-//! - `services`: the router's view of `Service`s, for port numbers.
 //! - `store`: the holder of the resolved snapshot the controller publishes.
 //! - `rejection`: why a worker set produced no pool.
 //! - `provider_health`: what callers report about off-cluster destinations.
@@ -56,7 +55,6 @@ pub mod provider_health;
 pub mod rejection;
 pub mod resolve;
 pub mod secrets;
-pub mod services;
 pub mod store;
 pub mod warning;
 

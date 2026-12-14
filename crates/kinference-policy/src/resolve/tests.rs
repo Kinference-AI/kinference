@@ -797,7 +797,6 @@ fn set_with_aliases(aliases: &[(&str, &str)]) -> ResolvedWorkerSet {
         labels: BTreeMap::new(),
         pool_id: PoolId::from_raw(0),
         service_name: "svc".into(),
-        service_port: None,
         kv_events_declared: false,
         aliases: aliases
             .iter()
@@ -1440,21 +1439,4 @@ fn a_provider_speaks_only_the_api_calls_of_its_format() {
     assert!(!anthropic.speaks(ApiCall::ChatCompletions));
     assert!(anthropic.speaks(ApiCall::Messages));
     assert!(anthropic.speaks(ApiCall::MessagesCountTokens));
-}
-
-/// A bare `resolve` carries an unlisted `Service` view; the watcher attaches
-/// the real one.
-#[test]
-fn a_resolved_snapshot_carries_no_services_until_the_watcher_attaches_them() {
-    let idx = resolve_local(&[], &[], &[], &[], &pools(), &RejectionIndex::new());
-    assert!(idx.listed(), "the CRD side of this snapshot is complete");
-    assert!(
-        !idx.services().listed(),
-        "and the Service side is not, because nothing here read one"
-    );
-
-    let attached = resolve_local(&[], &[], &[], &[], &pools(), &RejectionIndex::new())
-        .with_services(crate::services::ServiceIndex::build(&[]));
-    assert!(attached.services().listed());
-    assert!(attached.services().is_empty());
 }

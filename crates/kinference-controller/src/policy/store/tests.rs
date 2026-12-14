@@ -192,10 +192,6 @@ async fn run_once_publishes_when_every_gated_kind_has_listed() {
         1,
         "no live pool for the set yet, so its destination is unresolved"
     );
-    assert!(
-        snapshot.services().listed(),
-        "the Service list completed too"
-    );
 }
 
 #[tokio::test]

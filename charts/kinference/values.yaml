@@ -148,8 +148,7 @@ config:
 
   policy:
     enabled: true
-    # All namespaces, which keeps every Service in memory; on big clusters
-    # name one instead.
+    # All namespaces.
     namespace: ""
 
   kubernetes:

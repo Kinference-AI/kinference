@@ -298,9 +298,7 @@ That claim is what makes a model routable.
   `InferenceWorkerSet`, `InferenceProvider`, `HTTPRoute` and
   `ReferenceGrant` feed `kinference_policy::resolve`, a pure function over
   their contents. The watch publishes the result into the policy store
-  that the pick path reads, but only after every kind has listed once. A
-  seventh reflector, on `Service`, gives the snapshot port numbers but
-  doesn't hold up publishing.
+  that the pick path reads, but only after every kind has listed once.
 - The elector. Each deployment has one Lease. The holder renews it inside
   a grace window, a rival waits for it to expire, and a clean shutdown
   vacates it. The elector reports leadership on a boolean watch channel.

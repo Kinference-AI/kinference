@@ -318,7 +318,6 @@ impl Fleet {
                         labels: held.set.labels.clone(),
                         pool_id: held.pool.id,
                         service_name: held.set.service_name.clone(),
-                        service_port: None,
                         kv_events_declared: held.set.kv_events_declared,
                         aliases: held.set.aliases.clone(),
                     }))

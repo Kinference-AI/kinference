@@ -40,8 +40,7 @@ subjects:
 {{- if include "kinference.policyEnabled" . }}
 ---
 # Policy-only permissions. HTTPRoutes are read because InferencePool
-# `status.parents[]` is keyed by parent Gateway; Services for the port a
-# BackendBinding carries.
+# `status.parents[]` is keyed by parent Gateway.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -65,9 +64,6 @@ rules:
   # Gates cross-namespace destinations and provider backendRefs.
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["referencegrants"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: [""]
-    resources: ["services"]
     verbs: ["get", "list", "watch"]
   # No `gatewaybackends` here: the caller resolves a provider's
   # GatewayBackend. Only the config stream reads them, below.

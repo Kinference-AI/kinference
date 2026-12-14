@@ -4,23 +4,16 @@
 //! `InferenceWorkerSet`, `InferenceProvider`, and (read-only) `HTTPRoute` and
 //! `ReferenceGrant`. As in [`crate::discovery`], watch events are
 //! bare wakeups and all state is re-derived from the stores on each one.
-//!
-//! A seventh reflector, on core `Service`, is not an input to [`resolve`] and
-//! does not hold the publish gate (see [`kinference_policy::services`]). Its output is
-//! attached to the published snapshot ([`PolicyIndex::services`](kinference_policy::resolve::PolicyIndex::services)) so pools and
-//! Service ports are read from one consistent instant.
 
 use std::error::Error as StdError;
 use std::sync::Arc;
 
 use futures::TryStreamExt;
-use k8s_openapi::api::core::v1::Service;
 use kinference_policy::crd::{
     HTTPRoute, InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet,
     ReferenceGrant,
 };
 use kinference_policy::resolve::{PoolIndex, rejection_index, resolve};
-use kinference_policy::services::ServiceIndex;
 use kinference_policy::store::PolicyStore;
 use kube::runtime::WatchStreamExt;
 use kube::runtime::reflector;
@@ -106,7 +99,6 @@ impl<A: ApiServer> PolicyWatcher<A> {
         let (prov_store, prov_writer) = reflector::store::<InferenceProvider>();
         let (route_store, route_writer) = reflector::store::<HTTPRoute>();
         let (grant_store, grant_writer) = reflector::store::<ReferenceGrant>();
-        let (svc_store, svc_writer) = reflector::store::<Service>();
 
         let cfg = watcher::Config::default();
         let pools = reflector::reflector(pool_writer, self.watch(&cfg)).default_backoff();
@@ -115,11 +107,7 @@ impl<A: ApiServer> PolicyWatcher<A> {
         let provs = reflector::reflector(prov_writer, self.watch(&cfg)).default_backoff();
         let routes = reflector::reflector(route_writer, self.watch(&cfg)).default_backoff();
         let grants = reflector::reflector(grant_writer, self.watch(&cfg)).default_backoff();
-        // Cluster-wide when the namespace is unset, so on a big cluster this
-        // holds every Service. There is no label kinference owns to select on;
-        // scope by namespace when the router serves only one.
-        let services = reflector::reflector(svc_writer, self.watch(&cfg)).default_backoff();
-        tokio::pin!(pools, policies, sets, provs, routes, grants, services);
+        tokio::pin!(pools, policies, sets, provs, routes, grants);
 
         tracing::info!(
             namespace = ?self.namespace,
@@ -132,14 +120,9 @@ impl<A: ApiServer> PolicyWatcher<A> {
         // Providers and grants are gated too: before they list, every provider
         // destination would be unresolved and every cross-namespace reference
         // retracted.
-        //
-        // Services are not gated, since `resolve` doesn't read them. Gating
-        // them would let a missing `services` RBAC grant (a 403, so
-        // `Step::Ignore` forever) disable policy routing entirely. Their
-        // listed state rides on the snapshot instead (`ServiceIndex::listed`).
-        let mut listed = [false; SVC + 1];
+        let mut listed = [false; KINDS];
         // Per kind, whether the current run of watcher errors has been logged.
-        let mut failing = [false; SVC + 1];
+        let mut failing = [false; KINDS];
         // Resolution also depends on the pool set, which changes independently
         // of the CRDs: a worker set becomes a pool some time after its CRD
         // event. Re-resolve then, or that pool's destination stays reported
@@ -155,7 +138,6 @@ impl<A: ApiServer> PolicyWatcher<A> {
                 r = provs.try_next() => (3, "InferenceProvider", step(r, "InferenceProvider", &mut failing[3])),
                 r = routes.try_next() => (4, "HTTPRoute", step(r, "HTTPRoute", &mut failing[4])),
                 r = grants.try_next() => (5, "ReferenceGrant", step(r, "ReferenceGrant", &mut failing[5])),
-                r = services.try_next() => (SVC, "Service", step(r, "Service", &mut failing[SVC])),
             };
             match kind {
                 Step::Listed => listed[idx] = true,
@@ -174,13 +156,7 @@ impl<A: ApiServer> PolicyWatcher<A> {
                 Step::Ignore => continue,
                 Step::Ended => return,
             }
-            // Service events before the Service list completes change nothing
-            // published (the index is unlisted either way), so skip the
-            // re-resolve rather than run one per `InitApply` at startup.
-            if idx == SVC && !listed[SVC] {
-                continue;
-            }
-            if !listed[..SVC].iter().all(|&l| l) {
+            if !listed.iter().all(|&l| l) {
                 continue;
             }
             let index = resolve(
@@ -193,19 +169,10 @@ impl<A: ApiServer> PolicyWatcher<A> {
                 &pool_index(&self.pools.snapshot()),
                 &rejection_index(&self.rejections.snapshot()),
             );
-            // Published as unlisted until listed, so readers can tell "no such
-            // Service" from "not read yet".
-            let index = index.with_services(if listed[SVC] {
-                ServiceIndex::build(&svc_store.state())
-            } else {
-                ServiceIndex::unlisted()
-            });
             let unresolved: usize = index.pools().map(|p| p.unresolved.len()).sum();
             tracing::debug!(
                 pools = index.len(),
                 unresolved_destinations = unresolved,
-                services = index.services().len(),
-                services_listed = index.services().listed(),
                 "policy snapshot rebuilt"
             );
             self.store.publish(Arc::new(index));
@@ -213,9 +180,8 @@ impl<A: ApiServer> PolicyWatcher<A> {
     }
 }
 
-/// Index of the `Service` flag in `run_once`'s `listed` array. Every kind
-/// below it holds the publish gate.
-const SVC: usize = 6;
+/// The number of watched kinds. Every kind holds the publish gate.
+const KINDS: usize = 6;
 
 pub(super) enum Step {
     /// This kind just completed its initial list; its store is now whole.

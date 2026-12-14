@@ -18,11 +18,9 @@ use kube::{Resource, ResourceExt};
 use super::compile::CompiledPolicy;
 use super::crd::{
     ApiFormat, BackendType, HTTPRoute, InferencePolicy, InferencePolicySpec, InferencePool,
-    InferenceProvider, InferenceWorkerSet, IntOrString, ModelAlias, ParentRef, ProviderModel,
-    ReferenceGrant,
+    InferenceProvider, InferenceWorkerSet, ModelAlias, ParentRef, ProviderModel, ReferenceGrant,
 };
 use super::engine::ObjectKey;
-use super::services::ServiceIndex;
 use super::{ApiCall, PoolId};
 
 /// `(namespace, name)`.
@@ -124,10 +122,6 @@ pub struct ResolvedWorkerSet {
     /// The pool this worker set became.
     pub pool_id: PoolId,
     pub service_name: String,
-    /// `serviceRef.port` as written. Left unresolved since Services are
-    /// outside the publish gate; [`super::services::ServiceIndex::port_number`]
-    /// resolves it in this set's namespace.
-    pub service_port: Option<IntOrString>,
     /// Whether `spec.kvEvents` was declared. Can't be inferred at runtime,
     /// since a missing publisher looks like an idle one.
     pub kv_events_declared: bool,
@@ -421,10 +415,6 @@ pub struct PolicyIndex {
     policies: Vec<Arc<ResolvedPolicy>>,
     /// Every `InferenceWorkerSet` in scope, bound or not, referenced or not.
     worker_sets: Vec<Arc<ResolvedWorkerSetEntry>>,
-    /// Every `Service` in scope. Not an input to [`resolve`]; the watcher
-    /// attaches it afterwards, so pools and Service ports are read from one
-    /// snapshot.
-    services: ServiceIndex,
     /// False only on the initial `Default` snapshot, before every reflector has
     /// completed its first list. Distinguishes "no such pool" from "not listed
     /// yet".
@@ -446,7 +436,7 @@ impl PolicyIndex {
     }
 
     /// A listed snapshot of pools that another process resolved. It holds no
-    /// policies, no worker set entries and no services.
+    /// policies and no worker set entries.
     pub fn from_pools(pools: impl IntoIterator<Item = Arc<ResolvedPool>>) -> Self {
         Self {
             pools: pools
@@ -477,18 +467,6 @@ impl PolicyIndex {
     /// that bound to no pool.
     pub fn worker_sets(&self) -> impl Iterator<Item = &Arc<ResolvedWorkerSetEntry>> {
         self.worker_sets.iter()
-    }
-
-    /// The `Service` view. Check [`ServiceIndex::listed`] before reading a miss
-    /// as an absence, since Services are outside the publish gate.
-    pub fn services(&self) -> &ServiceIndex {
-        &self.services
-    }
-
-    /// Attach the `Service` view. Called by the watcher once per rebuild.
-    pub fn with_services(mut self, services: ServiceIndex) -> Self {
-        self.services = services;
-        self
     }
 
     pub fn len(&self) -> usize {
@@ -532,9 +510,6 @@ pub fn rejection_index(rejections: &[super::rejection::Rejection]) -> RejectionI
 }
 
 /// Rebuild the whole index from the current contents of the CRD stores.
-///
-/// Takes no Services; the result carries an unlisted, empty `Service` view
-/// until [`PolicyIndex::with_services`] attaches one.
 #[allow(clippy::too_many_arguments)]
 pub fn resolve(
     pools: &[Arc<InferencePool>],
@@ -898,7 +873,6 @@ fn bind(
         labels: ws.labels().clone().into_iter().collect(),
         pool_id,
         service_name: ws.spec.service_ref.name.clone(),
-        service_port: ws.spec.service_ref.port.clone(),
         kv_events_declared: ws.spec.kv_events.is_some(),
         aliases: ws.spec.models.clone(),
     })
