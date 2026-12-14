@@ -5,6 +5,7 @@ use clap::{Parser, ValueEnum};
 use tokio::sync::watch;
 
 mod admin;
+mod openmetrics;
 
 #[derive(Parser)]
 #[command(version, about = "HTTP gateway daemon")]
@@ -75,6 +76,8 @@ async fn main() -> anyhow::Result<()> {
     let mut registry = prometheus_client::registry::Registry::with_prefix("gateway");
     metrics.register(&mut registry);
     let registry = std::sync::Arc::new(registry);
+    // The one registry of the Kinference crates in this process.
+    let kinference_registry = prometheus::Registry::new();
 
     // Readiness latch for the admin endpoint: flipped once the
     // config bootstrap has been applied, never flipped back.
@@ -109,7 +112,7 @@ async fn main() -> anyhow::Result<()> {
             listener,
             probe_rx,
             std::sync::Arc::clone(&registry),
-            admin::FleetMetrics::new(store.fleet()),
+            admin::KinferenceMetrics::new(store.fleet(), kinference_registry.clone()),
             admin_watch,
         )))
     } else {
