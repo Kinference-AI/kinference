@@ -33,12 +33,13 @@ logFormat: text
 # Contends with tokenize HTTP and can adopt blocks the engine has evicted.
 enableReplay: false
 
-# Secret with a HUGGING_FACE_HUB_TOKEN key, for gated models.
+# Secret with a HUGGING_FACE_HUB_TOKEN key, for gated models. gatewayd's
+# pod reads it.
 hfTokenSecret: ""
 
-# Tokenizer files mounted at /etc/tokenizers/{model}/tokenizer.json, so
-# local tokenize needs no Hub egress. Set at most one. gatewayd's pod
-# mounts the same source, so a claim must allow both pods.
+# Tokenizer files that gatewayd's pod mounts at
+# /etc/tokenizers/{model}/tokenizer.json, so local tokenize needs no Hub
+# egress. Set at most one.
 tokenizers:
   existingClaim: ""
   configMap: ""

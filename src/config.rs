@@ -140,9 +140,6 @@ impl Config {
                 .map(Duration::from_millis)
                 .unwrap_or(DEFAULT_REPLAY_TIMEOUT),
         };
-        self.tokenize.local.hub_token = std::env::var("HUGGING_FACE_HUB_TOKEN")
-            .ok()
-            .filter(|t| !t.is_empty());
         self.leader_election.identity = leader::identity(std::env::var("POD_NAME").ok());
     }
 

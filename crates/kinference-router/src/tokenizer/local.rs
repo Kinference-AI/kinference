@@ -67,8 +67,8 @@ pub struct LocalTokenizeConfig {
     /// of on first request.
     #[serde(default = "default_warmup")]
     pub warmup: bool,
-    /// `HUGGING_FACE_HUB_TOKEN`, read once at startup by `Config::load`:
-    /// bearer auth for Hub fetches of gated models. Not a file key.
+    /// Bearer auth for Hub fetches of gated models. gatewayd reads it from
+    /// `HUGGING_FACE_HUB_TOKEN` at startup. Not a file key.
     #[serde(skip)]
     pub hub_token: Option<String>,
 }

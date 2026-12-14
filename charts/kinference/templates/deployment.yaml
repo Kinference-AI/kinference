@@ -61,13 +61,6 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            {{- if .Values.hfTokenSecret }}
-            - name: HUGGING_FACE_HUB_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.hfTokenSecret }}
-                  key: HUGGING_FACE_HUB_TOKEN
-            {{- end }}
           ports:
             - name: admin
               containerPort: {{ .Values.service.adminPort }}
@@ -81,11 +74,6 @@ spec:
             - name: config
               mountPath: /etc/kinference
               readOnly: true
-            {{- if or .Values.tokenizers.existingClaim .Values.tokenizers.configMap }}
-            - name: tokenizers
-              mountPath: /etc/tokenizers
-              readOnly: true
-            {{- end }}
           # Ready does not mean that any worker exists; it only fails while
           # policy is on and the CRD watch has not listed.
           readinessProbe:
@@ -108,12 +96,3 @@ spec:
         - name: config
           configMap:
             name: {{ include "kinference.fullname" . }}-config
-        {{- if .Values.tokenizers.existingClaim }}
-        - name: tokenizers
-          persistentVolumeClaim:
-            claimName: {{ .Values.tokenizers.existingClaim }}
-        {{- else if .Values.tokenizers.configMap }}
-        - name: tokenizers
-          configMap:
-            name: {{ .Values.tokenizers.configMap }}
-        {{- end }}
