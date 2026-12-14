@@ -233,6 +233,7 @@ fn tls_config(bind_port: u16, upstream: TlsBackend) -> GatewayConfig {
                         origin: None,
                     }],
                     filters: vec![],
+                    inference_pool: None,
                 }],
             })],
         }],

@@ -235,6 +235,10 @@ message HttpRouteUpsert {
   repeated HttpMatch  matches      = 2;
   repeated BackendRef backend_refs = 3;
   repeated HttpFilter filters      = 4;
+  // The inference pool that the gateway picks a destination from for
+  // each request of this route. The pool's backends are still listed
+  // in backend_refs.
+  optional InferencePoolKey inference_pool = 5;
 }
 
 message HttpMatch {

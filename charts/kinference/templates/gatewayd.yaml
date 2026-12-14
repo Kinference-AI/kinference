@@ -43,6 +43,13 @@ spec:
           env:
             - name: RUST_LOG
               value: {{ .Values.gatewayd.logLevel | quote }}
+            {{- if .Values.hfTokenSecret }}
+            - name: HUGGING_FACE_HUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hfTokenSecret }}
+                  key: HUGGING_FACE_HUB_TOKEN
+            {{- end }}
           ports:
             - name: admin
               containerPort: {{ .Values.gatewayd.adminPort }}
@@ -52,6 +59,12 @@ spec:
               containerPort: {{ $port }}
               protocol: TCP
             {{- end }}
+          {{- if or .Values.tokenizers.existingClaim .Values.tokenizers.configMap }}
+          volumeMounts:
+            - name: tokenizers
+              mountPath: /etc/tokenizers
+              readOnly: true
+          {{- end }}
           # Ready once gatewayd has applied the first sync of the stream.
           readinessProbe:
             httpGet:
@@ -69,6 +82,17 @@ spec:
             failureThreshold: 3
           resources:
             {{- toYaml .Values.gatewayd.resources | nindent 12 }}
+      {{- if .Values.tokenizers.existingClaim }}
+      volumes:
+        - name: tokenizers
+          persistentVolumeClaim:
+            claimName: {{ .Values.tokenizers.existingClaim }}
+      {{- else if .Values.tokenizers.configMap }}
+      volumes:
+        - name: tokenizers
+          configMap:
+            name: {{ .Values.tokenizers.configMap }}
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service

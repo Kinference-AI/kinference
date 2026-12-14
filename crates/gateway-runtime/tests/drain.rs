@@ -88,6 +88,7 @@ fn bind(name: &str, port: u16, backend: &str) -> Bind {
                     origin: None,
                 }],
                 filters: vec![],
+                inference_pool: None,
             }],
         })],
     }

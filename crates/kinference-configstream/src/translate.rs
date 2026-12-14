@@ -648,6 +648,7 @@ fn route(
                 namespace: id.0.clone(),
             })),
         }],
+        inference_pool: None,
     }
 }
 

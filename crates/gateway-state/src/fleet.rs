@@ -230,6 +230,10 @@ impl Fleet {
         }
     }
 
+    pub(crate) fn inference_pool(&self, key: &InferencePoolKey) -> Option<&InferencePool> {
+        self.inference_pools.get(key)
+    }
+
     pub(crate) fn upsert_inference_pool(&mut self, pool: InferencePool) {
         self.inference_pools.insert(pool.key.clone(), pool);
         self.publish_policy();

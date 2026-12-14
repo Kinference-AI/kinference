@@ -7,6 +7,7 @@ mod error;
 mod gateway;
 pub mod lb;
 pub mod metrics;
+mod pick;
 mod proxy;
 
 pub use error::RuntimeError;
@@ -14,4 +15,5 @@ pub use gateway::Gateway;
 pub use gateway_drain as drain;
 pub use gateway_extension as extension;
 pub use metrics::Metrics;
+pub use pick::PickRuntime;
 pub use proxy::http::HttpClient;

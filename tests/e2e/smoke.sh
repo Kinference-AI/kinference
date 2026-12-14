@@ -27,7 +27,8 @@ PF1=$!
 $K port-forward svc/dummy-vllm 18000:8000 >/dev/null 2>&1 &
 PF2=$!
 PF3=
-trap 'kill $PF1 $PF2 $PF3 2>/dev/null || true' EXIT
+PF4=
+trap 'kill $PF1 $PF2 $PF3 $PF4 2>/dev/null || true' EXIT
 poll 30 "kinference port-forward up" curl -sf localhost:19001/readyz
 poll 60 "dummy-vllm serving" bash -c 'curl -sf localhost:18000/v1/models | grep -q SmolLM2'
 
@@ -91,5 +92,13 @@ AFTER=$(ok_picks)
 (( AFTER == BEFORE + 1 )) \
   || { echo "✗ ok picks went from $BEFORE to $AFTER, expected one more" >&2; exit 1; }
 echo "✓ kinference_picks_total rose by one"
+
+# gatewayd starts its own router at the first pick settings. Kinference
+# sends no pool reference, so gatewayd's pick families stay at zero.
+$K port-forward svc/kinference-gatewayd 19002:9002 >/dev/null 2>&1 &
+PF4=$!
+poll 60 "gatewayd serves the pick's families at zero" \
+  bash -c 'curl -sf localhost:19002/metrics \
+    | grep -qxF "kinference_picks_total{api=\"chat_completions\",outcome=\"ok\"} 0"'
 
 echo "smoke: all checks passed"

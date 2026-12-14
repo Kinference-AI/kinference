@@ -159,16 +159,24 @@ impl LocalTokenizer {
         })
     }
 
-    /// Load a tokenizer for each new model claim whose pool uses the local
-    /// tokenizer, until `cancel`. Each load runs in its own task, so a slow
-    /// Hub fetch does not hold up the stream.
+    /// Load a tokenizer for each claim in `claimed`, and then for each new
+    /// model claim, until `cancel`. A claim whose pool renders is skipped.
+    /// Each load runs in its own task, so a slow Hub fetch does not hold up
+    /// the stream.
+    ///
+    /// The caller subscribes to `claims` before it reads `claimed`, so that
+    /// no claim falls between the two.
     pub fn spawn_warmup(
         self: Arc<Self>,
         pools: Arc<PoolRegistry>,
         mut claims: broadcast::Receiver<ModelClaim>,
+        claimed: Vec<ModelClaim>,
         cancel: CancellationToken,
     ) {
         tokio::spawn(async move {
+            for claim in claimed {
+                self.warm_claim(&pools, claim);
+            }
             loop {
                 let claim = tokio::select! {
                     _ = cancel.cancelled() => return,
@@ -184,19 +192,25 @@ impl LocalTokenizer {
                         Err(RecvError::Closed) => return,
                     },
                 };
-                if !should_warm(pools.snapshot().get(claim.pool)) {
-                    continue;
-                }
-                let this = self.clone();
-                tokio::spawn(async move {
-                    if let Err(err) = this.warmup(&claim.model).await {
-                        tracing::warn!(
-                            model = %claim.model,
-                            error = &err as &dyn StdError,
-                            "tokenizer warmup failed"
-                        );
-                    }
-                });
+                self.warm_claim(&pools, claim);
+            }
+        });
+    }
+
+    fn warm_claim(self: &Arc<Self>, pools: &PoolRegistry, claim: ModelClaim) {
+        // A loaded model needs no second load for another pool's claim.
+        if self.loaded.contains_key(&claim.model) || !should_warm(pools.snapshot().get(claim.pool))
+        {
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            if let Err(err) = this.warmup(&claim.model).await {
+                tracing::warn!(
+                    model = %claim.model,
+                    error = &err as &dyn StdError,
+                    "tokenizer warmup failed"
+                );
             }
         });
     }

@@ -5,6 +5,7 @@ use clap::{Parser, ValueEnum};
 use tokio::sync::watch;
 
 mod admin;
+mod openmetrics;
 
 #[derive(Parser)]
 #[command(version, about = "HTTP gateway daemon")]
@@ -75,6 +76,8 @@ async fn main() -> anyhow::Result<()> {
     let mut registry = prometheus_client::registry::Registry::with_prefix("gateway");
     metrics.register(&mut registry);
     let registry = std::sync::Arc::new(registry);
+    // The one registry of the Kinference crates in this process.
+    let kinference_registry = prometheus::Registry::new();
 
     // Readiness latch for the admin endpoint: flipped once the
     // config bootstrap has been applied, never flipped back.
@@ -109,7 +112,7 @@ async fn main() -> anyhow::Result<()> {
             listener,
             probe_rx,
             std::sync::Arc::clone(&registry),
-            admin::FleetMetrics::new(store.fleet()),
+            admin::KinferenceMetrics::new(store.fleet(), kinference_registry.clone()),
             admin_watch,
         )))
     } else {
@@ -145,7 +148,14 @@ async fn main() -> anyhow::Result<()> {
             std::sync::Arc::new(gateway_extension_impls::kinference::KinferenceSelectorClass),
         )
         .expect("kinference_selector is not a reserved name");
-    let gateway = gateway_runtime::Gateway::with_metrics(store, metrics).with_classes(classes);
+    let gateway = gateway_runtime::Gateway::with_metrics(store, metrics)
+        .with_classes(classes)
+        .with_picks(gateway_runtime::PickRuntime {
+            registry: kinference_registry,
+            hub_token: std::env::var("HUGGING_FACE_HUB_TOKEN")
+                .ok()
+                .filter(|token| !token.is_empty()),
+        });
     gateway.run(drain_watch).await?;
 
     // The run loop exited: on a signal the driver is already waiting

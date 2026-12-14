@@ -13,7 +13,10 @@ use gateway_config::route::HttpMatch;
 use gateway_config::secret::{OpaqueSecret, SecretRef, TlsSecret};
 use http::{HeaderName, HeaderValue};
 
-use crate::key::{BackendKey, BindKey, ExtensionKey, ListenerKey, RouteKey, SecretKey};
+use crate::fleet::InferencePool;
+use crate::key::{
+    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey,
+};
 
 #[derive(Debug, Clone)]
 pub struct ActiveBind {
@@ -69,6 +72,15 @@ pub struct ActiveHttpRoute {
     pub backends: Vec<ActiveBackendRef>,
     /// One entry per `ExtensionRef` filter, in filter order.
     pub extensions: Vec<ActiveExtensionRef>,
+    pub inference_pool: Option<ActiveInferencePoolRef>,
+}
+
+/// The inference pool that a route names. `pool` is `None` while the
+/// pool is not registered, and requests through the route answer 500.
+#[derive(Debug, Clone)]
+pub struct ActiveInferencePoolRef {
+    pub key: InferencePoolKey,
+    pub pool: Option<Arc<InferencePool>>,
 }
 
 /// One `ExtensionRef` of a route: the name from the filter, plus the

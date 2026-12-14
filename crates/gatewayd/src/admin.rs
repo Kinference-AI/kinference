@@ -10,13 +10,14 @@
 //! Service endpoints while in-flight work finishes.
 //!
 //! `GET /metrics` renders the registry in `OpenMetrics` text, followed by
-//! the fleet's gauges.
+//! the families of the Kinference crates.
 
 use std::convert::Infallible;
 use std::error::Error as StdError;
 use std::pin::pin;
 use std::sync::Arc;
 
+use crate::openmetrics;
 use gateway_runtime::drain;
 use gateway_state::FleetView;
 use http_body_util::Full;
@@ -26,7 +27,6 @@ use hyper::service::service_fn;
 use hyper::{Method, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use kinference_fleet_state::gauges::FleetGauges;
-use prometheus::Encoder;
 use prometheus_client::registry::Registry;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -35,20 +35,16 @@ const OPENMETRICS_CONTENT_TYPE: &str = "application/openmetrics-text; version=1.
 /// The last line of an `OpenMetrics` body.
 const EOF: &str = "# EOF\n";
 
-/// The fleet's gauges, in the `prometheus` registry that the Kinference
-/// crates of this process record into.
-///
-/// The registry may hold only gauges. A gauge has the same lines in the
-/// Prometheus text format and in `OpenMetrics`, and a counter does not.
+/// The `prometheus` registry that the Kinference crates of this process
+/// record into, and the fleet's gauges in it.
 #[derive(Clone)]
-pub struct FleetMetrics {
+pub struct KinferenceMetrics {
     registry: prometheus::Registry,
     gauges: FleetGauges,
 }
 
-impl FleetMetrics {
-    pub fn new(fleet: &FleetView) -> Self {
-        let registry = prometheus::Registry::new();
+impl KinferenceMetrics {
+    pub fn new(fleet: &FleetView, registry: prometheus::Registry) -> Self {
         let gauges = FleetGauges::new(
             fleet.handles.pools.clone(),
             fleet.handles.scrape.clone(),
@@ -57,12 +53,10 @@ impl FleetMetrics {
         Self { registry, gauges }
     }
 
-    /// The families in the Prometheus text format.
-    async fn encode(&self) -> Result<String, prometheus::Error> {
+    /// The families as `OpenMetrics` text, without the closing line.
+    async fn encode(&self, out: &mut String) {
         self.gauges.refresh_index().await;
-        let mut out = Vec::new();
-        prometheus::TextEncoder::new().encode(&self.registry.gather(), &mut out)?;
-        Ok(String::from_utf8_lossy(&out).into_owned())
+        openmetrics::encode(&self.registry.gather(), out);
     }
 }
 
@@ -75,7 +69,7 @@ pub async fn serve(
     listener: TcpListener,
     ready: watch::Receiver<bool>,
     registry: Arc<Registry>,
-    fleet: FleetMetrics,
+    fleet: KinferenceMetrics,
     drain: drain::Watch,
 ) {
     let mut stop = pin!(drain.clone().signaled());
@@ -133,7 +127,7 @@ async fn respond(
     path: &str,
     ready: bool,
     registry: &Registry,
-    fleet: &FleetMetrics,
+    fleet: &KinferenceMetrics,
 ) -> Response<Full<Bytes>> {
     if *method != Method::GET && *method != Method::HEAD {
         return static_response(StatusCode::NOT_FOUND, "not found\n");
@@ -153,7 +147,7 @@ async fn respond(
                 .body(Full::new(Bytes::from(out)))
                 .expect("encoded metrics response is well-formed"),
             Err(e) => {
-                tracing::warn!(error = &*e as &dyn StdError, "metrics encoding failed");
+                tracing::warn!(error = &e as &dyn StdError, "metrics encoding failed");
                 static_response(StatusCode::INTERNAL_SERVER_ERROR, "encoding failed\n")
             }
         },
@@ -161,19 +155,18 @@ async fn respond(
     }
 }
 
-/// The registry's families, then the fleet's families, then one `# EOF`
+/// The registry's families, then the Kinference families, then one `# EOF`
 /// line.
 async fn metrics_body(
     registry: &Registry,
-    fleet: &FleetMetrics,
-) -> Result<String, Box<dyn StdError + Send + Sync>> {
+    kinference: &KinferenceMetrics,
+) -> Result<String, std::fmt::Error> {
     let mut out = String::new();
     prometheus_client::encoding::text::encode(&mut out, registry)?;
-    let fleet = fleet.encode().await?;
     if out.ends_with(EOF) {
         out.truncate(out.len() - EOF.len());
     }
-    out.push_str(&fleet);
+    kinference.encode(&mut out).await;
     out.push_str(EOF);
     Ok(out)
 }
@@ -208,6 +201,15 @@ mod tests {
         registry: Arc<Registry>,
         store: &gateway_state::Store,
     ) -> (std::net::SocketAddr, drain::Signal) {
+        spawn_admin_on(ready, registry, store, prometheus::Registry::new()).await
+    }
+
+    async fn spawn_admin_on(
+        ready: watch::Receiver<bool>,
+        registry: Arc<Registry>,
+        store: &gateway_state::Store,
+        kinference: prometheus::Registry,
+    ) -> (std::net::SocketAddr, drain::Signal) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (signal, watch) = drain::channel();
@@ -215,7 +217,7 @@ mod tests {
             listener,
             ready,
             registry,
-            FleetMetrics::new(store.fleet()),
+            KinferenceMetrics::new(store.fleet(), kinference),
             watch,
         ));
         (addr, signal)
@@ -287,6 +289,30 @@ mod tests {
             response.contains("# TYPE kinference_workers gauge"),
             "{response}"
         );
+    }
+
+    /// A counter that a Kinference crate registers reaches `/metrics` as an
+    /// `OpenMetrics` counter.
+    #[tokio::test]
+    async fn metrics_serve_a_counter_of_the_kinference_registry() {
+        let kinference = prometheus::Registry::new();
+        let picks = prometheus::IntCounter::new("kinference_picks_total", "Picks.").unwrap();
+        kinference.register(Box::new(picks)).unwrap();
+        let (_tx, rx) = watch::channel(true);
+        let (addr, _stop) = spawn_admin_on(
+            rx,
+            Arc::new(Registry::default()),
+            &gateway_state::Store::new(),
+            kinference,
+        )
+        .await;
+
+        let response = get(addr, "/metrics").await;
+        assert!(
+            response.contains("# TYPE kinference_picks counter\nkinference_picks_total 0\n"),
+            "{response}"
+        );
+        assert_eq!(response.matches("# EOF").count(), 1, "{response}");
     }
 
     /// The sum of `kinference_workers` over its `state` label.

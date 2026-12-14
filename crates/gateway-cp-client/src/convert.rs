@@ -21,8 +21,8 @@ use gateway_config::listener::{
     CertRef, HttpListener, HttpsListener, Listener, TlsConfig, TlsMode,
 };
 use gateway_config::route::{
-    HeaderMatch, HeaderValueMatch, HttpMatch, HttpRoute, PathMatch, QueryParamMatch,
-    QueryValueMatch,
+    HeaderMatch, HeaderValueMatch, HttpMatch, HttpRoute, InferencePoolRef, PathMatch,
+    QueryParamMatch, QueryValueMatch,
 };
 use gateway_config::secret::{
     OpaqueSecret, Secret, SecretError, SecretRef, SecretValue, TLS_CERT_KEY, TLS_KEY_KEY, TlsSecret,
@@ -120,6 +120,10 @@ pub fn http_route(msg: pb::HttpRouteUpsert) -> Result<(ListenerKey, HttpRoute), 
             matches: matches?,
             backend_refs,
             filters,
+            inference_pool: msg.inference_pool.map(|pool| InferencePoolRef {
+                namespace: pool.namespace,
+                name: pool.name,
+            }),
         },
     ))
 }
@@ -706,6 +710,39 @@ mod tests {
         assert!(matches!(err, Error::MissingField("HeaderMatch.value")));
     }
 
+    /// The pool reference of a route reaches the config type, and a route
+    /// without one has none.
+    #[test]
+    fn route_keeps_its_pool_reference() {
+        let upsert = |inference_pool| pb::HttpRouteUpsert {
+            key: Some(pb::RouteKey {
+                bind: "b".into(),
+                listener: "l".into(),
+                name: "r".into(),
+            }),
+            matches: vec![],
+            backend_refs: vec![],
+            filters: vec![],
+            inference_pool,
+        };
+
+        let (_, route) = http_route(upsert(Some(pb::InferencePoolKey {
+            namespace: "infra".into(),
+            name: "chat".into(),
+        })))
+        .expect("converts");
+        assert_eq!(
+            route.inference_pool,
+            Some(InferencePoolRef {
+                namespace: "infra".into(),
+                name: "chat".into(),
+            })
+        );
+
+        let (_, route) = http_route(upsert(None)).expect("converts");
+        assert_eq!(route.inference_pool, None);
+    }
+
     #[test]
     fn header_match_invalid_regex_rejected() {
         let bad = pb::HttpRouteUpsert {
@@ -724,6 +761,7 @@ mod tests {
             )],
             backend_refs: vec![],
             filters: vec![],
+            inference_pool: None,
         };
         let err = http_route(bad).expect_err("must fail");
         assert!(matches!(err, Error::InvalidRegex { .. }));
@@ -747,6 +785,7 @@ mod tests {
             )],
             backend_refs: vec![],
             filters: vec![],
+            inference_pool: None,
         };
         let err = http_route(bad).expect_err("must fail");
         assert!(matches!(err, Error::InvalidHeaderName { .. }));

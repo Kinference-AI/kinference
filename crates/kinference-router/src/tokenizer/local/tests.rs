@@ -700,3 +700,31 @@ async fn warmup_loads_the_model() {
     local.warmup("m").await.expect("warm-up");
     assert_eq!(local.decode("m", &[0, 1]).as_deref(), Some("hello world"));
 }
+
+/// The warm-up loads a model that a pool claimed before the warm-up started.
+#[tokio::test]
+async fn warmup_loads_a_model_that_was_claimed_before_it_started() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (local, _) = local_over(dir.path(), Some(TEMPLATE));
+    let local = Arc::new(local);
+    let models = kinference_fleet_state::models::ModelIndex::new();
+    models.associate(kinference_policy::PoolId::next(), "a", &["m".to_string()]);
+
+    let cancel = CancellationToken::new();
+    let claims = models.subscribe();
+    local.clone().spawn_warmup(
+        Arc::new(PoolRegistry::default()),
+        claims,
+        crate::tokenizer::claimed(&models),
+        cancel.clone(),
+    );
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while local.decode("m", &[0, 1]).is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the claimed model loads");
+    cancel.cancel();
+}

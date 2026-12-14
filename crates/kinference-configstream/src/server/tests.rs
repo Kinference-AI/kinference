@@ -75,6 +75,7 @@ fn slice_with_every_entity() -> Snapshot {
             matches: vec![],
             backend_refs: vec![],
             filters: vec![],
+            inference_pool: None,
         },
     );
     snap

@@ -60,7 +60,9 @@ until `kinference_index_blocks` rises above zero, and checks that the
 worker set is `Accepted`. The script then sends one chat completion to
 gatewayd's listener and checks that
 `kinference_picks_total{api="chat_completions",outcome="ok"}` rose by
-one. Every wait is bounded; when a step fails, the script says which step
+one. Kinference made that pick. gatewayd starts a router of its own, and
+the script checks that gatewayd's `/metrics` serves the same family at
+zero. Every wait is bounded; when a step fails, the script says which step
 timed out.
 
 You can also apply the manifests yourself and do the rest by hand:

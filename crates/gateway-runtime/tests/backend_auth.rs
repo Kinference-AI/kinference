@@ -202,6 +202,7 @@ fn config(
                         origin: None,
                     }],
                     filters,
+                    inference_pool: None,
                 }],
             })],
         }],
