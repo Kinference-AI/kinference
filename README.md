@@ -168,7 +168,6 @@ helm upgrade -i gateway oci://ghcr.io/buoyantio/charts/gateway --devel --wait
 
 helm upgrade -i kinference-crds oci://cr.kinference.ai/kinference-ai/charts/kinference-crds --devel
 helm upgrade -i kinference oci://cr.kinference.ai/kinference-ai/charts/kinference \
-  --set extension.enabled=true \
   --devel --wait
 ```
 

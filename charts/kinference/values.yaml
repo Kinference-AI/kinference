@@ -61,16 +61,6 @@ podMonitor:
 grafanaDashboard:
   enabled: false
 
-# The gateway Extension (needs the gateway's CRDs), named `name` in the
-# release namespace. No BackendBinding references it.
-extension:
-  enabled: false
-  name: chat-picker
-  # Request header carrying the tenant id.
-  tenantHeader: ""
-  # Interactive (default) | Batch | Deferrable.
-  qos: ""
-
 # One gatewayd next to kinference, from the same image. Needs
 # `config.gateway.enabled`.
 gatewayd:
@@ -178,8 +168,7 @@ config:
       replay_port: 5558
 
   # Serve the config stream to gatewayd, on `service.gatewayPort`. Needs
-  # `policy` and `kubernetes` enabled. When absent, the chart sets
-  # `selector.service` to this release's Service on `service.grpcPort`.
+  # `policy` and `kubernetes` enabled.
   gateway:
     enabled: false
     # The namespaces whose Secrets kinference watches. The chart renders

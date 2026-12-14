@@ -19,23 +19,11 @@ pub struct GatewayConfig {
     /// Cleartext gRPC bind address for `ConfigStream.Watch`.
     #[serde(default = "default_listen")]
     pub listen: SocketAddr,
-    #[serde(default)]
-    pub selector: SelectorConfig,
     /// The namespaces whose Secrets Kinference watches.
     #[serde(default)]
     pub secret_namespaces: Vec<String>,
     #[serde(default)]
     pub gateways: Vec<GatewayEntry>,
-}
-
-/// `gateway.selector`: the settings of the `kinference_selector` extension
-/// that every route runs.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SelectorConfig {
-    /// The picker's gRPC target, `host:port`, as gatewayd reaches it.
-    #[serde(default)]
-    pub service: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -80,7 +68,6 @@ impl Default for GatewayConfig {
         Self {
             enabled: false,
             listen: default_listen(),
-            selector: SelectorConfig::default(),
             secret_namespaces: Vec::new(),
             gateways: Vec::new(),
         }
@@ -88,12 +75,8 @@ impl Default for GatewayConfig {
 }
 
 impl GatewayConfig {
-    /// Checks the selector, the Secret namespaces, the gateways and their
-    /// listeners. The caller runs it only for an enabled section.
+    /// Checks the Secret namespaces, the gateways and their listeners. The caller runs it only for an enabled section.
     pub fn validate(&self) -> Result<(), Error> {
-        if self.selector.service.trim().is_empty() {
-            return Err(Error::SelectorService);
-        }
         let mut namespaces = HashSet::new();
         for ns in &self.secret_namespaces {
             if ns.is_empty() || !namespaces.insert(ns.as_str()) {

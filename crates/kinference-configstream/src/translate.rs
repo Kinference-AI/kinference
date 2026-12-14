@@ -634,7 +634,6 @@ mod tests {
     use k8s_openapi::api::core::v1::Secret;
 
     use super::*;
-    use crate::config::SelectorConfig;
     use crate::fixtures::{
         gateway_backend, index, index_with, pool, pool_with, provider, secret as k8s_secret,
         worker_set,
@@ -741,9 +740,6 @@ mod tests {
                     listeners: listeners.clone(),
                 })
                 .collect(),
-            selector: SelectorConfig {
-                service: "kinference.kinference.svc:50051".to_string(),
-            },
             ..GatewayConfig::default()
         }
     }

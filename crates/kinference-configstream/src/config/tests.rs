@@ -17,12 +17,6 @@ fn gateway(name: &str, listeners: Vec<ListenerEntry>) -> GatewayEntry {
     }
 }
 
-fn selector() -> SelectorConfig {
-    SelectorConfig {
-        service: "kinference.kinference.svc:50051".to_string(),
-    }
-}
-
 fn tls_listener(name: &str, port: u16, refs: &[&str]) -> ListenerEntry {
     ListenerEntry {
         tls: Some(ListenerTlsEntry {
@@ -35,7 +29,6 @@ fn tls_listener(name: &str, port: u16, refs: &[&str]) -> ListenerEntry {
 /// Validates `gateways` with `edge` under `secret_namespaces`.
 fn validate(gateways: Vec<GatewayEntry>) -> Result<(), Error> {
     GatewayConfig {
-        selector: selector(),
         secret_namespaces: vec!["edge".to_string()],
         gateways,
         ..GatewayConfig::default()
@@ -44,23 +37,9 @@ fn validate(gateways: Vec<GatewayEntry>) -> Result<(), Error> {
 }
 
 #[test]
-fn an_empty_selector_service_is_rejected() {
-    for service in ["", "  "] {
-        let cfg = GatewayConfig {
-            selector: SelectorConfig {
-                service: service.to_string(),
-            },
-            ..GatewayConfig::default()
-        };
-        assert_eq!(cfg.validate(), Err(Error::SelectorService));
-    }
-}
-
-#[test]
 fn an_empty_or_repeated_secret_namespace_is_rejected() {
     for (namespaces, bad) in [(vec!["edge", ""], ""), (vec!["edge", "edge"], "edge")] {
         let cfg = GatewayConfig {
-            selector: selector(),
             secret_namespaces: namespaces.into_iter().map(str::to_string).collect(),
             ..GatewayConfig::default()
         };
