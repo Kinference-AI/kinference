@@ -121,6 +121,7 @@ fn cfg_endpoints(bind_port: u16, ports: &[u16]) -> GatewayConfig {
                         origin: None,
                     }],
                     filters: vec![],
+                    inference_pool: None,
                 }],
             })],
         }],

@@ -290,6 +290,7 @@ fn config(bind_port: u16, backends: Vec<Backend>, secrets: Vec<Secret>) -> Gatew
                 origin: None,
             }],
             filters: vec![],
+            inference_pool: None,
         })
         .collect();
     GatewayConfig {

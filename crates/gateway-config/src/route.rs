@@ -21,6 +21,17 @@ pub struct HttpRoute {
     pub backend_refs: Vec<BackendRef>,
     #[serde(default)]
     pub filters: Vec<HttpFilter>,
+    /// Only the control plane sets the pool. A gateway that reads a file
+    /// has no fleet state to pick from.
+    #[serde(skip)]
+    pub inference_pool: Option<InferencePoolRef>,
+}
+
+/// The inference pool that the gateway picks a route's destinations from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InferencePoolRef {
+    pub namespace: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

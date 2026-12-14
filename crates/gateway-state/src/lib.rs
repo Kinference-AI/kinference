@@ -14,7 +14,8 @@ pub mod store;
 pub use active::{
     ActiveApiKey, ActiveBackend, ActiveBackendAuth, ActiveBackendKind, ActiveBackendRef,
     ActiveBackendTls, ActiveBind, ActiveDialable, ActiveEndpointSet, ActiveExtensionRef,
-    ActiveHttpRoute, ActiveListener, ActiveOAuth2, ActiveTls, ActiveTrustRoots, ClientSecret,
+    ActiveHttpRoute, ActiveInferencePoolRef, ActiveListener, ActiveOAuth2, ActiveTls,
+    ActiveTrustRoots, ClientSecret,
 };
 pub use error::{ApplyReport, StoreError};
 pub use event::BindEvent;

@@ -212,6 +212,7 @@ mod tests {
                     object: object.clone(),
                 })
                 .collect(),
+            inference_pool: None,
         }
     }
 

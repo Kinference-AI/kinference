@@ -152,6 +152,7 @@ fn https_config(bind_port: u16, upstream_port: u16, with_secret: bool) -> Gatewa
                 origin: None,
             }],
             filters: vec![],
+            inference_pool: None,
         }],
     });
     GatewayConfig {
@@ -377,6 +378,7 @@ fn two_listener_config(bind_port: u16, upstream_port: u16) -> GatewayConfig {
                     origin: None,
                 }],
                 filters: vec![],
+                inference_pool: None,
             }],
         })
     };

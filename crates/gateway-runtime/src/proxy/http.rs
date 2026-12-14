@@ -2330,6 +2330,7 @@ mod tests {
             matches: vec![],
             filters: vec![],
             backends: refs,
+            inference_pool: None,
         })
     }
 

@@ -11,14 +11,14 @@ use gateway_config::bind::{Bind, BindProtocol};
 use gateway_config::extension::Extension;
 use gateway_config::filter::HttpFilter;
 use gateway_config::listener::{Listener, TlsMode};
-use gateway_config::route::HttpRoute;
+use gateway_config::route::{HttpRoute, InferencePoolRef};
 use gateway_config::secret::{OpaqueSecret, Secret, TlsSecret};
 use kinference_policy::PoolKey;
 
 use crate::active::{
     ActiveBackend, ActiveBackendAuth, ActiveBackendKind, ActiveBackendRef, ActiveBackendTls,
     ActiveBind, ActiveDialable, ActiveEndpointSet, ActiveExtensionRef, ActiveHttpRoute,
-    ActiveListener, ActiveTls, ActiveTrustRoots,
+    ActiveInferencePoolRef, ActiveListener, ActiveTls, ActiveTrustRoots,
 };
 use crate::error::{ApplyReport, StoreError};
 use crate::event::BindEvent;
@@ -113,6 +113,8 @@ struct Inner {
     routes_by_backend: HashMap<BackendKey, HashSet<RouteKey>>,
     /// Index: routes naming a given extension in an `ExtensionRef`.
     routes_by_extension: HashMap<ExtensionKey, HashSet<RouteKey>>,
+    /// Index: routes naming a given inference pool.
+    routes_by_inference_pool: HashMap<InferencePoolKey, HashSet<RouteKey>>,
     /// Index: listeners naming a given secret in their `cert_refs`.
     listeners_by_secret: HashMap<SecretKey, HashSet<ListenerKey>>,
     /// Index: dialable backends naming a given secret — the CA they
@@ -120,7 +122,8 @@ struct Inner {
     /// credentials they authenticate with.
     backends_by_secret: HashMap<SecretKey, HashSet<BackendKey>>,
 
-    /// The fleet state. No bind depends on it, so a change emits no event.
+    /// The fleet state. Only a change of an inference pool that a route
+    /// names emits an event.
     fleet: Fleet,
 }
 
@@ -231,11 +234,13 @@ impl Store {
     }
 
     pub fn upsert_inference_pool(&self, pool: InferencePool) {
-        self.inner.write().fleet.upsert_inference_pool(pool);
+        let events = self.inner.write().upsert_inference_pool(pool);
+        self.dispatch(events);
     }
 
     pub fn remove_inference_pool(&self, key: &InferencePoolKey) {
-        self.inner.write().fleet.remove_inference_pool(key);
+        let events = self.inner.write().remove_inference_pool(key);
+        self.dispatch(events);
     }
 
     /// Builds the worker set's pool, or gives a known pool its new tuning.
@@ -732,6 +737,7 @@ impl Inner {
 
         self.clear_route_backend_index(&rkey);
         self.clear_route_extension_index(&rkey);
+        self.clear_route_inference_pool_index(&rkey);
         let _ = self.pending_routes.remove(&rkey);
         let _ = self.active_routes.remove(&rkey);
 
@@ -752,6 +758,12 @@ impl Inner {
                 .or_default()
                 .insert(rkey.clone());
         }
+        if let Some(pool) = &route.inference_pool {
+            self.routes_by_inference_pool
+                .entry(InferencePoolKey::new(&pool.namespace, &pool.name))
+                .or_default()
+                .insert(rkey.clone());
+        }
         self.place_route(route, &rkey);
     }
 
@@ -764,6 +776,7 @@ impl Inner {
         }
         self.clear_route_backend_index(key);
         self.clear_route_extension_index(key);
+        self.clear_route_inference_pool_index(key);
         self.patch_listener_route(&key.listener, key);
         if self.bind_meta.contains_key(&key.listener.bind) {
             self.rebuild_bind(&key.listener.bind);
@@ -1068,6 +1081,28 @@ impl Inner {
         self.cascade_routes(&rkeys)
     }
 
+    fn upsert_inference_pool(&mut self, pool: InferencePool) -> Vec<BindEvent> {
+        let key = pool.key.clone();
+        self.fleet.upsert_inference_pool(pool);
+        self.cascade_routes_by_inference_pool(&key)
+    }
+
+    fn remove_inference_pool(&mut self, key: &InferencePoolKey) -> Vec<BindEvent> {
+        self.fleet.remove_inference_pool(key);
+        self.cascade_routes_by_inference_pool(key)
+    }
+
+    fn cascade_routes_by_inference_pool(&mut self, key: &InferencePoolKey) -> Vec<BindEvent> {
+        let rkeys: Vec<RouteKey> = self
+            .routes_by_inference_pool
+            .get(key)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        self.cascade_routes(&rkeys)
+    }
+
     /// Re-resolve `rkeys` and everything above them: their listeners,
     /// then the binds those hang off. Every rebuilt route gets a
     /// fresh revision.
@@ -1147,6 +1182,7 @@ impl Inner {
         self.routes_by_parent.clear();
         self.routes_by_backend.clear();
         self.routes_by_extension.clear();
+        self.routes_by_inference_pool.clear();
         self.listeners_by_secret.clear();
         self.backends_by_secret.clear();
     }
@@ -1186,6 +1222,13 @@ impl Inner {
         }
     }
 
+    fn clear_route_inference_pool_index(&mut self, key: &RouteKey) {
+        self.routes_by_inference_pool.retain(|_, set| {
+            set.remove(key);
+            !set.is_empty()
+        });
+    }
+
     /// Take a route's raw form back from whichever map currently holds
     /// it. Used by `re_resolve_route` to re-place under updated state.
     fn take_route_raw(&mut self, key: &RouteKey) -> Option<HttpRoute> {
@@ -1205,6 +1248,10 @@ impl Inner {
                 })
                 .collect(),
             filters: active.filters.clone(),
+            inference_pool: active.inference_pool.as_ref().map(|r| InferencePoolRef {
+                namespace: r.key.namespace.clone(),
+                name: r.key.name.clone(),
+            }),
         })
     }
 
@@ -1296,6 +1343,11 @@ impl Inner {
                 ActiveExtensionRef { key: ekey, object }
             })
             .collect();
+        let inference_pool = route.inference_pool.map(|r| {
+            let key = InferencePoolKey::new(r.namespace, r.name);
+            let pool = self.fleet.inference_pool(&key).cloned().map(Arc::new);
+            ActiveInferencePoolRef { key, pool }
+        });
         self.route_revision += 1;
         let active = Arc::new(ActiveHttpRoute {
             key: key.clone(),
@@ -1304,6 +1356,7 @@ impl Inner {
             filters: route.filters,
             backends: resolved,
             extensions,
+            inference_pool,
         });
         self.active_routes.insert(key.clone(), active);
     }
@@ -1654,6 +1707,7 @@ mod tests {
                 })
                 .collect(),
             filters: vec![],
+            inference_pool: None,
         }
     }
 
@@ -2221,6 +2275,7 @@ mod tests {
                 name: "add-hdr".into(),
                 namespace: String::new(),
             }],
+            inference_pool: None,
         };
         store.upsert_http_route(&lkey("b", "l"), route);
 
@@ -3770,5 +3825,117 @@ abIF6YlJNVR6UhS8sg==\n\
                 .contains_key(&secretkey("app-tls")),
             "empty secret set should be removed, not left behind"
         );
+    }
+
+    fn pool_route(name: &str, pool: &str) -> HttpRoute {
+        let mut route = http_route(name, "/", &["be"]);
+        route.inference_pool = Some(InferencePoolRef {
+            namespace: "infra".into(),
+            name: pool.into(),
+        });
+        route
+    }
+
+    fn inference_pool(name: &str, resource_version: &str) -> InferencePool {
+        InferencePool {
+            key: InferencePoolKey::new("infra", name),
+            resource_version: resource_version.into(),
+            policy: Arc::new(kinference_policy::compile::CompiledPolicy::serve_as_asked(
+                "<implicit>",
+            )),
+            policy_source: None,
+            destinations: Vec::new(),
+        }
+    }
+
+    fn pool_of_route(store: &Store) -> ActiveInferencePoolRef {
+        let read = store.read();
+        let bind = read.bind(&bkey("b")).unwrap();
+        bind.listeners[0].routes[0].inference_pool.clone().unwrap()
+    }
+
+    fn store_with_pool_route() -> Store {
+        let store = Store::new();
+        store.upsert_bind(http_bind("b", 80)).unwrap();
+        store
+            .upsert_listener(&bkey("b"), http_listener("l"))
+            .unwrap();
+        store.upsert_http_route(&lkey("b", "l"), pool_route("r", "chat"));
+        store
+    }
+
+    /// A route stays active while its pool is missing, and resolves the
+    /// pool when the pool arrives.
+    #[test]
+    fn route_resolves_its_pool_when_the_pool_arrives() {
+        let store = store_with_pool_route();
+        assert!(store.read().is_route_active(&rkey("b", "l", "r")));
+        let unresolved = pool_of_route(&store);
+        assert_eq!(unresolved.key, InferencePoolKey::new("infra", "chat"));
+        assert!(unresolved.pool.is_none());
+
+        let mut events = store.subscribe();
+        store.upsert_inference_pool(inference_pool("chat", "7"));
+
+        assert_eq!(pool_of_route(&store).pool.unwrap().resource_version, "7");
+        assert!(matches!(events.try_recv(), Ok(BindEvent::Updated(b)) if b == bkey("b")));
+    }
+
+    /// A newer version of the pool replaces the resolved one.
+    #[test]
+    fn route_follows_an_update_of_its_pool() {
+        let store = store_with_pool_route();
+        store.upsert_inference_pool(inference_pool("chat", "7"));
+        store.upsert_inference_pool(inference_pool("chat", "8"));
+
+        assert_eq!(pool_of_route(&store).pool.unwrap().resource_version, "8");
+    }
+
+    /// A change of another pool leaves the route and its revision alone.
+    #[test]
+    fn route_ignores_a_pool_that_it_does_not_name() {
+        let store = store_with_pool_route();
+        let revision = store.read().bind(&bkey("b")).unwrap().listeners[0].routes[0].revision;
+
+        let mut events = store.subscribe();
+        store.upsert_inference_pool(inference_pool("batch", "7"));
+
+        assert!(events.try_recv().is_err());
+        assert_eq!(
+            store.read().bind(&bkey("b")).unwrap().listeners[0].routes[0].revision,
+            revision
+        );
+    }
+
+    /// The pool reference survives a cascade that another dependency starts.
+    #[test]
+    fn pool_reference_survives_a_backend_cascade() {
+        let store = store_with_pool_route();
+        store.upsert_inference_pool(inference_pool("chat", "7"));
+
+        store.upsert_backend(static_backend("be", &[("e0", "10.0.0.1", 8080)]));
+
+        assert_eq!(pool_of_route(&store).pool.unwrap().resource_version, "7");
+    }
+
+    /// The route keeps the reference, unresolved, after the pool's remove.
+    #[test]
+    fn route_unresolves_its_pool_on_the_pools_remove() {
+        let store = store_with_pool_route();
+        store.upsert_inference_pool(inference_pool("chat", "7"));
+
+        store.remove_inference_pool(&InferencePoolKey::new("infra", "chat"));
+
+        assert!(pool_of_route(&store).pool.is_none());
+    }
+
+    /// A removed route leaves no entry in the pool index.
+    #[test]
+    fn route_remove_clears_the_pool_index() {
+        let store = store_with_pool_route();
+
+        store.remove_http_route(&rkey("b", "l", "r"));
+
+        assert!(store.inner.read().routes_by_inference_pool.is_empty());
     }
 }
