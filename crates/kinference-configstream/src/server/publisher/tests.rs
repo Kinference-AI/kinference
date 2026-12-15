@@ -7,11 +7,8 @@ use kinference_fleet_state::samples::{ModelEntry, ModelsInfo};
 use kinference_policy::secrets::SecretIndex;
 
 use super::*;
-use crate::fixtures::{
-    gateway_backend, index, index_with, pool, pool_with, provider, secret, worker_set,
-};
+use crate::fixtures::{index, index_with, pool, pool_with, provider, secret, worker_set};
 use crate::snapshot::GatewayId;
-use kinference_policy::crd::GatewayBackend;
 
 fn cfg() -> GatewayConfig {
     let cfg: GatewayConfig = serde_json::from_value(serde_json::json!({
@@ -59,35 +56,25 @@ fn listed_secrets(secrets: &[Arc<k8s_openapi::api::core::v1::Secret>]) -> Arc<Se
     store
 }
 
-/// A store whose index is listed and holds `backends`.
-fn listed_backends(backends: &[Arc<GatewayBackend>]) -> Arc<GatewayBackendStore> {
-    let store = GatewayBackendStore::new();
-    store.publish(Arc::new(GatewayBackendIndex::build(backends)));
-    store
-}
-
-/// `prod/chat` over the provider `prod/gpt`, which names the
-/// `GatewayBackend` `prod/openai`.
-fn chat_over_a_provider() -> PolicyIndex {
+/// `prod/chat` over the provider `prod/gpt` with the backend fields
+/// `backend`.
+fn chat_over_a_provider(backend: serde_json::Value) -> PolicyIndex {
     index_with(
         &[pool_with("prod", "chat", &[], &["gpt"])],
         &[],
-        &[provider("prod", "gpt", "openai")],
+        &[provider("prod", "gpt", backend)],
     )
 }
 
-/// `prod/openai` at `host`, with the API key `token` of `prod/openai-key`.
-fn openai(host: &str) -> Arc<GatewayBackend> {
-    gateway_backend(
-        "prod",
-        "openai",
-        serde_json::json!({
-            "baseURL": format!("https://{host}"),
-            "auth": {"type": "ApiKey", "apiKey": {
-                "secretRef": {"name": "openai-key", "key": "token"},
-            }},
-        }),
-    )
+/// The backend fields of a provider at `host`, with the API key `token` of
+/// `prod/openai-key`.
+fn openai(host: &str) -> serde_json::Value {
+    serde_json::json!({
+        "baseURL": format!("https://{host}"),
+        "auth": {"type": "ApiKey", "apiKey": {
+            "secretRef": {"name": "openai-key", "key": "token"},
+        }},
+    })
 }
 
 fn dialable_hosts(update: &pb::ConfigUpdate) -> Vec<(String, String)> {
@@ -250,7 +237,6 @@ async fn publishes_after_the_first_list_and_on_each_worker_change() {
         policy: PolicyStore::new(),
         pools: PoolRegistry::from_pools(vec![a.clone()]),
         membership: Membership::default(),
-        backends: listed_backends(&[]),
         secrets: listed_secrets(&[]),
         scrape: Arc::new(MetricsRegistry::new()),
         pick_settings: PickSettings::default(),
@@ -321,7 +307,6 @@ async fn publishes_after_the_secrets_list_and_on_each_secret_change() {
         policy: PolicyStore::new(),
         pools: PoolRegistry::from_pools(vec![]),
         membership: Membership::default(),
-        backends: listed_backends(&[]),
         secrets: SecretStore::new(),
         scrape: Arc::new(MetricsRegistry::new()),
         pick_settings: PickSettings::default(),
@@ -378,7 +363,6 @@ fn missing_certificates_names_each_ref_without_a_secret_on_the_stream() {
             &cfg,
             &PolicyIndex::listed_empty(),
             &Fleet::default(),
-            &GatewayBackendIndex::listed_empty(),
             secrets,
         )
         .unwrap()
@@ -390,57 +374,43 @@ fn missing_certificates_names_each_ref_without_a_secret_on_the_stream() {
     assert!(missing_certificates(&cfg, &translate(&cert(b"chain"))).is_empty());
 }
 
-/// The publisher holds the first sync until the `GatewayBackend` objects
-/// have listed, and then sends a changed one to an open stream as one
-/// update.
+/// The publisher sends a provider whose `baseURL` changed to an open stream
+/// as one update.
 #[tokio::test]
-async fn publishes_after_the_gateway_backends_list_and_on_each_change() {
+async fn publishes_a_changed_provider_backend() {
     let handles = PublisherHandles {
         policy: PolicyStore::new(),
         pools: PoolRegistry::from_pools(vec![]),
         membership: Membership::default(),
-        backends: GatewayBackendStore::new(),
         secrets: listed_secrets(&[]),
         scrape: Arc::new(MetricsRegistry::new()),
         pick_settings: PickSettings::default(),
     };
-    handles.policy.publish(Arc::new(chat_over_a_provider()));
-    let backends = handles.backends.clone();
+    let policy = handles.policy.clone();
+    policy.publish(Arc::new(chat_over_a_provider(openai("old.example.com"))));
     let state = Arc::new(ServerState::new());
     let cancel = CancellationToken::new();
     let task = spawn_publisher(cfg(), handles, state.clone(), cancel.clone());
 
-    assert!(
-        tokio::time::timeout(Duration::from_millis(100), state.wait_synced())
-            .await
-            .is_err(),
-        "no publish before the GatewayBackend objects have listed"
-    );
-
-    backends.publish(Arc::new(GatewayBackendIndex::build(&[openai(
-        "old.example.com",
-    )])));
     tokio::time::timeout(Duration::from_secs(5), state.wait_synced())
         .await
         .expect("the first publish");
     let mut updates = state.subscribe(&gateway());
+    let key = "provider/prod/gpt".to_string();
     assert_eq!(
         dialable_hosts(&state.bootstrap(&gateway())),
-        [("prod/openai".to_string(), "old.example.com".to_string())],
+        [(key.clone(), "old.example.com".to_string())],
     );
 
-    backends.publish(Arc::new(GatewayBackendIndex::build(&[openai(
-        "new.example.com",
-    )])));
+    policy.publish(Arc::new(chat_over_a_provider(openai("new.example.com"))));
     let update = tokio::time::timeout(Duration::from_secs(5), updates.recv())
         .await
-        .expect("an update for the changed GatewayBackend")
+        .expect("an update for the changed provider")
         .expect("the channel is open");
     assert!(!update.sync_complete);
-    assert_eq!(update.upserts.len(), 1, "{:?}", update.upserts);
     assert_eq!(
         dialable_hosts(&update),
-        [("prod/openai".to_string(), "new.example.com".to_string())],
+        [(key, "new.example.com".to_string())],
     );
 
     cancel.cancel();
@@ -452,54 +422,30 @@ async fn publishes_after_the_gateway_backends_list_and_on_each_change() {
 
 /// `translate` over `cfg()` and `prod/chat` with the provider `prod/gpt`.
 fn provider_world(
-    backends: &GatewayBackendIndex,
+    backend: serde_json::Value,
     secrets: &SecretIndex,
 ) -> HashMap<GatewayId, Snapshot> {
     translate(
         &cfg(),
-        &chat_over_a_provider(),
+        &chat_over_a_provider(backend),
         &Fleet::default(),
-        backends,
         secrets,
     )
     .unwrap()
 }
 
 #[test]
-fn unusable_backends_names_each_reference_without_a_backend() {
-    let secrets = SecretIndex::listed_empty();
-    let absent = GatewayBackendIndex::listed_empty();
-    let unusable = unusable_backends(&provider_world(&absent, &secrets), &absent);
-    assert_eq!(unusable.len(), 1, "{unusable:?}");
-    assert!(unusable.first().unwrap().starts_with("prod/openai: "));
-
-    let invalid = GatewayBackendIndex::build(&[gateway_backend(
-        "prod",
-        "openai",
-        serde_json::json!({"baseURL": "ftp://openai.example.com"}),
-    )]);
-    let unusable_invalid = unusable_backends(&provider_world(&invalid, &secrets), &invalid);
-    assert_eq!(unusable_invalid.len(), 1, "{unusable_invalid:?}");
-    assert_ne!(unusable_invalid, unusable);
-
-    let valid = GatewayBackendIndex::build(&[openai("openai.example.com")]);
-    assert!(unusable_backends(&provider_world(&valid, &secrets), &valid).is_empty());
-}
-
-#[test]
 fn missing_backend_secrets_names_each_secret_that_the_stream_does_not_hold() {
-    let backends = GatewayBackendIndex::build(&[gateway_backend(
-        "prod",
-        "openai",
+    let backend = || {
         serde_json::json!({
             "baseURL": "https://openai.example.com",
             "tls": {"ca": {"name": "roots"}},
             "auth": {"type": "ApiKey", "apiKey": {
                 "secretRef": {"name": "openai-key", "key": "token"},
             }},
-        }),
-    )]);
-    let missing = missing_backend_secrets(&provider_world(&backends, &SecretIndex::listed_empty()));
+        })
+    };
+    let missing = missing_backend_secrets(&provider_world(backend(), &SecretIndex::listed_empty()));
     assert_eq!(
         missing,
         BTreeSet::from([
@@ -515,7 +461,7 @@ fn missing_backend_secrets_names_each_secret_that_the_stream_does_not_hold() {
         secret("prod", "roots", &[("tls.crt", b"chain")]),
     ]);
     assert_eq!(
-        missing_backend_secrets(&provider_world(&backends, &secrets)),
+        missing_backend_secrets(&provider_world(backend(), &secrets)),
         BTreeSet::from(["prod/openai-key#token".to_string()]),
     );
 
@@ -523,7 +469,7 @@ fn missing_backend_secrets_names_each_secret_that_the_stream_does_not_hold() {
         secret("prod", "openai-key", &[("token", b"sk-1")]),
         secret("prod", "roots", &[("tls.crt", b"chain")]),
     ]);
-    assert!(missing_backend_secrets(&provider_world(&backends, &secrets)).is_empty());
+    assert!(missing_backend_secrets(&provider_world(backend(), &secrets)).is_empty());
 }
 
 #[test]

@@ -1,7 +1,6 @@
-//! From the `gateway` section, the policy snapshot, the fleet's worker sets,
-//! the watched `GatewayBackend` objects and the watched Secrets to one
-//! snapshot for each configured gateway. Pure: it takes data and returns
-//! data.
+//! From the `gateway` section, the policy snapshot, the fleet's worker sets
+//! and the watched Secrets to one snapshot for each configured gateway.
+//! Pure: it takes data and returns data.
 //!
 //! Endpoints and backend references are sorted by name, so that two calls
 //! over the same input give equal snapshots and `diff` sends nothing.
@@ -14,9 +13,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use gateway_cp_proto::v1 as pb;
 use gateway_state::{BackendKey, BindKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey};
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
-use kinference_policy::backend;
 use kinference_policy::crd::ApiFormat;
-use kinference_policy::gateway_backends::GatewayBackendIndex;
 use kinference_policy::resolve::{
     PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
 };
@@ -102,23 +99,22 @@ pub fn translate(
     cfg: &GatewayConfig,
     policy: &PolicyIndex,
     fleet: &Fleet,
-    backends: &GatewayBackendIndex,
     secrets: &SecretIndex,
 ) -> Result<HashMap<GatewayId, Snapshot>, Error> {
     cfg.gateways
         .iter()
         .map(|gw| {
             let id = parse_gateway_id(&gw.name)?;
-            let snapshot = gateway_snapshot(&id, gw, policy, fleet, backends, secrets);
+            let snapshot = gateway_snapshot(&id, gw, policy, fleet, secrets);
             Ok((id, snapshot))
         })
         .collect()
 }
 
 /// One bind for each listener port, one listener for each entry, one
-/// secret for each usable Secret that a listener or a provider's
-/// `GatewayBackend` names, and for each listener
-/// whose pool has a destination, one route and the backends of the pool.
+/// secret for each usable Secret that a listener or a provider names, and
+/// for each listener whose pool has a destination, one route and the
+/// backends of the pool.
 /// Each listener's pool also gives the inference pool, its worker sets and
 /// their workers.
 fn gateway_snapshot(
@@ -126,7 +122,6 @@ fn gateway_snapshot(
     gw: &GatewayEntry,
     policy: &PolicyIndex,
     fleet: &Fleet,
-    backends: &GatewayBackendIndex,
     secrets: &SecretIndex,
 ) -> Snapshot {
     let mut snapshot = Snapshot {
@@ -195,7 +190,7 @@ fn gateway_snapshot(
                 .or_insert_with(|| backend(ws, fleet));
         }
         for p in providers(pool) {
-            insert_provider(&mut snapshot, p, backends, secrets);
+            insert_provider(&mut snapshot, p, secrets);
         }
         snapshot.routes.insert(
             RouteKey::new(listener_key, route_name(pool)),
@@ -246,8 +241,8 @@ fn route_name(pool: &ResolvedPool) -> String {
     format!("{}/{}", pool.namespace, pool.name)
 }
 
-/// Three segments, so the name can't equal the `{namespace}/{name}` key of
-/// a provider's backend.
+/// The prefix keeps the name apart from the `provider/{namespace}/{name}`
+/// key of a provider's backend.
 fn backend_name(ws: &ResolvedWorkerSet) -> String {
     format!("workerset/{}/{}", ws.namespace, ws.name)
 }
@@ -258,36 +253,20 @@ fn providers(pool: &ResolvedPool) -> impl Iterator<Item = &ResolvedProvider> {
         .filter_map(ResolvedDestination::as_provider)
 }
 
-fn provider_key(p: &ResolvedProvider) -> String {
-    p.backend_key.clone()
-}
-
-/// The dialable backend of `p`'s `GatewayBackend`, and the secrets that the
-/// `GatewayBackend` names. An absent or invalid `GatewayBackend` gives
-/// nothing.
+/// The dialable backend of `p`, and the secrets that `p` names.
 ///
 /// A backend travels without a secret that is absent. gatewayd then fails
 /// the dial until the secret arrives.
-fn insert_provider(
-    snapshot: &mut Snapshot,
-    p: &ResolvedProvider,
-    backends: &GatewayBackendIndex,
-    secrets: &SecretIndex,
-) {
-    let name = provider_key(p);
+fn insert_provider(snapshot: &mut Snapshot, p: &ResolvedProvider, secrets: &SecretIndex) {
+    let name = p.backend_key.clone();
     let key = BackendKey::new(&name);
     if snapshot.backends.contains_key(&key) {
         return;
     }
-    let Some((ns, object)) =
-        split_namespaced(&p.backend_key).and_then(|(ns, name)| Some((ns, backends.get(ns, name)?)))
-    else {
-        return;
+    let Some(backend) = &p.backend else {
+        unreachable!("resolve gives every provider a backend");
     };
-    let Ok(backend) = backend::validate(&object.spec) else {
-        return;
-    };
-    let dialable = dialable(ns, &backend);
+    let dialable = dialable(&p.namespace, backend);
     if let Some(ca) = dialable.tls.as_ref().and_then(|tls| tls.ca.as_ref())
         && let Some(secret) = tls_secret(&ca.namespace, &ca.name, secrets)
     {
@@ -405,7 +384,7 @@ fn provider_destination(p: &ResolvedProvider) -> pb::ProviderDestination {
         name: p.name.clone(),
         labels: p.labels.clone().into_iter().collect(),
         backend: Some(pb::BackendKey {
-            name: provider_key(p),
+            name: p.backend_key.clone(),
         }),
         api: api as i32,
         path: p.path.clone(),
@@ -573,9 +552,7 @@ fn backend(ws: &ResolvedWorkerSet, fleet: &Fleet) -> pb::BackendUpsert {
 }
 
 /// The route of one listener: the listener's hostname on each API path, the
-/// reference to `pool`, and every destination of `pool`. A provider is
-/// listed whether or not its backend travels, and gatewayd fails a pick of
-/// a provider without one.
+/// reference to `pool`, and every destination of `pool`.
 fn route(bind: &str, l: &ListenerEntry, pool: &ResolvedPool) -> pb::HttpRouteUpsert {
     let matches = API_PATHS
         .iter()
@@ -589,11 +566,11 @@ fn route(bind: &str, l: &ListenerEntry, pool: &ResolvedPool) -> pb::HttpRouteUps
             ..Default::default()
         })
         .collect();
-    // Two providers may name one `GatewayBackend`.
+    // Sorted by name.
     let names: BTreeSet<String> = pool
         .local_destinations()
         .map(backend_name)
-        .chain(providers(pool).map(provider_key))
+        .chain(providers(pool).map(|p| p.backend_key.clone()))
         .collect();
     let backend_refs = names
         .into_iter()
@@ -624,10 +601,9 @@ mod tests {
 
     use super::*;
     use crate::fixtures::{
-        gateway_backend, index, index_with, pool, pool_with, provider, secret as k8s_secret,
-        worker_set,
+        index, index_with, pool, pool_with, provider, secret as k8s_secret, worker_set,
     };
-    use kinference_policy::crd::GatewayBackend;
+    use kinference_policy::crd::InferenceProvider;
 
     fn listener(name: &str, port: u16, hostname: Option<&str>) -> ListenerEntry {
         ListenerEntry {
@@ -645,7 +621,6 @@ mod tests {
             cfg,
             &PolicyIndex::listed_empty(),
             &Fleet::default(),
-            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
     }
@@ -666,7 +641,6 @@ mod tests {
             &cfg(&[("edge/llm", listeners)]),
             &PolicyIndex::listed_empty(),
             &Fleet::default(),
-            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::build(secrets),
         )
         .unwrap();
@@ -764,7 +738,6 @@ mod tests {
             )]),
             &policy,
             &Fleet::default(),
-            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
         .unwrap();
@@ -832,7 +805,6 @@ mod tests {
             &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
             &policy,
             &Fleet::default(),
-            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
         .unwrap();
@@ -868,7 +840,6 @@ mod tests {
             &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
             &policy,
             &workers,
-            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
         .unwrap();
@@ -909,7 +880,6 @@ mod tests {
             ]),
             &policy,
             &fleet,
-            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
         .unwrap();
@@ -956,7 +926,6 @@ mod tests {
             &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
             &policy,
             &Fleet::default(),
-            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
         .unwrap();
@@ -984,7 +953,6 @@ mod tests {
             )]),
             &policy,
             &Fleet::default(),
-            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
         .unwrap();
@@ -1004,7 +972,6 @@ mod tests {
                 &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
                 &policy,
                 &Fleet::default(),
-                &GatewayBackendIndex::listed_empty(),
                 &SecretIndex::listed_empty(),
             )
             .unwrap();
@@ -1233,10 +1200,10 @@ mod tests {
 
     const API_KEY: &str = "ApiKey";
 
-    /// A `GatewayBackend` at `https://{name}.example.com` that spends the
-    /// data key `key` of the Secret `secret`.
-    fn keyed_backend(name: &str, secret: &str, key: &str) -> Arc<GatewayBackend> {
-        gateway_backend(
+    /// A provider of `prod` at `https://{name}.example.com/v1` that spends
+    /// the data key `key` of the Secret `secret`.
+    fn keyed_provider(name: &str, secret: &str, key: &str) -> Arc<InferenceProvider> {
+        provider(
             "prod",
             name,
             serde_json::json!({
@@ -1246,30 +1213,26 @@ mod tests {
         )
     }
 
-    /// `translate` over one HTTP listener of `edge/llm` whose pool
-    /// `prod/chat` lists the worker set `a` and `providers`. Each provider
-    /// is a `(name, backend)` pair.
+    /// `translate` over `listeners` of `edge/llm`, whose pool `prod/chat`
+    /// lists the worker set `a` and `providers`.
     fn translate_providers(
         listeners: Vec<ListenerEntry>,
-        providers: &[(&str, &str)],
-        backends: &[Arc<GatewayBackend>],
+        providers: &[Arc<InferenceProvider>],
         secrets: &[Arc<Secret>],
     ) -> Snapshot {
-        let names: Vec<&str> = providers.iter().map(|(name, _)| *name).collect();
-        let objects: Vec<_> = providers
+        let names: Vec<&str> = providers
             .iter()
-            .map(|(name, backend)| provider("prod", name, backend))
+            .filter_map(|p| p.metadata.name.as_deref())
             .collect();
         let policy = index_with(
             &[pool_with("prod", "chat", &["a"], &names)],
             &[worker_set("prod", "a", PoolId::from_raw(1))],
-            &objects,
+            providers,
         );
         let mut world = translate(
             &cfg(&[("edge/llm", listeners)]),
             &policy,
             &Fleet::default(),
-            &GatewayBackendIndex::build(backends),
             &SecretIndex::build(secrets),
         )
         .unwrap();
@@ -1295,18 +1258,22 @@ mod tests {
     }
 
     #[test]
-    fn a_provider_gives_a_dialable_backend_under_the_key_of_its_gateway_backend() {
+    fn a_provider_gives_a_dialable_backend_under_its_own_key() {
         let snapshot = translate_providers(
             http(),
-            &[("gpt", "openai")],
-            &[keyed_backend("openai", "openai-key", "token")],
+            &[keyed_provider("openai", "openai-key", "token")],
             &[k8s_secret("prod", "openai-key", &[("token", b"sk-1")])],
         );
 
-        let d = dialable_of(&snapshot, "prod/openai");
+        let d = dialable_of(&snapshot, "provider/prod/openai");
         assert_eq!((d.host.as_str(), d.port), ("openai.example.com", 443));
         assert_eq!(d.path_prefix, "/v1");
         assert!(d.tls.is_some());
+        let (secret, data_key) = credential(d).unwrap();
+        assert_eq!(
+            (secret.namespace.as_str(), secret.name.as_str(), data_key),
+            ("prod", "openai-key", "token"),
+        );
         assert_eq!(snapshot.backends.len(), 2);
 
         let route = snapshot.routes.values().next().unwrap();
@@ -1314,7 +1281,7 @@ mod tests {
             route.backend_refs,
             [
                 pb::BackendRef {
-                    name: "prod/openai".to_string(),
+                    name: "provider/prod/openai".to_string(),
                     weight: 1,
                 },
                 pb::BackendRef {
@@ -1323,14 +1290,19 @@ mod tests {
                 },
             ],
         );
+        let pool = &snapshot.inference_pools[&InferencePoolKey::new("prod", "chat")];
+        let key = pool.destinations.iter().find_map(|d| match &d.kind {
+            Some(pb::destination::Kind::Provider(p)) => p.backend.as_ref(),
+            _ => None,
+        });
+        assert_eq!(key.unwrap().name, "provider/prod/openai");
     }
 
     #[test]
     fn only_the_referenced_key_of_a_credential_secret_travels() {
         let snapshot = translate_providers(
             http(),
-            &[("gpt", "openai")],
-            &[keyed_backend("openai", "keys", "token")],
+            &[keyed_provider("openai", "keys", "token")],
             &[k8s_secret(
                 "prod",
                 "keys",
@@ -1350,13 +1322,12 @@ mod tests {
     }
 
     #[test]
-    fn backends_that_name_two_keys_of_one_secret_share_one_secret() {
+    fn providers_that_name_two_keys_of_one_secret_share_one_secret() {
         let snapshot = translate_providers(
             http(),
-            &[("gpt", "openai"), ("claude", "anthropic")],
             &[
-                keyed_backend("openai", "keys", "openai"),
-                keyed_backend("anthropic", "keys", "anthropic"),
+                keyed_provider("openai", "keys", "openai"),
+                keyed_provider("anthropic", "keys", "anthropic"),
             ],
             &[k8s_secret(
                 "prod",
@@ -1386,21 +1357,22 @@ mod tests {
         ] {
             let snapshot = translate_providers(
                 http(),
-                &[("gpt", "openai")],
-                &[keyed_backend("openai", "openai-key", "token")],
+                &[keyed_provider("openai", "openai-key", "token")],
                 &secrets,
             );
             assert!(snapshot.secrets.is_empty(), "{secrets:?}");
             assert_eq!(
-                credential(dialable_of(&snapshot, "prod/openai")).unwrap().1,
+                credential(dialable_of(&snapshot, "provider/prod/openai"))
+                    .unwrap()
+                    .1,
                 "token"
             );
         }
     }
 
     #[test]
-    fn the_ca_of_a_gateway_backend_travels_as_a_certificate() {
-        let backend = gateway_backend(
+    fn the_ca_of_a_provider_travels_as_a_certificate() {
+        let internal = provider(
             "prod",
             "internal",
             serde_json::json!({
@@ -1410,8 +1382,7 @@ mod tests {
         );
         let snapshot = translate_providers(
             http(),
-            &[("gpt", "internal")],
-            &[backend],
+            &[internal],
             &[k8s_secret("prod", "roots", &[("tls.crt", b"chain")])],
         );
         let secret = &snapshot.secrets[&SecretKey::new("prod", "roots")];
@@ -1438,8 +1409,7 @@ mod tests {
         for listeners in [vec![plain.clone(), tls.clone()], vec![tls, plain]] {
             let snapshot = translate_providers(
                 listeners,
-                &[("gpt", "openai")],
-                &[keyed_backend("openai", "shared", "token")],
+                &[keyed_provider("openai", "shared", "token")],
                 &secrets,
             );
             let secret = &snapshot.secrets[&SecretKey::new("prod", "shared")];
@@ -1448,60 +1418,75 @@ mod tests {
             assert!(
                 snapshot
                     .backends
-                    .contains_key(&BackendKey::new("prod/openai"))
+                    .contains_key(&BackendKey::new("provider/prod/openai"))
             );
         }
     }
 
+    /// A provider that `resolve` rejected is in no route, so every backend
+    /// reference of a route has a backend.
     #[test]
-    fn an_absent_or_invalid_gateway_backend_gives_a_reference_and_no_backend() {
-        let invalid = gateway_backend(
+    fn every_backend_reference_of_a_route_has_a_backend() {
+        let invalid = provider(
             "prod",
-            "openai",
-            serde_json::json!({"baseURL": "ftp://openai.example.com"}),
+            "broken",
+            serde_json::json!({"baseURL": "ftp://broken.example.com"}),
         );
-        for backends in [vec![], vec![invalid]] {
-            let snapshot = translate_providers(http(), &[("gpt", "openai")], &backends, &[]);
-            assert_eq!(backend_refs(&snapshot), ["prod/openai", "workerset/prod/a"]);
+        let snapshot = translate_providers(
+            http(),
+            &[keyed_provider("openai", "openai-key", "token"), invalid],
+            &[],
+        );
+        assert_eq!(
+            backend_refs(&snapshot),
+            ["provider/prod/openai", "workerset/prod/a"]
+        );
+        for name in backend_refs(&snapshot) {
             assert!(
-                !snapshot
-                    .backends
-                    .contains_key(&BackendKey::new("prod/openai"))
+                snapshot.backends.contains_key(&BackendKey::new(name)),
+                "{name}"
             );
-            assert!(snapshot.secrets.is_empty());
         }
     }
 
     #[test]
     fn a_pool_with_only_providers_gets_a_route() {
         let policy = index_with(
-            &[pool_with("prod", "chat", &[], &["gpt"])],
+            &[pool_with("prod", "chat", &[], &["openai"])],
             &[],
-            &[provider("prod", "gpt", "openai")],
+            &[keyed_provider("openai", "openai-key", "token")],
         );
         let world = translate(
             &cfg(&[("edge/llm", http())]),
             &policy,
             &Fleet::default(),
-            &GatewayBackendIndex::build(&[keyed_backend("openai", "openai-key", "token")]),
             &SecretIndex::listed_empty(),
         )
         .unwrap();
         let snapshot = &world[&id("edge", "llm")];
-        assert_eq!(backend_refs(snapshot), ["prod/openai"]);
+        assert_eq!(backend_refs(snapshot), ["provider/prod/openai"]);
         assert_eq!(snapshot.backends.len(), 1);
     }
 
     #[test]
-    fn providers_that_name_one_gateway_backend_share_its_backend() {
+    fn each_provider_gets_its_own_backend() {
         let snapshot = translate_providers(
             http(),
-            &[("gpt", "openai"), ("gpt-mini", "openai")],
-            &[keyed_backend("openai", "openai-key", "token")],
+            &[
+                keyed_provider("gpt", "openai-key", "token"),
+                keyed_provider("gpt-mini", "openai-key", "token"),
+            ],
             &[],
         );
-        assert_eq!(backend_refs(&snapshot), ["prod/openai", "workerset/prod/a"]);
-        assert_eq!(snapshot.backends.len(), 2);
+        assert_eq!(
+            backend_refs(&snapshot),
+            [
+                "provider/prod/gpt",
+                "provider/prod/gpt-mini",
+                "workerset/prod/a"
+            ]
+        );
+        assert_eq!(snapshot.backends.len(), 3);
     }
 
     #[test]
@@ -1509,10 +1494,9 @@ mod tests {
         let call = || {
             translate_providers(
                 http(),
-                &[("gpt", "openai"), ("claude", "anthropic")],
                 &[
-                    keyed_backend("openai", "keys", "openai"),
-                    keyed_backend("anthropic", "keys", "anthropic"),
+                    keyed_provider("openai", "keys", "openai"),
+                    keyed_provider("anthropic", "keys", "anthropic"),
                 ],
                 &[k8s_secret(
                     "prod",

@@ -132,6 +132,18 @@ fn condition(
     previous: Option<&Condition>,
 ) -> Condition {
     let status = if ok { "True" } else { "False" };
+    condition_with_status(r#type, status, reason, message, generation, previous)
+}
+
+/// A condition whose `status` is `True`, `False` or `Unknown`.
+fn condition_with_status(
+    r#type: &str,
+    status: &str,
+    reason: &str,
+    message: &str,
+    generation: Option<i64>,
+    previous: Option<&Condition>,
+) -> Condition {
     let last_transition_time = previous
         .filter(|p| p.r#type == r#type && p.status == status && p.reason == reason)
         .map(|p| p.last_transition_time.clone())
@@ -440,13 +452,12 @@ pub fn desired_provider_status(
         None,
         find(prev, "Accepted"),
     );
-    // The status writer does not read the `GatewayBackend`, so True does not
-    // mean that the backend exists.
-    let refs = condition(
+    // The status writer reads no Secret.
+    let refs = condition_with_status(
         "ResolvedRefs",
-        true,
-        "Resolved",
-        "backendRef is well-formed and permitted",
+        "Unknown",
+        "Unchecked",
+        "the Secret references of tls and auth are not checked",
         None,
         find(prev, "ResolvedRefs"),
     );
@@ -462,7 +473,7 @@ pub fn desired_provider_status(
 /// `Accepted=False` rather than `ResolvedRefs=False`: the spec itself is what
 /// needs fixing.
 pub fn rejected_provider_status(
-    reason: kinference_policy::resolve::UnresolvedReason,
+    reason: &kinference_policy::resolve::UnresolvedReason,
     previous: Option<&InferenceProviderStatus>,
 ) -> InferenceProviderStatus {
     use kinference_policy::resolve::UnresolvedReason as R;
@@ -472,20 +483,24 @@ pub fn rejected_provider_status(
             "spec.api names a wire format that kinference doesn't route. Only OpenAI \
              and Anthropic are supported; point baseURL at the vendor's \
              OpenAI-compatible endpoint, or front it with a proxy that exposes one"
+                .to_string()
         }
-        R::Incomplete => {
-            "spec is missing something required: backendRef.name, api, or at least \
+        R::Incomplete => "spec is missing something required: baseURL, api, or at least \
              one models[] row naming what the vendor calls a model"
-        }
+            .to_string(),
+        R::InvalidBackend(invalid) => format!("spec.{invalid}"),
         R::CrossNamespaceNotGranted => {
-            "backendRef crosses namespaces, and no ReferenceGrant in the target \
-             namespace lets InferenceProviders from this namespace reference it"
+            "the pool's destinations[].namespace crosses namespaces, and no \
+             ReferenceGrant in this namespace lets InferencePools from the pool's \
+             namespace reference this provider"
+                .to_string()
         }
         R::AmbiguousName => {
             "another destination of a different kind in this pool has the same name, \
              so a policy naming it would be ambiguous"
+                .to_string()
         }
-        _ => "the pool refused this destination; see the pool's unresolvedDestinations",
+        _ => "the pool refused this destination; see the pool's unresolvedDestinations".to_string(),
     };
     InferenceProviderStatus {
         state: state(reason.as_str(), &[]),
@@ -493,7 +508,7 @@ pub fn rejected_provider_status(
             "Accepted",
             false,
             reason.as_str(),
-            msg,
+            &msg,
             None,
             find(prev, "Accepted"),
         )],
@@ -950,7 +965,7 @@ impl<A: ApiServer> StatusWriter<A> {
                     &u.name,
                     u.uid.as_deref(),
                 );
-                let desired = rejected_provider_status(u.reason, prev.as_ref());
+                let desired = rejected_provider_status(&u.reason, prev.as_ref());
                 self.patch::<InferenceProvider>(
                     "InferenceProvider",
                     &resolved.namespace,
@@ -994,7 +1009,7 @@ impl<A: ApiServer> StatusWriter<A> {
                     prev.as_ref(),
                 ),
                 (None, Err(reason)) => unbound_worker_set_status(
-                    *reason,
+                    reason.clone(),
                     &entry.referenced_by,
                     entry.generation,
                     prev.as_ref(),

@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use kube::{Resource, ResourceExt};
 
+use super::backend::{self, InvalidBackend, ProviderBackend};
 use super::compile::CompiledPolicy;
 use super::crd::{
     ApiFormat, BackendType, HTTPRoute, InferencePolicy, InferencePolicySpec, InferencePool,
@@ -27,7 +28,7 @@ pub type ObjKey = (String, String);
 
 /// Why a destination didn't resolve. Mirrors
 /// `status.unresolvedDestinations[].reason`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnresolvedReason {
     /// The named `InferenceWorkerSet` doesn't exist.
     NotFound,
@@ -45,9 +46,6 @@ pub enum UnresolvedReason {
     AmbiguousName,
     /// A cross-namespace reference with no `ReferenceGrant` permitting it in the
     /// target namespace.
-    ///
-    /// For a provider's `backendRef` this stops one namespace using another's
-    /// vendor credential, so it fails closed.
     CrossNamespaceNotGranted,
     /// The object is missing a field kinference needs to route to it.
     Incomplete,
@@ -57,6 +55,9 @@ pub enum UnresolvedReason {
     /// bypassed validation must still deserialize, so `ApiFormat` keeps every
     /// variant and they are refused here.
     UnsupportedApiFormat,
+    /// An `InferenceProvider` whose `baseURL`, `tls` or `auth` gives no
+    /// backend. The inner value names the field.
+    InvalidBackend(InvalidBackend),
 }
 
 impl UnresolvedReason {
@@ -70,6 +71,7 @@ impl UnresolvedReason {
             UnresolvedReason::CrossNamespaceNotGranted => "CrossNamespaceNotGranted",
             UnresolvedReason::Incomplete => "Incomplete",
             UnresolvedReason::UnsupportedApiFormat => "UnsupportedApiFormat",
+            UnresolvedReason::InvalidBackend(_) => "InvalidBackend",
         }
     }
 }
@@ -180,9 +182,9 @@ impl ResolvedWorkerSet {
 
 /// An `InferenceProvider` that resolved far enough to route to.
 ///
-/// That only means the provider is well-formed and permitted to name its
-/// backend. `resolve` never reads the `GatewayBackend`, so whether it works
-/// arrives as caller feedback.
+/// That only means the provider is well-formed. `resolve` reads no Secret
+/// and dials nothing, so whether the backend works arrives as caller
+/// feedback.
 #[derive(Debug, Clone)]
 pub struct ResolvedProvider {
     /// The provider's own name; `backend.name` in policy predicates.
@@ -192,9 +194,12 @@ pub struct ResolvedProvider {
     pub uid: Option<String>,
     /// Object labels, for `backends.selector.matchLabels`.
     pub labels: BTreeMap<String, String>,
-    /// The key of the backend that the caller dials: `{namespace}/{name}`
-    /// of the `GatewayBackend`.
+    /// The key of the backend that the caller dials:
+    /// `provider/{namespace}/{name}` of the provider.
     pub backend_key: String,
+    /// `None` only in gatewayd, which receives the backend as a `Dialable`.
+    /// Boxed to keep a destination small.
+    pub backend: Option<Box<ProviderBackend>>,
     /// `spec.api`: `OpenAI` or `Anthropic`.
     pub api: ApiFormat,
     /// `spec.path`: the path the caller dispatches on instead of the one the
@@ -498,7 +503,7 @@ pub fn rejection_index(rejections: &[super::rejection::Rejection]) -> RejectionI
                 // From the pool's side, a set with no Service has no pool.
                 RejectReason::MissingServiceRef => UnresolvedReason::NoMatchingPool,
                 // The object doesn't say enough to route to, as with a provider
-                // missing its `backendRef`.
+                // missing its `baseURL`.
                 RejectReason::ModelMissingName | RejectReason::KvEventsMissingPort => {
                     UnresolvedReason::Incomplete
                 }
@@ -710,7 +715,7 @@ pub fn resolve(
                         push_destination(
                             &mut destinations,
                             &mut unresolved,
-                            resolve_provider(prov, grants).map(ResolvedDestination::Provider),
+                            resolve_provider(prov).map(ResolvedDestination::Provider),
                             "InferenceProvider",
                             &prov.name_any(),
                             prov.uid(),
@@ -863,7 +868,7 @@ fn bind(
     let pool_id = *pools_by_key.get(&key).ok_or_else(|| {
         rejections
             .get(&key)
-            .copied()
+            .cloned()
             .unwrap_or(UnresolvedReason::NoMatchingPool)
     })?;
     Ok(ResolvedWorkerSet {
@@ -915,51 +920,21 @@ fn push_destination(
 /// Resolve an `InferenceProvider` to the shallow form kinference routes on.
 ///
 /// Enforces the fields the schema requires: a provider missing its
-/// `backendRef`, its `api` or a usable model row is `Incomplete`.
+/// `baseURL`, its `api` or a usable model row is `Incomplete`.
 ///
-/// Whether the `GatewayBackend` exists or the credential works is not checked;
-/// that arrives from the caller of the pick as an abort.
-fn resolve_provider(
-    prov: &Arc<InferenceProvider>,
-    grants: &[Arc<ReferenceGrant>],
-) -> Result<ResolvedProvider, UnresolvedReason> {
+/// Whether a Secret exists or the credential works is not checked; that
+/// arrives from the caller of the pick as an abort.
+fn resolve_provider(prov: &Arc<InferenceProvider>) -> Result<ResolvedProvider, UnresolvedReason> {
     let namespace = prov.namespace().unwrap_or_default();
-    let backend = prov
-        .spec
-        .backend_ref
-        .as_ref()
-        .ok_or(UnresolvedReason::Incomplete)?;
-    let backend_name = backend.name.clone().ok_or(UnresolvedReason::Incomplete)?;
+    let name = prov.name_any();
+    if prov.spec.base_url.is_none() {
+        return Err(UnresolvedReason::Incomplete);
+    }
     let api = prov.spec.api.ok_or(UnresolvedReason::Incomplete)?;
     if !matches!(api, ApiFormat::OpenAI | ApiFormat::Anthropic) {
         return Err(UnresolvedReason::UnsupportedApiFormat);
     }
-
-    // The group/kind the ref points at, defaulted as the CRD documents.
-    let group = backend.group.as_deref().unwrap_or(GATEWAY_BACKEND_GROUP);
-    let kind = backend.kind.as_deref().unwrap_or(GATEWAY_BACKEND_KIND);
-
-    // Resolved here so the pick response is always fully qualified.
-    let backend_ns = backend
-        .namespace
-        .clone()
-        .unwrap_or_else(|| namespace.clone());
-
-    // The credential boundary. The grant lives in the target namespace, so this
-    // needs no access to the backend itself.
-    if backend_ns != namespace
-        && !grant_permits(
-            grants,
-            &backend_ns,
-            group,
-            kind,
-            Some(backend_name.as_str()),
-            &namespace,
-            "InferenceProvider",
-        )
-    {
-        return Err(UnresolvedReason::CrossNamespaceNotGranted);
-    }
+    let backend = backend::validate(&prov.spec).map_err(UnresolvedReason::InvalidBackend)?;
 
     // At least one row naming the vendor's model.
     let models: Vec<ProviderModel> = prov
@@ -974,11 +949,12 @@ fn resolve_provider(
     }
 
     Ok(ResolvedProvider {
-        name: prov.name_any(),
+        backend_key: provider_backend_key(&namespace, &name),
+        backend: Some(Box::new(backend)),
+        name,
         namespace,
         uid: prov.uid(),
         labels: prov.labels().clone().into_iter().collect(),
-        backend_key: format!("{backend_ns}/{backend_name}"),
         api,
         // An empty path means no rewrite. Anything else passes through; the
         // schema's `^/` is the only check.
@@ -995,6 +971,12 @@ fn resolve_provider(
 
 pub const POLICY_GROUP: &str = "kinference.buoyant.io";
 pub const POLICY_KIND: &str = "InferencePolicy";
+
+/// The key of a provider's backend on the config stream. The prefix keeps
+/// the key apart from a worker set's `workerset/{namespace}/{name}`.
+pub fn provider_backend_key(namespace: &str, name: &str) -> String {
+    format!("provider/{namespace}/{name}")
+}
 pub const GATEWAY_BACKEND_GROUP: &str = "gateway.linkerd.io";
 pub const GATEWAY_BACKEND_KIND: &str = "GatewayBackend";
 
@@ -1002,8 +984,7 @@ pub const GATEWAY_BACKEND_KIND: &str = "GatewayBackend";
 /// `from_ns` to reference `(group, kind, name)` there.
 ///
 /// `from_kind` is the kind that holds the reference, as the Gateway API defines
-/// `from`: `InferencePool` for a pool's destination, `InferenceProvider` for a
-/// provider's `backendRef`. A grant for one does not cover the other.
+/// `from`: `InferencePool` for a pool's destination.
 ///
 /// Fails closed: a grant kinference can't see counts as absent.
 fn grant_permits(

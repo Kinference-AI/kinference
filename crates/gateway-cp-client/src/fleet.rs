@@ -94,6 +94,7 @@ fn provider(msg: pb::ProviderDestination) -> Result<ResolvedProvider, Error> {
     };
     Ok(ResolvedProvider {
         backend_key,
+        backend: None,
         name: msg.name,
         namespace: msg.namespace,
         uid: None,

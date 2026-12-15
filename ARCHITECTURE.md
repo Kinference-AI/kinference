@@ -169,13 +169,12 @@ The config stream that gatewayd takes its config from. The snapshot of one
 gateway's resources, the difference between two snapshots, the server of
 `ConfigStream.Watch`, and the `gateway` section of the config. `translate`
 turns the section, the policy snapshot, the fleet's worker sets with their
-workers, the watched `GatewayBackend` objects and the watched Secrets into
-one snapshot for each gateway. A snapshot also holds the fleet state of the
+workers and the watched Secrets into one snapshot for each gateway. Each
+provider of the policy snapshot gives one dialable backend. A snapshot also holds the fleet state of the
 pools that the gateway's listeners name: the inference pools, their worker
 sets, the workers of those worker sets, and the settings of a pick. The
 publisher runs `translate` again on each change of the policy snapshot, of
-the set of worker sets, of a worker, of a watched `GatewayBackend` or of a
-watched Secret.
+the set of worker sets, of a worker or of a watched Secret.
 
 Each open stream also sends the cached blocks of the workers that it has
 sent. The stream registers one block sink, sends a worker's blocks as one
@@ -189,8 +188,8 @@ publisher and the snapshot hold no load.
 
 **Invariants.** Only the server crate imports this crate. `tonic` stays in
 the `server` module. `Watch` sends nothing before the publisher's first
-publish, which waits until the policy snapshot, the `GatewayBackend` watch,
-the Secret watches and the discovery of every configured pool have listed.
+publish, which waits until the policy snapshot, the Secret watches and the
+discovery of every configured pool have listed.
 
 ### `kinference`, the server crate at the top of `src`
 

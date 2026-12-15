@@ -1,10 +1,10 @@
 use kinference_policy::backend::validate;
-use kinference_policy::crd::GatewayBackendSpec;
+use kinference_policy::crd::InferenceProviderSpec;
 
 use super::*;
 
 fn ok(json: serde_json::Value) -> pb::Dialable {
-    let spec: GatewayBackendSpec = serde_json::from_value(json).expect("a GatewayBackend spec");
+    let spec: InferenceProviderSpec = serde_json::from_value(json).expect("a provider spec");
     dialable("prod", &validate(&spec).expect("a valid backend"))
 }
 

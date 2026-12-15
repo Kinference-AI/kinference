@@ -105,35 +105,33 @@ pub async fn run() -> Result<()> {
 
     // `validate` requires `policy.enabled` for an enabled section, so the
     // stores exist whenever the listener does.
-    let stores = policy_store.zip(gateway_backends).zip(secrets);
-    let config_stream =
-        config_stream
-            .zip(stores)
-            .map(|((listener, state), ((policy, backends), secrets))| {
-                let publisher = configstream::spawn_publisher(
-                    cfg.gateway.clone(),
-                    PublisherHandles {
-                        policy,
-                        pools: handles.pools.clone(),
-                        membership: handles.membership.clone(),
-                        backends,
-                        secrets,
-                        scrape: handles.scrape.clone(),
-                        pick_settings: cfg.pick_settings(),
-                    },
-                    state.clone(),
-                    cancel.clone(),
-                );
-                tracing::info!(listen = %cfg.gateway.listen, "config stream ready");
-                let blocks = configstream::BlockSource::new(
-                    handles.pools.clone(),
-                    handles.block_sinks.clone(),
-                    &registry,
-                );
-                let load = configstream::LoadSource::new(handles.scrape.clone());
-                let server = configstream::spawn(listener, state, blocks, load, cancel.clone());
-                [publisher, server]
-            });
+    let stores = policy_store.zip(secrets);
+    let config_stream = config_stream
+        .zip(stores)
+        .map(|((listener, state), (policy, secrets))| {
+            let publisher = configstream::spawn_publisher(
+                cfg.gateway.clone(),
+                PublisherHandles {
+                    policy,
+                    pools: handles.pools.clone(),
+                    membership: handles.membership.clone(),
+                    secrets,
+                    scrape: handles.scrape.clone(),
+                    pick_settings: cfg.pick_settings(),
+                },
+                state.clone(),
+                cancel.clone(),
+            );
+            tracing::info!(listen = %cfg.gateway.listen, "config stream ready");
+            let blocks = configstream::BlockSource::new(
+                handles.pools.clone(),
+                handles.block_sinks.clone(),
+                &registry,
+            );
+            let load = configstream::LoadSource::new(handles.scrape.clone());
+            let server = configstream::spawn(listener, state, blocks, load, cancel.clone());
+            [publisher, server]
+        });
 
     tracing::info!(worker_sets = handles.pools.snapshot().len(), "ready");
     wait_for_shutdown_signal().await;

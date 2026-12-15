@@ -15,10 +15,10 @@
 //!   and `profile`, and resolves by `(namespace, name)` against
 //!   the live pool set.
 //! - An `InferenceProvider` lives outside the cluster. It resolves to a
-//!   `GatewayBackend` reference, a wire format and a declared model table, and
-//!   gatewayd dials it. Routing never reads that backend, so
-//!   what it knows about the provider's health comes from the caller (see
-//!   [`provider_health`]). Only the config stream reads the backend.
+//!   backend, a wire format and a declared model table, and gatewayd dials
+//!   it. Routing never reads that backend, so what it knows about the
+//!   provider's health comes from the caller (see [`provider_health`]).
+//!   Only the config stream reads the backend.
 //!
 //! This crate holds the resource types and everything that can be computed
 //! without a cluster. `kinfctl` builds on it, and the router imports it; the

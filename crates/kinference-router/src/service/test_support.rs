@@ -201,7 +201,7 @@ impl ServiceBuilder {
                     let mut provider = serde_json::json!({
                         "apiVersion": "kinference.buoyant.io/v1alpha1", "kind": "InferenceProvider",
                         "metadata": {"name": name, "namespace": "default"},
-                        "spec": {"backendRef": {"name": format!("{name}-backend")}, "api": api,
+                        "spec": {"baseURL": format!("https://{name}.example.com"), "api": api,
                                  "models": models}
                     });
                     if let Some(path) = &self.provider_path {

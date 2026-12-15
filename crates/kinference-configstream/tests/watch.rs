@@ -13,8 +13,7 @@ use kinference_configstream::config::GatewayConfig;
 use kinference_configstream::server::{BlockSource, Listener, LoadSource, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
 use kinference_configstream::translate::{Fleet, translate};
-use kinference_policy::crd::{GatewayBackend, InferencePool, InferenceProvider};
-use kinference_policy::gateway_backends::GatewayBackendIndex;
+use kinference_policy::crd::{InferencePool, InferenceProvider};
 use kinference_policy::resolve::{PolicyIndex, PoolIndex, RejectionIndex, resolve};
 use kinference_policy::secrets::SecretIndex;
 use tokio_util::sync::CancellationToken;
@@ -98,7 +97,6 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
             &cfg,
             &PolicyIndex::listed_empty(),
             &Fleet::default(),
-            &GatewayBackendIndex::listed_empty(),
             &SecretIndex::listed_empty(),
         )
         .expect("translates"),
@@ -166,12 +164,8 @@ async fn hello_gets_the_dialable_backend_and_the_credential_of_a_provider() {
     .expect("parses");
     cfg.validate().expect("valid");
     let object = |kind: &str, name: &str, spec: serde_json::Value| {
-        let group = match kind {
-            "GatewayBackend" => "gateway.linkerd.io",
-            _ => "kinference.buoyant.io",
-        };
         serde_json::json!({
-            "apiVersion": format!("{group}/v1alpha1"),
+            "apiVersion": "kinference.buoyant.io/v1alpha1",
             "kind": kind,
             "metadata": {"name": name, "namespace": "prod"},
             "spec": spec,
@@ -187,23 +181,15 @@ async fn hello_gets_the_dialable_backend_and_the_credential_of_a_provider() {
         "InferenceProvider",
         "gpt",
         serde_json::json!({
-            "backendRef": {"name": "openai"},
+            "baseURL": "https://api.openai.com/v1",
+            "auth": {"type": "ApiKey", "apiKey": {
+                "secretRef": {"name": "openai-key", "key": "token"},
+            }},
             "api": "OpenAI",
             "models": [{"name": "gpt-4o"}],
         }),
     ))
     .expect("a provider");
-    let backend: Arc<GatewayBackend> = serde_json::from_value(object(
-        "GatewayBackend",
-        "openai",
-        serde_json::json!({
-            "baseURL": "https://api.openai.com/v1",
-            "auth": {"type": "ApiKey", "apiKey": {
-                "secretRef": {"name": "openai-key", "key": "token"},
-            }},
-        }),
-    ))
-    .expect("a GatewayBackend");
     let secret = Arc::new(Secret {
         metadata: ObjectMeta {
             namespace: Some("prod".to_string()),
@@ -235,7 +221,6 @@ async fn hello_gets_the_dialable_backend_and_the_credential_of_a_provider() {
             &cfg,
             &policy,
             &Fleet::default(),
-            &GatewayBackendIndex::build(&[backend]),
             &SecretIndex::build(&[secret]),
         )
         .expect("translates"),
@@ -277,9 +262,9 @@ async fn hello_gets_the_dialable_backend_and_the_credential_of_a_provider() {
             _ => {}
         }
     }
-    assert_eq!(refs, ["prod/openai"]);
+    assert_eq!(refs, ["provider/prod/gpt"]);
     assert_eq!(backends.len(), 1, "{backends:?}");
-    assert_eq!(backends[0].name, "prod/openai");
+    assert_eq!(backends[0].name, "provider/prod/gpt");
     let Some(pb::backend_upsert::Kind::Dialable(dialable)) = &backends[0].kind else {
         panic!("expected a dialable backend: {backends:?}");
     };

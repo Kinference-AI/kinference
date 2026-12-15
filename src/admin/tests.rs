@@ -1164,7 +1164,7 @@ async fn simulate_drops_a_provider_that_does_not_speak_the_api_call() {
         Arc::new(InferenceProvider {
             metadata: meta(name),
             spec: serde_json::from_value(serde_json::json!({
-                "backendRef": {"name": "backend"}, "api": api, "models": [{"name": "m"}],
+                "baseURL": "https://backend.example.com", "api": api, "models": [{"name": "m"}],
             }))
             .unwrap(),
             status: None,

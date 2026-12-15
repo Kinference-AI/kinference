@@ -188,7 +188,7 @@ that the policy rejects gets a 403.
 
 For a worker, gatewayd dials the endpoint that the pick chose, which must
 be an endpoint of a backend of the route. For a provider, gatewayd dials
-the backend of the provider's `GatewayBackend` on the provider's path.
+the provider's backend on the provider's path.
 gatewayd sends the rewritten body when the pick rewrote it, and the
 client's body otherwise.
 
