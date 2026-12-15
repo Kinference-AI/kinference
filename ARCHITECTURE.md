@@ -98,7 +98,8 @@ The ids, the CRD types, and every part of routing policy that the code can
 compute without a cluster: the predicate grammar, the compile step that
 runs once per `InferencePolicy` revision, the resolution of the resources
 into the snapshot, candidate generation and selection, the explain trace,
-the lint and the manifest checks behind `kinfctl check`. The crate also
+the lint, the manifest checks behind `kinfctl check` and the checks of a
+backend's URL, TLS settings and credential settings. The crate also
 holds the snapshot store that the controller fills and the router reads,
 and the `GatewayBackend` store and the Secret store that the controller
 fills and the config stream reads. Secret bytes stay out of the snapshot,
