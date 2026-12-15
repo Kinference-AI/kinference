@@ -3,6 +3,8 @@
 config:
   gateway:
     enabled: true
+    # The provider `keyed` names a Secret in this namespace.
+    secret_namespaces: [default]
     gateways:
       - name: default/smoke
         listeners:

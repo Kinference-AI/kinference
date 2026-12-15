@@ -8,4 +8,5 @@ spec:
   destinations:
     - {kind: InferenceWorkerSet, name: dummy}
     - {kind: InferenceProvider, name: vllm}
+    - {kind: InferenceProvider, name: keyed}
     - {kind: InferenceProvider, name: bad}
