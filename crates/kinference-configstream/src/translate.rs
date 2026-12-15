@@ -17,7 +17,7 @@ use kinference_policy::crd::ApiFormat;
 use kinference_policy::resolve::{
     PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
 };
-use kinference_policy::secrets::SecretIndex;
+use kinference_policy::secrets::{SecretIndex, TLS_CERT_KEY, TLS_KEY_KEY};
 use kinference_policy::{PoolId, PoolKey};
 
 use crate::config::{GatewayConfig, GatewayEntry, ListenerEntry, ListenerTlsEntry};
@@ -31,9 +31,6 @@ const API_PATHS: [&str; 3] = [
     "/v1/messages",
     "/v1/messages/count_tokens",
 ];
-/// The data keys of a `kubernetes.io/tls` Secret.
-const TLS_CERT_KEY: &str = "tls.crt";
-const TLS_KEY_KEY: &str = "tls.key";
 
 /// One registered worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,11 +212,7 @@ fn certificate_refs(tls: &ListenerTlsEntry) -> impl Iterator<Item = (&str, &str)
 /// rejects the whole update that holds such a secret, and it holds a
 /// listener inactive until the listener's secret arrives.
 fn tls_secret(ns: &str, name: &str, secrets: &SecretIndex) -> Option<pb::SecretUpsert> {
-    let data = secrets.get(ns, name)?;
-    let cert = data.get(TLS_CERT_KEY).filter(|cert| !cert.is_empty())?;
-    let key = data.get(TLS_KEY_KEY).unwrap_or_default();
-    std::str::from_utf8(cert).ok()?;
-    std::str::from_utf8(key).ok()?;
+    let (cert, key) = secrets.get(ns, name)?.certificate()?;
     Some(pb::SecretUpsert {
         namespace: ns.to_string(),
         name: name.to_string(),
