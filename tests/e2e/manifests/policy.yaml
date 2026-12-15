@@ -1,0 +1,13 @@
+# A pool without a policy never reaches a provider.
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferencePolicy
+metadata:
+  name: smoke
+  namespace: default
+spec:
+  rules:
+    - name: local-then-provider
+      route:
+        select:
+          - {type: Local, minimize: PredictedTTFT}
+          - {type: Provider, order: [vllm]}

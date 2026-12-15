@@ -100,6 +100,32 @@ AFTER=$(ok_picks)
 (( AFTER == BEFORE + 1 )) \
   || { echo "✗ gatewayd's ok picks went from $BEFORE to $AFTER, expected one more" >&2; exit 1; }
 echo "✓ gatewayd's kinference_picks_total rose by one"
+
+# No worker set serves `smoke-provider`, so the policy sends the request to
+# the provider `vllm`, and gatewayd dials the provider's baseURL.
+via_provider() {
+  curl -sf localhost:18080/v1/chat/completions \
+    -H 'Content-Type: application/json' \
+    -d '{"model":"smoke-provider","max_tokens":8,
+         "messages":[{"role":"user","content":"hi"}]}' \
+    | grep -q '"choices"'
+}
+poll 60 "chat completion served by the provider through gatewayd" via_provider
+
+# The status writer runs every 10 seconds.
+provider_condition_is() { # provider_condition_is <name> <type> <field> <value>
+  local got
+  got=$($K get inferenceproviders.kinference.buoyant.io "$1" \
+    -o jsonpath="{.status.conditions[?(@.type==\"$2\")].$3}")
+  [[ "$got" == "$4" ]]
+}
+poll 60 "provider vllm has ResolvedRefs=Unknown" \
+  provider_condition_is vllm ResolvedRefs status Unknown
+poll 60 "provider bad has Accepted=False" \
+  provider_condition_is bad Accepted status False
+poll 10 "provider bad has the reason InvalidBackend" \
+  provider_condition_is bad Accepted reason InvalidBackend
+
 if curl -sf localhost:19001/metrics | grep -q '^kinference_picks_total'; then
   echo "✗ Kinference's /metrics serves kinference_picks_total" >&2; exit 1
 fi

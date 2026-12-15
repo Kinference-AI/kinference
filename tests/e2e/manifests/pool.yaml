@@ -4,5 +4,8 @@ metadata:
   name: smoke
   namespace: default
 spec:
+  policyRef: {name: smoke}
   destinations:
     - {kind: InferenceWorkerSet, name: dummy}
+    - {kind: InferenceProvider, name: vllm}
+    - {kind: InferenceProvider, name: bad}
