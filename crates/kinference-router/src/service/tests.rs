@@ -198,7 +198,8 @@ fn resolved_provider(
         name: name.into(),
         namespace: "default".into(),
         labels: std::collections::BTreeMap::new(),
-        backend_ref: kinference_policy::engine::ObjectKey::new("default", format!("{name}-be")),
+        backend_key: format!("default/{name}-be"),
+        backend: None,
         api: kinference_policy::crd::ApiFormat::OpenAI,
         path: None,
         models: models
@@ -294,7 +295,7 @@ fn a_suppressed_provider_produces_no_candidates_at_all() {
     assert_eq!(provider_candidates_for(&health, &prov, "bar").len(), 1);
 
     for _ in 0..3 {
-        health.record_failure(&key, FailureKind::Unresolved, "no such GatewayBackend");
+        health.record_failure(&key, FailureKind::Unresolved, "no such backend");
     }
     assert!(
         provider_candidates_for(&health, &prov, "bar").is_empty(),

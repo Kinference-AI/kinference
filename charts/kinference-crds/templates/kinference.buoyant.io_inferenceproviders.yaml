@@ -16,7 +16,7 @@ spec:
     served: true
     storage: true
     additionalPrinterColumns:
-    - {name: Backend, type: string, jsonPath: ".spec.backendRef.name"}
+    - {name: Backend, type: string, jsonPath: ".spec.baseURL"}
     - {name: API, type: string, jsonPath: ".spec.api"}
     - {name: Path, type: string, jsonPath: ".spec.path", priority: 1}
     - {name: State, type: string, jsonPath: ".status.state"}
@@ -32,19 +32,115 @@ spec:
           metadata: {type: object}
           spec:
             type: object
-            required: [backendRef, api, models]
+            required: [baseURL, api, models]
             properties:
-              backendRef:
+              baseURL:
                 description: |-
-                  A gateway.linkerd.io/GatewayBackend corresponding to the
-                  remote destination.
+                  Absolute `http` or `https` URL of the provider, without a
+                  query. The scheme decides TLS and the default port. A
+                  path is prepended to the request path.
+                type: string
+                maxLength: 2048
+              tls:
+                description: |-
+                  Settings for the TLS that an `https` baseURL implies. Not
+                  allowed with an `http` baseURL.
                 type: object
-                required: [name]
                 properties:
-                  group: {type: string, default: gateway.linkerd.io, maxLength: 253}
-                  kind: {type: string, default: GatewayBackend, maxLength: 253}
-                  name: {type: string, maxLength: 253}
-                  namespace: {type: string, maxLength: 253}
+                  ca:
+                    description: |-
+                      A Secret in the provider's namespace whose `tls.crt`
+                      is the only trust root. Omit it to use the platform
+                      trust store.
+                    type: object
+                    required: [name]
+                    properties:
+                      name: {type: string, maxLength: 253}
+                  sni:
+                    description: |-
+                      Server name to present. Defaults to the host of
+                      baseURL.
+                    type: string
+                    maxLength: 253
+                  alpn:
+                    description: |-
+                      Protocols to offer, in preference order. Omit it to
+                      offer both. An empty list offers no ALPN.
+                    type: array
+                    maxItems: 2
+                    x-kubernetes-list-type: atomic
+                    items: {type: string, enum: [h2, http/1.1]}
+                  insecureSkipVerify:
+                    description: |-
+                      Skips the verification of the provider's certificate.
+                    type: boolean
+                    default: false
+              auth:
+                description: |-
+                  The credential that gatewayd sends. Omit it to send none.
+                  `type` names the scheme, and the field of the same name
+                  holds its settings.
+                type: object
+                required: [type]
+                properties:
+                  type: {type: string, enum: [ApiKey, OAuth2]}
+                  apiKey:
+                    description: |-
+                      A credential that gatewayd sends verbatim in one
+                      header.
+                    type: object
+                    required: [secretRef]
+                    properties:
+                      secretRef:
+                        description: |-
+                          One data key of a Secret in the provider's
+                          namespace.
+                        type: object
+                        required: [name, key]
+                        properties:
+                          name: {type: string, maxLength: 253}
+                          key: {type: string, maxLength: 253}
+                      header:
+                        description: |-
+                          Header that holds the credential. Defaults to
+                          `Authorization`.
+                        type: string
+                        maxLength: 256
+                      prefix:
+                        description: |-
+                          Text ahead of the credential. Defaults to
+                          `Bearer `. An empty string sends the credential
+                          bare.
+                        type: string
+                        maxLength: 256
+                  oauth2:
+                    description: |-
+                      The OAuth2 client-credentials grant.
+                    type: object
+                    required: [tokenURL, clientID, clientSecretRef]
+                    properties:
+                      tokenURL: {type: string, maxLength: 2048}
+                      clientID: {type: string, maxLength: 1024}
+                      clientSecretRef:
+                        description: |-
+                          One data key of a Secret in the provider's
+                          namespace.
+                        type: object
+                        required: [name, key]
+                        properties:
+                          name: {type: string, maxLength: 253}
+                          key: {type: string, maxLength: 253}
+                      scopes:
+                        type: array
+                        maxItems: 32
+                        x-kubernetes-list-type: atomic
+                        items: {type: string, maxLength: 256}
+                      clientAuthMethod:
+                        description: |-
+                          How the client secret travels to the token
+                          endpoint. Defaults to `ClientSecretBasic`.
+                        type: string
+                        enum: [ClientSecretBasic, ClientSecretPost]
               api:
                 description: |-
                   Wire format that the provider speaks. A provider
@@ -58,7 +154,7 @@ spec:
                   the clients already use.
                   Must start with `/`, and may carry a query string, which
                   replaces the client's. It is joined AFTER any path prefix in
-                  the GatewayBackend's `baseURL`.
+                  `baseURL`.
                 type: string
                 maxLength: 1024
                 pattern: "^/"

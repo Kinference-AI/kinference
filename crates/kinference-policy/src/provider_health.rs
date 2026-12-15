@@ -1,12 +1,12 @@
 //! What the router learns about a provider from its caller, and nothing else.
 //!
-//! The router never talks to a provider or reads its `GatewayBackend`, so
-//! everything here arrives from the caller, through the router's
+//! The router never talks to a provider, so everything here arrives from
+//! the caller, through the router's
 //! `first_token` and `abort`:
 //!
 //! - Latency, as a trailing-window p95 of caller-reported TTFT, used by
 //!   `EstimatedTTFT` and `backend.observedTTFTP95` predicates.
-//! - Whether it works at all. A dangling `backendRef` or a bad credential is
+//! - Whether it works at all. A missing Secret or a bad credential is
 //!   invisible to the router, so without these reports a misconfigured provider
 //!   would keep winning picks.
 //!
@@ -39,7 +39,7 @@ const SUPPRESS_FOR: Duration = Duration::from_secs(30);
 /// Why a provider stopped being dispatched to. Ordered by how actionable it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
-    /// The caller could not resolve the `GatewayBackend`.
+    /// The caller holds no backend under the provider's key.
     Unresolved,
     /// A 401 or a 403 from the vendor.
     Unauthorized,

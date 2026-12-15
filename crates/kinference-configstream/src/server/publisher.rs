@@ -1,21 +1,19 @@
 //! The publisher: builds every gateway's snapshot again on each change of
-//! the policy snapshot, of the set of worker sets, of a worker, of a watched
-//! `GatewayBackend` or of a watched Secret, and publishes it.
+//! the policy snapshot, of the set of worker sets, of a worker or of a
+//! watched Secret, and publishes it.
 //!
-//! The first publish waits until the policy snapshot, the `GatewayBackend`
-//! objects and the Secrets are listed and discovery has listed the workers
-//! of every configured pool. After that, every change publishes at once.
+//! The first publish waits until the policy snapshot and the Secrets are
+//! listed and discovery has listed the workers of every configured pool.
+//! After that, every change publishes at once.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{BackendKey, SecretKey};
+use gateway_state::SecretKey;
 use kinference_fleet_state::pool::{PoolMap, PoolRegistry};
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::Membership;
-use kinference_policy::backend;
-use kinference_policy::gateway_backends::{GatewayBackendIndex, GatewayBackendStore};
 use kinference_policy::resolve::{PolicyIndex, ResolvedPool, UnresolvedReason};
 use kinference_policy::secrets::SecretStore;
 use kinference_policy::store::PolicyStore;
@@ -33,7 +31,6 @@ pub struct PublisherHandles {
     pub policy: Arc<PolicyStore>,
     pub pools: Arc<PoolRegistry>,
     pub membership: Membership,
-    pub backends: Arc<GatewayBackendStore>,
     pub secrets: Arc<SecretStore>,
     /// For each model's context length.
     pub scrape: Arc<MetricsRegistry>,
@@ -62,36 +59,30 @@ async fn run(
     let mut policy_changed = handles.policy.subscribe();
     let mut pools_changed = handles.pools.subscribe();
     let mut workers_changed = handles.membership.subscribe();
-    let mut backends_changed = handles.backends.subscribe();
     let mut secrets_changed = handles.secrets.subscribe();
     let mut synced = false;
     let mut certificates = BTreeSet::new();
-    let mut unusable = BTreeSet::new();
     let mut credentials = BTreeSet::new();
     loop {
         let policy = handles.policy.snapshot();
         let pools = handles.pools.snapshot();
-        let backends = handles.backends.snapshot();
         let secrets = handles.secrets.snapshot();
-        let lists = secrets.listed() && backends.listed() && listed(&cfg, &policy, &pools);
+        let lists = secrets.listed() && listed(&cfg, &policy, &pools);
         if synced || lists {
             let fleet = fleet(&pools, &handles.scrape, &handles.pick_settings);
-            let Ok(world) = translate(&cfg, &policy, &fleet, &backends, &secrets) else {
+            let Ok(world) = translate(&cfg, &policy, &fleet, &secrets) else {
                 unreachable!("validate checked the gateway names");
             };
             state.publish(&world);
             // gatewayd holds a listener inactive until its secrets arrive
-            // and fails the dispatch to a provider without a backend or a
-            // credential, and tells Kinference nothing. Each line is logged
-            // once for each change of its set.
+            // and fails the dispatch to a provider without a credential,
+            // and tells Kinference nothing. Each line is logged once for
+            // each change of its set.
             if latch(&mut certificates, missing_certificates(&cfg, &world)) {
                 tracing::warn!(
                     secrets = ?certificates,
                     "certificate secrets missing or unusable"
                 );
-            }
-            if latch(&mut unusable, unusable_backends(&world, &backends)) {
-                tracing::warn!(backends = ?unusable, "provider backends missing or invalid");
             }
             if latch(&mut credentials, missing_backend_secrets(&world)) {
                 tracing::warn!(
@@ -110,7 +101,6 @@ async fn run(
             _ = policy_changed.changed() => {}
             _ = pools_changed.changed() => {}
             _ = workers_changed.changed() => {}
-            _ = backends_changed.changed() => {}
             _ = secrets_changed.changed() => {}
         }
     }
@@ -169,33 +159,6 @@ fn latch(latched: &mut BTreeSet<String>, now: BTreeSet<String>) -> bool {
     let log = now != *latched && !now.is_empty();
     *latched = now;
     log
-}
-
-/// Each backend reference of `world` without a backend, as
-/// `{namespace}/{name}: {reason}`. Only a provider's reference can lack its
-/// backend.
-fn unusable_backends(
-    world: &HashMap<GatewayId, Snapshot>,
-    backends: &GatewayBackendIndex,
-) -> BTreeSet<String> {
-    let mut unusable = BTreeSet::new();
-    for snapshot in world.values() {
-        let refs = snapshot.routes.values().flat_map(|r| &r.backend_refs);
-        for r in refs.filter(|r| !snapshot.backends.contains_key(&BackendKey::new(&r.name))) {
-            let Some((ns, name)) = split_namespaced(&r.name) else {
-                continue;
-            };
-            let reason = match backends.get(ns, name) {
-                None => "not found".to_string(),
-                Some(object) => match backend::validate(&object.spec) {
-                    Err(invalid) => invalid.to_string(),
-                    Ok(_) => continue,
-                },
-            };
-            unusable.insert(format!("{}: {reason}", r.name));
-        }
-    }
-    unusable
 }
 
 /// Each secret that a dialable backend of `world` names and `world` does

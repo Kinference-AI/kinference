@@ -167,7 +167,8 @@ pub(crate) enum PolicySelection {
 #[derive(Debug, Clone)]
 pub struct ProviderPick {
     pub provider: kinference_policy::engine::ObjectKey,
-    pub backend_ref: kinference_policy::engine::ObjectKey,
+    /// The key of the backend that the caller dials.
+    pub backend_key: String,
     pub path: Option<String>,
     /// The vendor's name for the model, written into the body.
     pub upstream_model: String,
@@ -194,12 +195,12 @@ fn selection(
         },
         kinference_policy::engine::CandidateTarget::Provider {
             provider,
-            backend_ref,
+            backend_key,
             path,
             ..
         } => PolicySelection::Provider(ProviderPick {
             provider,
-            backend_ref,
+            backend_key,
             path,
             upstream_model: candidate.upstream_model,
             canonical_model: candidate.canonical_model,
@@ -225,12 +226,12 @@ fn log_winner(
             "",
         ),
         kinference_policy::engine::CandidateTarget::Provider {
-            backend_ref,
+            backend_key,
             observed_ttft_ms,
             path,
             ..
         } => (
-            backend_ref.label(),
+            backend_key.clone(),
             observed_ttft_ms
                 .map(|ms| format!("~{ms:.1}"))
                 .unwrap_or_else(|| "unobserved".to_string()),
@@ -279,7 +280,7 @@ fn provider_candidates_for(
                 labels: labels.clone(),
                 target: kinference_policy::engine::CandidateTarget::Provider {
                     provider: provider.clone(),
-                    backend_ref: prov.backend_ref.clone(),
+                    backend_key: prov.backend_key.clone(),
                     path: prov.path.clone(),
                     // `None` until the first report; still eligible under
                     // EstimatedTTFT.

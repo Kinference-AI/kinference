@@ -89,7 +89,8 @@ pub struct Report {
     pub ok: bool,
     pub policies: Vec<PolicyReport>,
     /// Supporting objects (pools, worker sets, providers, grants) that could
-    /// not be read. They cannot take part in name checks.
+    /// not be read, which cannot take part in name checks, and providers
+    /// without a valid backend.
     pub other_errors: Vec<DocumentError>,
     /// Documents of kinds `check` does not read, for the record.
     pub skipped_documents: Vec<SkippedDocument>,
@@ -200,6 +201,10 @@ impl From<PolicyWarning> for Finding {
 pub const SCHEMA_ERROR: &str = "SchemaError";
 /// A key the schema does not declare, which the API server drops on apply.
 pub const UNKNOWN_FIELD: &str = "UnknownField";
+/// A provider whose `baseURL`, `tls` or `auth` gives no backend.
+pub const INVALID_BACKEND: &str = "InvalidBackend";
+/// A provider without `baseURL`.
+pub const INCOMPLETE: &str = "Incomplete";
 /// A policy's `namespace/name` appears twice among the inputs.
 pub const DUPLICATE_POLICY: &str = "DuplicatePolicy";
 
@@ -210,7 +215,8 @@ pub struct DocumentError {
     /// 1-based position of the document within its source.
     pub document: usize,
     pub kind: String,
-    /// Always [`SCHEMA_ERROR`].
+    /// [`SCHEMA_ERROR`], or [`INVALID_BACKEND`] or [`INCOMPLETE`] for a
+    /// provider.
     pub code: &'static str,
     pub message: String,
 }
@@ -503,10 +509,23 @@ pub fn check(inputs: &[Input], opts: &Options) -> Result<Report, InputError> {
                     Ok(w) => worker_sets.push(Arc::new(w)),
                     Err(e) => other_errors.push(typed_err(e)),
                 },
-                "InferenceProvider" if ours => match serde_json::from_value(obj) {
-                    Ok(p) => providers.push(Arc::new(p)),
-                    Err(e) => other_errors.push(typed_err(e)),
-                },
+                "InferenceProvider" if ours => {
+                    match serde_json::from_value::<InferenceProvider>(obj) {
+                        Ok(p) => {
+                            if let Some((code, message)) = backend_error(&p) {
+                                other_errors.push(DocumentError {
+                                    source: input.source.clone(),
+                                    document: n,
+                                    kind: kind.clone(),
+                                    code,
+                                    message,
+                                });
+                            }
+                            providers.push(Arc::new(p));
+                        }
+                        Err(e) => other_errors.push(typed_err(e)),
+                    }
+                }
                 "ReferenceGrant" if in_group(&obj, "gateway.networking.k8s.io") => {
                     match serde_json::from_value(obj) {
                         Ok(g) => grants.push(Arc::new(g)),
@@ -715,6 +734,15 @@ pub fn check(inputs: &[Input], opts: &Options) -> Result<Report, InputError> {
         other_errors,
         skipped_documents,
     })
+}
+
+/// Why `resolve` would give `provider` no backend, as a code and a message.
+fn backend_error(provider: &InferenceProvider) -> Option<(&'static str, String)> {
+    if provider.spec.base_url.is_none() {
+        return Some((INCOMPLETE, "spec.baseURL is absent".to_string()));
+    }
+    let invalid = super::backend::validate(&provider.spec).err()?;
+    Some((INVALID_BACKEND, format!("spec.{invalid}")))
 }
 
 #[cfg(test)]

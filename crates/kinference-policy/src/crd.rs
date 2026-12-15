@@ -265,18 +265,13 @@ pub struct EndpointCounts {
 // InferenceProvider
 // ---------------------------------------------------------------------------
 
-/// A destination outside the cluster: wire format and model aliasing.
+/// A destination outside the cluster: its URL, TLS settings, credential,
+/// wire format and model aliasing.
 ///
-/// `baseURL`, credentials and TLS live on the `gateway.linkerd.io`
-/// `GatewayBackend` this points at. Routing doesn't read that object; it
-/// names the backend in the pick response and the caller resolves it.
-/// Everything inference-specific the caller needs is flattened into
-/// `ProviderTarget`, so the gateway never reads this kind. Only the config
-/// stream reads the `GatewayBackend` and its Secrets.
-///
-/// So routing can't tell whether `backendRef` resolves. A dangling ref or a
-/// missing Secret looks healthy until the caller reports otherwise with
-/// an abort.
+/// Routing reads neither the URL nor a Secret. A pick names the provider's
+/// backend by key, and gatewayd dials the backend that the config stream
+/// sent under that key. A missing Secret looks healthy to routing until
+/// gatewayd reports an abort.
 #[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[kube(
     group = "kinference.buoyant.io",
@@ -289,13 +284,18 @@ pub struct EndpointCounts {
 )]
 #[serde(rename_all = "camelCase")]
 pub struct InferenceProviderSpec {
-    /// The `GatewayBackend` carrying URL and credentials. Cross-namespace
-    /// needs a `ReferenceGrant` in the target namespace, which kinference
-    /// checks without reading the backend.
+    /// Absolute `http` or `https` URL. The scheme decides TLS and the
+    /// default port, and a path is prepended to the request path.
     ///
     /// Required by the schema; see the module docs for why it is `Option`.
+    #[serde(default, rename = "baseURL", skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// Settings for the TLS that an `https` URL implies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backend_ref: Option<BackendObjectRef>,
+    pub tls: Option<ProviderTls>,
+    /// Absent sends no credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<ProviderAuth>,
     /// Wire format. A provider receives only the API calls of its format.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<ApiFormat>,
@@ -311,21 +311,6 @@ pub struct InferenceProviderSpec {
     /// `InferencePool.status.models[].servedBy` shows every claim.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ProviderModel>,
-}
-
-/// A reference to an object in another API group, so `group` and `kind` are
-/// meaningful rather than implied.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct BackendObjectRef {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub namespace: Option<String>,
 }
 
 /// Wire format an upstream speaks.
@@ -376,9 +361,7 @@ pub struct InferenceProviderStatus {
 /// Just enough `ReferenceGrant` to answer "may namespace A reference this
 /// object in namespace B".
 ///
-/// Checked for a pool's `destinations[].namespace` and an
-/// `InferenceProvider`'s `backendRef.namespace`; the latter stops one namespace
-/// using another's vendor credential.
+/// Checked for a pool's `destinations[].namespace`.
 #[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[kube(
     group = "gateway.networking.k8s.io",
@@ -932,42 +915,16 @@ pub struct InferencePolicyStatus {
 }
 
 // ---------------------------------------------------------------------------
-// GatewayBackend (gateway.linkerd.io)
+// The backend fields of an InferenceProvider
 // ---------------------------------------------------------------------------
-
-/// A destination outside the cluster: the URL, the TLS settings and the
-/// credential. The config stream reads it to send a provider as a dialable
-/// backend.
-///
-/// The schema ships with the gateway. Enums are strings here and every
-/// field is optional, so one nonconforming object can't fail the list.
-/// `status` is the gateway's and is not read.
-#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[kube(
-    group = "gateway.linkerd.io",
-    version = "v1alpha1",
-    kind = "GatewayBackend",
-    plural = "gatewaybackends",
-    namespaced
-)]
-#[serde(rename_all = "camelCase")]
-pub struct GatewayBackendSpec {
-    /// Absolute `http` or `https` URL. The scheme decides TLS and the
-    /// default port, and a path is prepended to the request path.
-    #[serde(default, rename = "baseURL", skip_serializing_if = "Option::is_none")]
-    pub base_url: Option<String>,
-    /// Settings for the TLS that an `https` URL implies.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tls: Option<GatewayBackendTls>,
-    /// Absent sends no credential.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auth: Option<GatewayBackendAuth>,
-}
+//
+// Enums are strings here and every field is optional, so one nonconforming
+// object can't fail the list. `backend::validate` checks the values.
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct GatewayBackendTls {
-    /// A Secret in the object's namespace whose `tls.crt` is the only trust
+pub struct ProviderTls {
+    /// A Secret in the provider's namespace whose `tls.crt` is the only trust
     /// root. Absent uses the platform trust store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca: Option<LocalSecretReference>,
@@ -985,20 +942,20 @@ pub struct GatewayBackendTls {
 /// `type` names the scheme, and the field of the same name holds it.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct GatewayBackendAuth {
+pub struct ProviderAuth {
     /// `ApiKey` or `OAuth2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api_key: Option<GatewayBackendApiKey>,
+    pub api_key: Option<ProviderApiKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub oauth2: Option<GatewayBackendOAuth2>,
+    pub oauth2: Option<ProviderOAuth2>,
 }
 
-/// A credential that the gateway sends verbatim in one header.
+/// A credential that gatewayd sends verbatim in one header.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct GatewayBackendApiKey {
+pub struct ProviderApiKey {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_ref: Option<SecretKeyReference>,
     /// Absent sends `Authorization`.
@@ -1012,7 +969,7 @@ pub struct GatewayBackendApiKey {
 /// The OAuth2 client-credentials grant.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct GatewayBackendOAuth2 {
+pub struct ProviderOAuth2 {
     #[serde(default, rename = "tokenURL", skip_serializing_if = "Option::is_none")]
     pub token_url: Option<String>,
     #[serde(default, rename = "clientID", skip_serializing_if = "Option::is_none")]

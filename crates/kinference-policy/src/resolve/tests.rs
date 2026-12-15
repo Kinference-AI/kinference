@@ -1,9 +1,9 @@
 //! Resolution is driven directly against hand-seeded reflector stores.
 use super::*;
 use crate::crd::{
-    BackendObjectRef, Destination, HTTPRouteRule, InferencePolicySpec, InferencePoolSpec,
-    InferenceProviderSpec, InferenceWorkerSetSpec, LabelSelector, PolicyRef, ProviderModel,
-    ReferenceGrantFrom, ReferenceGrantSpec, ReferenceGrantTo, ServiceRef,
+    Destination, HTTPRouteRule, InferencePolicySpec, InferencePoolSpec, InferenceProviderSpec,
+    InferenceWorkerSetSpec, LabelSelector, PolicyRef, ProviderModel, ReferenceGrantFrom,
+    ReferenceGrantSpec, ReferenceGrantTo, ServiceRef,
 };
 use kube::core::ObjectMeta;
 
@@ -84,22 +84,19 @@ fn pool(name: &str, dests: Vec<Destination>, policy: Option<&str>) -> Arc<Infere
     })
 }
 
+/// A provider at `https://{host}.example.com`.
 fn provider(
     name: &str,
     ns: &str,
-    backend: &str,
-    backend_ns: Option<&str>,
+    host: &str,
     models: Vec<(&str, &str, Option<u32>)>,
 ) -> Arc<InferenceProvider> {
     Arc::new(InferenceProvider {
         metadata: meta(name, ns),
         spec: InferenceProviderSpec {
-            backend_ref: Some(BackendObjectRef {
-                group: None,
-                kind: None,
-                name: Some(backend.into()),
-                namespace: backend_ns.map(str::to_string),
-            }),
+            base_url: Some(format!("https://{host}.example.com")),
+            tls: None,
+            auth: None,
             api: Some(ApiFormat::OpenAI),
             // Set per-test.
             path: None,
@@ -125,18 +122,6 @@ fn dest_provider(name: &str, ns: Option<&str>) -> Destination {
         namespace: ns.map(str::to_string),
         ..Default::default()
     }
-}
-
-/// A grant in `to_ns` letting `from_ns`'s InferenceProviders reach
-/// GatewayBackends: what a cross-namespace `backendRef` needs.
-fn grant(to_ns: &str, from_ns: &str, name: Option<&str>) -> Arc<ReferenceGrant> {
-    grant_from(
-        "InferenceProvider",
-        from_ns,
-        to_ns,
-        (GATEWAY_BACKEND_GROUP, GATEWAY_BACKEND_KIND),
-        name,
-    )
 }
 
 /// A grant in `to_ns` letting `from_kind` objects in `from_ns` reach the
@@ -762,7 +747,7 @@ fn an_unresolved_destination_reports_the_resolvers_reason() {
         &rejections,
     );
     let p = idx.lookup("infra", "chat").unwrap();
-    let reasons: Vec<UnresolvedReason> = p.unresolved.iter().map(|u| u.reason).collect();
+    let reasons: Vec<UnresolvedReason> = p.unresolved.iter().map(|u| u.reason.clone()).collect();
     assert!(
         reasons.contains(&UnresolvedReason::UnknownProfile),
         "got {reasons:?}"
@@ -853,12 +838,11 @@ fn canonical_for_inverts_the_alias_table() {
 // --- providers ---------------------------------------------------------
 
 #[test]
-fn a_provider_destination_resolves_to_a_backend_reference() {
+fn a_provider_destination_resolves_to_a_backend() {
     let prov = provider(
         "together",
         "infra",
         "together-backend",
-        None,
         vec![("bar", "acme-llama-70b", Some(131072))],
     );
     let idx = resolve(
@@ -876,8 +860,12 @@ fn a_provider_destination_resolves_to_a_backend_reference() {
     assert!(p.unresolved.is_empty(), "{:?}", p.unresolved);
     let got = p.destinations[0].as_provider().expect("provider");
     assert_eq!(got.name, "together");
-    // The namespace is defaulted, so the pick response is fully qualified.
-    assert_eq!(got.backend_ref, ObjectKey::new("infra", "together-backend"));
+    assert_eq!(got.backend_key, "provider/infra/together");
+    let backend = got.backend.as_ref().expect("a backend");
+    assert_eq!(
+        (backend.host.as_str(), backend.port),
+        ("together-backend.example.com", 443)
+    );
     assert_eq!(
         got.upstreams_for("bar"),
         vec![("acme-llama-70b".to_string(), Some(131072))]
@@ -887,10 +875,10 @@ fn a_provider_destination_resolves_to_a_backend_reference() {
 /// The path is carried, not interpreted. Absent and empty both become `None`.
 #[test]
 fn a_provider_path_travels_verbatim_and_empty_means_absent() {
-    let mut prov = provider("together", "infra", "b", None, vec![("bar", "up", None)]);
+    let mut prov = provider("together", "infra", "b", vec![("bar", "up", None)]);
     Arc::get_mut(&mut prov).unwrap().spec.path =
         Some("/serving-endpoints/chat/completions?api-version=2024-10-21".into());
-    let r = resolve_provider(&prov, &[]).expect("resolves");
+    let r = resolve_provider(&prov).expect("resolves");
     assert_eq!(
         r.path.as_deref(),
         Some("/serving-endpoints/chat/completions?api-version=2024-10-21"),
@@ -900,27 +888,27 @@ fn a_provider_path_travels_verbatim_and_empty_means_absent() {
     // Whitespace is not a path either.
     for blank in ["", "   "] {
         Arc::get_mut(&mut prov).unwrap().spec.path = Some(blank.into());
-        assert_eq!(resolve_provider(&prov, &[]).expect("resolves").path, None);
+        assert_eq!(resolve_provider(&prov).expect("resolves").path, None);
     }
 
     Arc::get_mut(&mut prov).unwrap().spec.path = None;
-    assert_eq!(resolve_provider(&prov, &[]).expect("resolves").path, None);
+    assert_eq!(resolve_provider(&prov).expect("resolves").path, None);
 }
 
 /// A path is never a reason to refuse a destination; the schema's `^/` is the
 /// only check.
 #[test]
 fn a_malformed_provider_path_does_not_unresolve_the_provider() {
-    let mut prov = provider("together", "infra", "b", None, vec![("bar", "up", None)]);
+    let mut prov = provider("together", "infra", "b", vec![("bar", "up", None)]);
     Arc::get_mut(&mut prov).unwrap().spec.path = Some("no-leading-slash".into());
-    let r = resolve_provider(&prov, &[]).expect("still resolves");
+    let r = resolve_provider(&prov).expect("still resolves");
     assert_eq!(r.path.as_deref(), Some("no-leading-slash"));
 }
 
 #[test]
 fn a_provider_missing_a_required_field_is_incomplete_not_dropped() {
     // Required by the schema but `Option` in Rust, so enforced here.
-    let mut prov = provider("together", "infra", "b", None, vec![("bar", "up", None)]);
+    let mut prov = provider("together", "infra", "b", vec![("bar", "up", None)]);
     Arc::get_mut(&mut prov).unwrap().spec.api = None;
     let idx = resolve(
         &[pool("chat", vec![dest_provider("together", None)], None)],
@@ -939,9 +927,29 @@ fn a_provider_missing_a_required_field_is_incomplete_not_dropped() {
     assert_eq!(p.unresolved[0].kind, "InferenceProvider");
 }
 
+/// A provider without `baseURL` is `Incomplete`, and one whose `baseURL`
+/// gives no backend is `InvalidBackend` with the failing field.
+#[test]
+fn a_provider_without_a_valid_base_url_does_not_resolve() {
+    let mut prov = provider("p", "infra", "b", vec![("bar", "up", None)]);
+    Arc::get_mut(&mut prov).unwrap().spec.base_url = None;
+    assert_eq!(
+        resolve_provider(&prov).unwrap_err(),
+        UnresolvedReason::Incomplete
+    );
+
+    Arc::get_mut(&mut prov).unwrap().spec.base_url = Some("ftp://b.example.com".into());
+    let reason = resolve_provider(&prov).unwrap_err();
+    assert_eq!(
+        reason,
+        UnresolvedReason::InvalidBackend(InvalidBackend::BaseUrl)
+    );
+    assert_eq!(reason.as_str(), "InvalidBackend");
+}
+
 #[test]
 fn a_provider_with_no_usable_model_row_is_incomplete() {
-    let prov = provider("together", "infra", "b", None, vec![]);
+    let prov = provider("together", "infra", "b", vec![]);
     let idx = resolve(
         &[pool("chat", vec![dest_provider("together", None)], None)],
         &[],
@@ -989,7 +997,7 @@ fn a_name_shared_across_kinds_is_ambiguous_and_neither_is_admitted() {
         )],
         &[],
         &[worker_set("a", "vllm-a", &[])],
-        &[provider("a", "infra", "b", None, vec![("bar", "up", None)])],
+        &[provider("a", "infra", "b", vec![("bar", "up", None)])],
         &[],
         &[],
         &pools(),
@@ -1001,91 +1009,16 @@ fn a_name_shared_across_kinds_is_ambiguous_and_neither_is_admitted() {
     assert_eq!(p.unresolved[0].reason, UnresolvedReason::AmbiguousName);
 }
 
-#[test]
-fn a_cross_namespace_backend_ref_needs_a_grant_and_fails_closed() {
-    let prov = provider(
-        "together",
-        "infra",
-        "shared-backend",
-        Some("vendors"),
-        vec![("bar", "up", None)],
-    );
-    let call = |grants: &[Arc<ReferenceGrant>]| {
-        resolve(
-            &[pool("chat", vec![dest_provider("together", None)], None)],
-            &[],
-            &[],
-            std::slice::from_ref(&prov),
-            &[],
-            grants,
-            &PoolIndex::new(),
-            &RejectionIndex::new(),
-        )
-    };
-
-    // No grant: refused.
-    let p = call(&[]);
-    let p = p.lookup("infra", "chat").expect("pool");
-    assert!(p.destinations.is_empty());
-    assert_eq!(
-        p.unresolved[0].reason,
-        UnresolvedReason::CrossNamespaceNotGranted
-    );
-
-    // A grant in the wrong namespace does not help either.
-    let p = call(&[grant("elsewhere", "infra", None)]);
-    assert_eq!(
-        p.lookup("infra", "chat").unwrap().unresolved[0].reason,
-        UnresolvedReason::CrossNamespaceNotGranted
-    );
-
-    // A grant naming a different backend does not help.
-    let p = call(&[grant("vendors", "infra", Some("other-backend"))]);
-    assert_eq!(
-        p.lookup("infra", "chat").unwrap().unresolved[0].reason,
-        UnresolvedReason::CrossNamespaceNotGranted
-    );
-
-    // Nor does one for InferencePools: `from` names the kind holding the
-    // reference, here the provider.
-    let p = call(&[grant_from(
-        "InferencePool",
-        "infra",
-        "vendors",
-        (GATEWAY_BACKEND_GROUP, GATEWAY_BACKEND_KIND),
-        None,
-    )]);
-    assert_eq!(
-        p.lookup("infra", "chat").unwrap().unresolved[0].reason,
-        UnresolvedReason::CrossNamespaceNotGranted
-    );
-
-    // The grant that actually covers it, both wildcard and by name.
-    for g in [
-        grant("vendors", "infra", None),
-        grant("vendors", "infra", Some("shared-backend")),
-    ] {
-        let p = call(&[g]);
-        let p = p.lookup("infra", "chat").expect("pool");
-        assert!(p.unresolved.is_empty(), "{:?}", p.unresolved);
-        assert_eq!(
-            p.destinations[0].as_provider().unwrap().backend_ref,
-            ObjectKey::new("vendors", "shared-backend")
-        );
-    }
-}
-
 /// A pool's destination in another namespace needs a grant there from
-/// InferencePools: the pool holds that reference. One from InferenceProviders,
-/// as a provider's `backendRef` needs, does not cover it.
+/// InferencePools: the pool holds that reference. One from InferenceProviders
+/// does not cover it.
 #[test]
 fn a_cross_namespace_destination_needs_a_grant_for_pools() {
-    // Provider and its backend both live in `vendors`; only the pool crosses.
+    // The provider lives in `vendors`, and the pool in `infra`.
     let prov = provider(
         "together",
         "vendors",
         "shared-backend",
-        None,
         vec![("bar", "up", None)],
     );
     let call = |grants: &[Arc<ReferenceGrant>]| {
@@ -1111,7 +1044,7 @@ fn a_cross_namespace_destination_needs_a_grant_for_pools() {
             .expect("pool")
             .unresolved
             .first()
-            .map(|u| u.reason)
+            .map(|u| u.reason.clone())
     };
 
     assert_eq!(
@@ -1152,7 +1085,6 @@ fn an_omitted_destinations_list_never_picks_up_a_provider() {
             "together",
             "infra",
             "b",
-            None,
             vec![("bar", "up", None)],
         )],
         &[],
@@ -1170,7 +1102,7 @@ fn an_omitted_destinations_list_never_picks_up_a_provider() {
 #[test]
 fn a_provider_model_matches_its_own_name_and_every_alias() {
     use crate::crd::ProviderModel;
-    let mut prov = provider("vendor", "infra", "b", None, vec![]);
+    let mut prov = provider("vendor", "infra", "b", vec![]);
     Arc::get_mut(&mut prov).unwrap().spec.models = vec![
         ProviderModel {
             name: Some("Qwen/Qwen2.5-32B-Instruct-Turbo".into()),
@@ -1184,7 +1116,7 @@ fn a_provider_model_matches_its_own_name_and_every_alias() {
             context_window: None,
         },
     ];
-    let r = resolve_provider(&prov, &[]).expect("resolves");
+    let r = resolve_provider(&prov).expect("resolves");
 
     let upstream =
         |n: &str| -> Vec<String> { r.upstreams_for(n).into_iter().map(|(u, _)| u).collect() };
@@ -1224,14 +1156,13 @@ fn provider_served_names_report_what_is_declared() {
         "together",
         "infra",
         "b",
-        None,
         vec![
             ("bar", "up-1", None),
             ("foo", "up-2", None),
             ("bar", "up-3", None),
         ],
     );
-    let r = resolve_provider(&prov, &[]).expect("resolves");
+    let r = resolve_provider(&prov).expect("resolves");
     // The vendor's own name matches as well as its aliases.
     assert_eq!(r.served_names(), vec!["bar", "foo", "up-1", "up-2", "up-3"]);
     // Two rows sharing one alias are two candidates.
@@ -1251,11 +1182,11 @@ fn an_absent_grant_store_permits_nothing() {
     assert!(!grant_permits(
         &[],
         "vendors",
-        GATEWAY_BACKEND_GROUP,
-        GATEWAY_BACKEND_KIND,
-        Some("shared-backend"),
-        "infra",
+        "kinference.buoyant.io",
         "InferenceProvider",
+        Some("together"),
+        "infra",
+        "InferencePool",
     ));
 }
 
@@ -1367,7 +1298,7 @@ fn an_api_that_no_api_call_uses_is_refused() {
         ApiFormat::VertexAI,
         ApiFormat::AzureOpenAI,
     ] {
-        let mut prov = provider("p", "infra", "b", None, vec![("bar", "up", None)]);
+        let mut prov = provider("p", "infra", "b", vec![("bar", "up", None)]);
         Arc::get_mut(&mut prov).unwrap().spec.api = Some(api);
         let idx = resolve(
             &[pool("chat", vec![dest_provider("p", None)], None)],
@@ -1394,7 +1325,7 @@ fn an_api_that_no_api_call_uses_is_refused() {
 #[test]
 fn a_bypassed_object_still_parses_before_it_is_refused() {
     let spec: crate::crd::InferenceProviderSpec = serde_json::from_value(serde_json::json!({
-        "backendRef": {"name": "b"},
+        "baseURL": "https://b.example.com",
         "api": "Bedrock",
         "models": [{"name": "up", "aliases": ["bar"]}]
     }))
@@ -1407,7 +1338,7 @@ fn a_bypassed_object_still_parses_before_it_is_refused() {
         status: None,
     });
     assert_eq!(
-        resolve_provider(&prov, &[]).unwrap_err(),
+        resolve_provider(&prov).unwrap_err(),
         UnresolvedReason::UnsupportedApiFormat
     );
 }
@@ -1416,11 +1347,11 @@ fn a_bypassed_object_still_parses_before_it_is_refused() {
 #[test]
 fn openai_and_anthropic_resolve() {
     for api in [ApiFormat::OpenAI, ApiFormat::Anthropic] {
-        let mut prov = provider("p", "infra", "b", None, vec![("bar", "up", None)]);
+        let mut prov = provider("p", "infra", "b", vec![("bar", "up", None)]);
         Arc::get_mut(&mut prov).unwrap().spec.api = Some(api);
-        let r = resolve_provider(&prov, &[]).expect("resolves");
+        let r = resolve_provider(&prov).expect("resolves");
         assert_eq!(r.name, "p");
-        assert_eq!(r.backend_ref, ObjectKey::new("infra", "b"));
+        assert_eq!(r.backend_key, "provider/infra/p");
         assert_eq!(r.api, api);
     }
 }
@@ -1428,14 +1359,14 @@ fn openai_and_anthropic_resolve() {
 /// A provider speaks only the API calls of its own format.
 #[test]
 fn a_provider_speaks_only_the_api_calls_of_its_format() {
-    let mut prov = provider("p", "infra", "b", None, vec![("bar", "up", None)]);
-    let openai = resolve_provider(&prov, &[]).expect("resolves");
+    let mut prov = provider("p", "infra", "b", vec![("bar", "up", None)]);
+    let openai = resolve_provider(&prov).expect("resolves");
     assert!(openai.speaks(ApiCall::ChatCompletions));
     assert!(!openai.speaks(ApiCall::Messages));
     assert!(!openai.speaks(ApiCall::MessagesCountTokens));
 
     Arc::get_mut(&mut prov).unwrap().spec.api = Some(ApiFormat::Anthropic);
-    let anthropic = resolve_provider(&prov, &[]).expect("resolves");
+    let anthropic = resolve_provider(&prov).expect("resolves");
     assert!(!anthropic.speaks(ApiCall::ChatCompletions));
     assert!(anthropic.speaks(ApiCall::Messages));
     assert!(anthropic.speaks(ApiCall::MessagesCountTokens));

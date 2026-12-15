@@ -1,13 +1,11 @@
-//! Policy snapshots, `GatewayBackend` objects and Secrets for tests.
+//! Policy snapshots and Secrets for tests.
 
 use std::sync::Arc;
 
 use k8s_openapi::ByteString;
 use k8s_openapi::api::core::v1::Secret;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use kinference_policy::crd::{
-    GatewayBackend, InferencePool, InferenceProvider, InferenceWorkerSet,
-};
+use kinference_policy::crd::{InferencePool, InferenceProvider, InferenceWorkerSet};
 use kinference_policy::resolve::{PolicyIndex, PoolIndex, RejectionIndex, resolve};
 use kinference_policy::{PoolId, PoolKey};
 
@@ -28,36 +26,18 @@ pub(crate) fn secret(ns: &str, name: &str, data: &[(&str, &[u8])]) -> Arc<Secret
     })
 }
 
-/// A `GatewayBackend` with `spec`.
-pub(crate) fn gateway_backend(
-    ns: &str,
-    name: &str,
-    spec: serde_json::Value,
-) -> Arc<GatewayBackend> {
-    Arc::new(
-        serde_json::from_value(serde_json::json!({
-            "apiVersion": "gateway.linkerd.io/v1alpha1",
-            "kind": "GatewayBackend",
-            "metadata": {"name": name, "namespace": ns},
-            "spec": spec,
-        }))
-        .expect("a valid GatewayBackend"),
-    )
-}
-
-/// An `InferenceProvider` that names the `GatewayBackend` `backend` of its
-/// namespace.
-pub(crate) fn provider(ns: &str, name: &str, backend: &str) -> Arc<InferenceProvider> {
+/// An `InferenceProvider` whose spec is `backend`, an object with
+/// `baseURL` and optionally `tls` and `auth`, plus an API and a model.
+pub(crate) fn provider(ns: &str, name: &str, backend: serde_json::Value) -> Arc<InferenceProvider> {
+    let mut spec = backend;
+    spec["api"] = "OpenAI".into();
+    spec["models"] = serde_json::json!([{"name": "gpt-4o"}]);
     Arc::new(
         serde_json::from_value(serde_json::json!({
             "apiVersion": "kinference.buoyant.io/v1alpha1",
             "kind": "InferenceProvider",
             "metadata": {"name": name, "namespace": ns},
-            "spec": {
-                "backendRef": {"name": backend},
-                "api": "OpenAI",
-                "models": [{"name": "gpt-4o"}],
-            },
+            "spec": spec,
         }))
         .expect("a valid InferenceProvider"),
     )

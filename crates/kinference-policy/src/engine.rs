@@ -73,8 +73,8 @@ pub enum CandidateTarget {
     Provider {
         /// The `InferenceProvider`, for attribution.
         provider: ObjectKey,
-        /// The `GatewayBackend` the caller must resolve. kinference never reads it.
-        backend_ref: ObjectKey,
+        /// The key of the backend that the caller dials.
+        backend_key: String,
         /// `InferenceProvider.spec.path`, or `None` to dispatch on the path the
         /// client sent. Carried here so the winner doesn't need a second lookup
         /// against a possibly newer snapshot.

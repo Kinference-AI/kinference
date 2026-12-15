@@ -1,7 +1,7 @@
 use super::*;
 
-fn spec(json: serde_json::Value) -> GatewayBackendSpec {
-    serde_json::from_value(json).expect("a GatewayBackend spec")
+fn spec(json: serde_json::Value) -> InferenceProviderSpec {
+    serde_json::from_value(json).expect("a provider spec")
 }
 
 fn ok(json: serde_json::Value) -> ProviderBackend {

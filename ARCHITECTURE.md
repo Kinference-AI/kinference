@@ -55,11 +55,10 @@ any move. To follow one request step by step, read
 - `InferencePool`: the resource that names the destinations that a route
   may reach, and the policy that chooses among them. Not a pool.
 - Provider: a destination outside the cluster, which an
-  `InferenceProvider` declares. gatewayd dials it. gatewayd's router
+  `InferenceProvider` declares with its URL, TLS settings and credential
+  reference. gatewayd dials it. gatewayd's router
   learns the provider's health from the responses that gatewayd sees, and
   Kinference does not know the health.
-- `GatewayBackend`: the gateway's object that holds a provider's URL, TLS
-  settings and credential reference. Only the config stream reads it.
 - Snapshot: the resolved view of pools, worker sets, providers and
   compiled policies. The controller publishes it; the config stream and
   the admin API read it. gatewayd builds its own from the stream.
@@ -101,8 +100,8 @@ into the snapshot, candidate generation and selection, the explain trace,
 the lint, the manifest checks behind `kinfctl check` and the checks of a
 backend's URL, TLS settings and credential settings. The crate also
 holds the snapshot store that the controller fills and the router reads,
-and the `GatewayBackend` store and the Secret store that the controller
-fills and the config stream reads. Secret bytes stay out of the snapshot,
+and the Secret store that the controller fills and the config stream
+reads. Secret bytes stay out of the snapshot,
 because the admin API serves the snapshot.
 
 **Invariant.** No client, no runtime, no I/O. `resolve` is a pure function
@@ -155,9 +154,8 @@ The Kubernetes control plane. The CRD watch that feeds the snapshot, the
 worker-set reconcile that turns `InferenceWorkerSet`s into pools, the
 status writer, leader election over a Lease, and the
 EndpointSlice discovery that the fleet runs. When the `gateway` section
-is enabled, the controller also watches `GatewayBackend` objects and the
-Secrets in the namespaces under `secret_namespaces`, and fills their two
-stores.
+is enabled, the controller also watches the Secrets in the namespaces
+under `secret_namespaces`, and fills the Secret store.
 
 **Invariants.** It is the one crate that depends on `kube`. Everything that
 talks to the API server goes through `api::ApiServer`, which has a live
@@ -169,13 +167,12 @@ The config stream that gatewayd takes its config from. The snapshot of one
 gateway's resources, the difference between two snapshots, the server of
 `ConfigStream.Watch`, and the `gateway` section of the config. `translate`
 turns the section, the policy snapshot, the fleet's worker sets with their
-workers, the watched `GatewayBackend` objects and the watched Secrets into
-one snapshot for each gateway. A snapshot also holds the fleet state of the
+workers and the watched Secrets into one snapshot for each gateway. Each
+provider of the policy snapshot gives one dialable backend. A snapshot also holds the fleet state of the
 pools that the gateway's listeners name: the inference pools, their worker
 sets, the workers of those worker sets, and the settings of a pick. The
 publisher runs `translate` again on each change of the policy snapshot, of
-the set of worker sets, of a worker, of a watched `GatewayBackend` or of a
-watched Secret.
+the set of worker sets, of a worker or of a watched Secret.
 
 Each open stream also sends the cached blocks of the workers that it has
 sent. The stream registers one block sink, sends a worker's blocks as one
@@ -189,8 +186,8 @@ publisher and the snapshot hold no load.
 
 **Invariants.** Only the server crate imports this crate. `tonic` stays in
 the `server` module. `Watch` sends nothing before the publisher's first
-publish, which waits until the policy snapshot, the `GatewayBackend` watch,
-the Secret watches and the discovery of every configured pool have listed.
+publish, which waits until the policy snapshot, the Secret watches and the
+discovery of every configured pool have listed.
 
 ### `kinference`, the server crate at the top of `src`
 
@@ -332,7 +329,8 @@ that the test supplies, so no test needs a cluster. The router's tokenizer
 and service have `test_support` modules for the same reason.
 `tests/fake_vllm.py` publishes KV events for local runs, and
 `tests/e2e/smoke.sh` runs the real engine with dummy weights on a kind
-cluster and sends one request through gatewayd.
+cluster, and sends one request through gatewayd to a worker and one to a
+provider.
 
 ## Where new code goes
 

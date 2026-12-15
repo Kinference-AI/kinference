@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use crate::crd::{GatewayBackendAuth, GatewayBackendSpec, GatewayBackendTls, SecretKeyReference};
+use crate::crd::{InferenceProviderSpec, ProviderAuth, ProviderTls, SecretKeyReference};
 
 const AUTH_API_KEY: &str = "ApiKey";
 const AUTH_OAUTH2: &str = "OAuth2";
@@ -119,7 +119,7 @@ impl fmt::Display for InvalidBackend {
     }
 }
 
-pub fn validate(spec: &GatewayBackendSpec) -> Result<ProviderBackend, InvalidBackend> {
+pub fn validate(spec: &InferenceProviderSpec) -> Result<ProviderBackend, InvalidBackend> {
     let url = parse_base_url(spec.base_url.as_deref().unwrap_or_default())?;
     // The scheme decides whether gatewayd originates TLS. gatewayd would
     // ignore the settings of a cleartext URL.
@@ -173,7 +173,7 @@ fn parse_base_url(raw: &str) -> Result<BaseUrl, InvalidBackend> {
     })
 }
 
-fn backend_tls(tls: Option<&GatewayBackendTls>) -> Result<BackendTls, InvalidBackend> {
+fn backend_tls(tls: Option<&ProviderTls>) -> Result<BackendTls, InvalidBackend> {
     // gatewayd picks HTTP/2 where the provider offers it.
     let both = || vec![Alpn::H2, Alpn::Http11];
     let Some(tls) = tls else {
@@ -211,7 +211,7 @@ fn backend_tls(tls: Option<&GatewayBackendTls>) -> Result<BackendTls, InvalidBac
     })
 }
 
-fn backend_auth(auth: &GatewayBackendAuth) -> Result<BackendAuth, InvalidBackend> {
+fn backend_auth(auth: &ProviderAuth) -> Result<BackendAuth, InvalidBackend> {
     match auth.r#type.as_deref() {
         Some(AUTH_API_KEY) => {
             let api_key = auth

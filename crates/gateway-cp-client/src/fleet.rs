@@ -17,7 +17,6 @@ use kinference_fleet_state::workers::{IndexedGroup, WorkerEntry};
 use kinference_policy::PoolKey;
 use kinference_policy::compile::CompiledPolicy;
 use kinference_policy::crd::{ApiFormat, InferencePolicySpec, ModelAlias, ProviderModel};
-use kinference_policy::engine::ObjectKey;
 use kinference_policy::resolve::ResolvedProvider;
 
 use crate::error::Error;
@@ -76,16 +75,10 @@ fn destination(msg: pb::Destination) -> Result<Destination, Error> {
 }
 
 fn provider(msg: pb::ProviderDestination) -> Result<ResolvedProvider, Error> {
-    let backend = msg
+    let backend_key = msg
         .backend
         .ok_or(Error::MissingField("ProviderDestination.backend"))?
         .name;
-    let Some((namespace, name)) = backend.split_once('/') else {
-        return Err(Error::InvalidValue {
-            field: "ProviderDestination.backend",
-            value: backend,
-        });
-    };
     let api = match pb::ApiFormat::try_from(msg.api) {
         Ok(pb::ApiFormat::Openai) => ApiFormat::OpenAI,
         Ok(pb::ApiFormat::Anthropic) => ApiFormat::Anthropic,
@@ -100,10 +93,8 @@ fn provider(msg: pb::ProviderDestination) -> Result<ResolvedProvider, Error> {
         }
     };
     Ok(ResolvedProvider {
-        backend_ref: ObjectKey {
-            namespace: namespace.to_string(),
-            name: name.to_string(),
-        },
+        backend_key,
+        backend: None,
         name: msg.name,
         namespace: msg.namespace,
         uid: None,

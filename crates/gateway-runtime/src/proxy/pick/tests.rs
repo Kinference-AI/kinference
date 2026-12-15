@@ -74,13 +74,12 @@ fn a_providers_path_replaces_the_request_line() {
     assert!(dispatch_on(&mut parts, "serving/chat").is_err());
 }
 
-/// A provider's backend key joins the namespace and the name, and a key
-/// without a namespace stays bare.
+/// A provider's target is the backend key of the pick, unchanged.
 #[test]
 fn a_provider_target_names_the_backend_key() {
-    let pick = |namespace: &str| ProviderPick {
+    let pick = |key: &str| ProviderPick {
         provider: kinference_policy::engine::ObjectKey::new("infra", "vendor"),
-        backend_ref: kinference_policy::engine::ObjectKey::new(namespace, "vendor-be"),
+        backend_key: key.to_string(),
         path: None,
         upstream_model: "vendor/big".into(),
         canonical_model: "big".into(),
@@ -89,6 +88,9 @@ fn a_provider_target_names_the_backend_key() {
         Target::Backend { name } => name,
         Target::Endpoint { .. } => unreachable!("a provider is a dialable backend"),
     };
-    assert_eq!(name(provider_target(&pick("infra"))), "infra/vendor-be");
-    assert_eq!(name(provider_target(&pick(""))), "vendor-be");
+    assert_eq!(
+        name(provider_target(&pick("infra/vendor-be"))),
+        "infra/vendor-be"
+    );
+    assert_eq!(name(provider_target(&pick("vendor-be"))), "vendor-be");
 }

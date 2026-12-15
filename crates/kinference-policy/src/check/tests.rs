@@ -87,8 +87,16 @@ metadata:
   name: databricks
   namespace: default
 spec:
-  backendRef:
-    name: databricks
+  baseURL: https://dbc-8f15bc20-a291.cloud.databricks.com
+  auth:
+    type: OAuth2
+    oauth2:
+      tokenURL: https://dbc-8f15bc20-a291.cloud.databricks.com/oidc/v1/token
+      clientID: kinference
+      clientSecretRef:
+        name: databricks-oauth
+        key: client-secret
+      scopes: [all-apis]
   api: OpenAI
   path: /serving-endpoints/vllm-endpoint/invocations
   models:
@@ -266,27 +274,6 @@ spec:
 "#,
         ),
         provider(),
-        input(
-            "databricks/gateway-backend.yaml",
-            r#"apiVersion: gateway.linkerd.io/v1alpha1
-kind: GatewayBackend
-metadata:
-  name: databricks
-  namespace: default
-spec:
-  baseURL: https://dbc-8f15bc20-a291.cloud.databricks.com
-  auth:
-    type: OAuth2
-    oauth2:
-      tokenURL: https://${DATABRICKS_SUBDOMAIN}.cloud.databricks.com/oidc/v1/token
-      clientID: ${DATABRICKS_CLIENT_ID}
-      clientSecretRef:
-        name: databricks-oauth
-        key: client-secret
-      scopes: [all-apis]
-      clientAuthMethod: ClientSecretBasic
-"#,
-        ),
         policy_1(),
         input(
             "policy-2.yaml",
@@ -805,4 +792,33 @@ fn a_long_comment_block_does_not_stop_the_parse() {
     let r = check(&[input("p.yaml", &text)], &opts()).expect("parses despite the comments");
     assert_eq!(r.policies.len(), 1);
     assert!(r.ok, "{r:#?}");
+}
+
+/// A provider whose backend `resolve` would refuse is an error of its own
+/// document, with the code of the rejection and the failing field.
+#[test]
+fn a_provider_without_a_valid_backend_is_an_error() {
+    let with_base_url = |line: &str| {
+        let text = PROVIDER_DATABRICKS.replace(
+            "  baseURL: https://dbc-8f15bc20-a291.cloud.databricks.com\n",
+            line,
+        );
+        check(&[input("provider.yaml", &text), policy_1()], &opts()).expect("the inputs parse")
+    };
+    for (line, code, message) in [
+        (
+            "  baseURL: ftp://databricks.example.com\n",
+            INVALID_BACKEND,
+            "spec.baseURL is not an absolute http or https URL",
+        ),
+        ("", INCOMPLETE, "spec.baseURL is absent"),
+    ] {
+        let r = with_base_url(line);
+        assert!(!r.ok);
+        let [e] = &r.other_errors[..] else {
+            panic!("one error: {:#?}", r.other_errors);
+        };
+        assert_eq!((e.kind.as_str(), e.code), ("InferenceProvider", code));
+        assert_eq!(e.message, message);
+    }
 }

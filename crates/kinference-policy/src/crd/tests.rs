@@ -154,7 +154,7 @@ fn order_tier_parses_as_alternative_to_minimize() {
 #[test]
 fn provider_path_is_optional() {
     let with: InferenceProviderSpec = serde_json::from_value(serde_yaml_lite(
-        r#"{"backendRef":{"name":"databricks"},"api":"OpenAI",
+        r#"{"baseURL":"https://databricks.example.com","api":"OpenAI",
             "path":"/serving-endpoints/chat/completions",
             "models":[{"name":"vendor/model"}]}"#,
     ))
@@ -165,7 +165,7 @@ fn provider_path_is_optional() {
     );
 
     let without: InferenceProviderSpec = serde_json::from_value(serde_yaml_lite(
-        r#"{"backendRef":{"name":"databricks"},"api":"OpenAI",
+        r#"{"baseURL":"https://databricks.example.com","api":"OpenAI",
             "models":[{"name":"vendor/model"}]}"#,
     ))
     .unwrap();
@@ -173,10 +173,10 @@ fn provider_path_is_optional() {
 }
 
 /// Lets tests be written in the CRD's shape without a YAML dependency.
-/// A `GatewayBackend` with every field that the gateway's schema declares.
+/// An `InferenceProvider` with every field of `baseURL`, `tls` and `auth`.
 #[test]
-fn gateway_backend_parses_each_field() {
-    let spec: GatewayBackendSpec = serde_json::from_value(serde_yaml_lite(
+fn a_provider_parses_each_backend_field() {
+    let spec: InferenceProviderSpec = serde_json::from_value(serde_yaml_lite(
         r#"{"baseURL":"https://api.example.com/v1",
             "tls":{"ca":{"name":"roots"},"sni":"example.com","alpn":["h2","http/1.1"],
                    "insecureSkipVerify":true},
@@ -219,10 +219,10 @@ fn gateway_backend_parses_each_field() {
     );
 }
 
-/// A `GatewayBackend` that breaks the gateway's schema still parses.
+/// A provider whose `tls` and `auth` break the schema still parses.
 #[test]
-fn a_nonconforming_gateway_backend_parses() {
-    let spec: GatewayBackendSpec = serde_json::from_value(serde_yaml_lite(
+fn a_provider_with_nonconforming_backend_fields_parses() {
+    let spec: InferenceProviderSpec = serde_json::from_value(serde_yaml_lite(
         r#"{"tls":{"alpn":["spdy"]},
             "auth":{"type":"Kerberos","apiKey":{},"oauth2":{"clientAuthMethod":"Mutual"}}}"#,
     ))

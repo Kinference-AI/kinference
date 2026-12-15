@@ -143,7 +143,7 @@ fn no_condition_message_has_a_double_space() {
         UnresolvedReason::CrossNamespaceNotGranted,
         UnresolvedReason::AmbiguousName,
     ] {
-        collect(&rejected_provider_status(r, None).conditions);
+        collect(&rejected_provider_status(&r, None).conditions);
     }
     collect(&desired_policy_status(&rp_unreferenced(one_rule()), None).conditions);
 
@@ -208,7 +208,7 @@ fn state_tokens_compose_across_the_kinds() {
         desired_provider_status(None).state.as_deref(),
         Some("Accepted")
     );
-    let refused = rejected_provider_status(UnresolvedReason::Incomplete, None);
+    let refused = rejected_provider_status(&UnresolvedReason::Incomplete, None);
     assert_eq!(refused.state.as_deref(), Some("Incomplete"));
 }
 
@@ -244,7 +244,28 @@ fn a_resolved_provider_reports_accepted() {
         s.conditions[0].r#type, "Accepted",
         "first, like every other kind, since a printer column reads it"
     );
-    assert_eq!(pcond(&s, "ResolvedRefs").status, "True");
+    assert_eq!(pcond(&s, "ResolvedRefs").status, "Unknown");
+    assert_eq!(pcond(&s, "ResolvedRefs").reason, "Unchecked");
+}
+
+/// A provider with an invalid backend reports `Accepted=False` with the
+/// reason `InvalidBackend`, and the message names the field.
+#[test]
+fn a_provider_with_an_invalid_backend_names_the_field() {
+    use kinference_policy::backend::InvalidBackend;
+    let s = rejected_provider_status(
+        &UnresolvedReason::InvalidBackend(InvalidBackend::BaseUrl),
+        None,
+    );
+    assert_eq!(s.state.as_deref(), Some("InvalidBackend"));
+    let accepted = pcond(&s, "Accepted");
+    assert_eq!(accepted.status, "False");
+    assert_eq!(accepted.reason, "InvalidBackend");
+    assert!(
+        accepted.message.starts_with("spec.baseURL "),
+        "{}",
+        accepted.message
+    );
 }
 
 /// Neither an accepted nor a refused provider reports `Ready`.
@@ -257,14 +278,14 @@ fn a_provider_status_holds_no_ready_condition() {
         types(&desired_provider_status(None)),
         ["Accepted", "ResolvedRefs"]
     );
-    let refused = rejected_provider_status(UnresolvedReason::Incomplete, None);
+    let refused = rejected_provider_status(&UnresolvedReason::Incomplete, None);
     assert_eq!(types(&refused), ["Accepted"]);
 }
 
 /// Rejected then fixed lands on True, not on a missing condition.
 #[test]
 fn a_provider_that_recovers_flips_accepted_to_true() {
-    let broken = rejected_provider_status(UnresolvedReason::Incomplete, None);
+    let broken = rejected_provider_status(&UnresolvedReason::Incomplete, None);
     assert_eq!(pcond(&broken, "Accepted").status, "False");
     let fixed = desired_provider_status(Some(&broken));
     assert_eq!(pcond(&fixed, "Accepted").status, "True");
@@ -630,8 +651,8 @@ fn cr_meta(name: &str) -> kube::api::ObjectMeta {
 /// provider and a policy.
 fn recorded_cluster() -> (Recorded, Arc<kinference_policy::resolve::PolicyIndex>) {
     use kinference_policy::crd::{
-        BackendObjectRef, Destination, InferencePoolSpec, InferenceProviderSpec,
-        InferenceWorkerSetSpec, PolicyRef, ServiceRef,
+        Destination, InferencePoolSpec, InferenceProviderSpec, InferenceWorkerSetSpec, PolicyRef,
+        ServiceRef,
     };
     let pool = InferencePool {
         metadata: cr_meta("chat"),
@@ -671,10 +692,7 @@ fn recorded_cluster() -> (Recorded, Arc<kinference_policy::resolve::PolicyIndex>
     let provider = InferenceProvider {
         metadata: cr_meta("openai"),
         spec: InferenceProviderSpec {
-            backend_ref: Some(BackendObjectRef {
-                name: Some("openai-backend".into()),
-                ..Default::default()
-            }),
+            base_url: Some("https://api.openai.com/v1".into()),
             ..Default::default()
         },
         status: None,
@@ -1263,7 +1281,7 @@ fn an_unchanged_policy_produces_an_identical_status() {
 #[test]
 fn a_refused_provider_reports_the_reason_and_the_fix() {
     let s = rejected_provider_status(
-        kinference_policy::resolve::UnresolvedReason::UnsupportedApiFormat,
+        &kinference_policy::resolve::UnresolvedReason::UnsupportedApiFormat,
         None,
     );
     let accepted = &s.conditions[0];
@@ -1305,7 +1323,7 @@ fn every_refusal_reason_gets_its_own_message() {
     ]
     .into_iter()
     .map(|r| {
-        rejected_provider_status(r, None).conditions[0]
+        rejected_provider_status(&r, None).conditions[0]
             .message
             .clone()
     })

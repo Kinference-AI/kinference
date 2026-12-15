@@ -924,7 +924,7 @@ fn build_candidate(
     } else {
         CandidateTarget::Provider {
             provider: ObjectKey::new("default", &o.backend_name),
-            backend_ref: ObjectKey::new("default", &o.backend_name),
+            backend_key: format!("default/{}", o.backend_name),
             // Nothing is dispatched.
             path: None,
             observed_ttft_ms: o.observed_ttft_p95_ms.map(|v| v as f32),

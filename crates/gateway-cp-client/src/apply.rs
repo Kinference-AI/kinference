@@ -982,7 +982,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
         }
     }
 
-    /// The wire form the control plane sends for a `GatewayBackend`,
+    /// The wire form the control plane sends for a provider,
     /// with every optional part filled in.
     fn dialable_upsert() -> pb::Upsert {
         pb::Upsert {

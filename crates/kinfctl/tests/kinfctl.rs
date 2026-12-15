@@ -82,8 +82,7 @@ metadata:
   name: databricks
   namespace: default
 spec:
-  backendRef:
-    name: databricks
+  baseURL: https://databricks.example.com
   api: OpenAI
   path: /serving-endpoints/vllm-endpoint/invocations
   models:
@@ -486,6 +485,34 @@ fn standard_input_is_read_with_a_dash() {
         ),
         "{stdout}"
     );
+}
+
+/// A provider whose `baseURL` is invalid or absent is a finding of its own
+/// document, and the line names the field.
+#[test]
+fn a_provider_without_a_valid_base_url_exits_1_and_names_the_field() {
+    let valid = "  baseURL: https://databricks.example.com\n";
+    assert!(PROVIDER_DATABRICKS.contains(valid));
+    for (line, finding) in [
+        (
+            "  baseURL: ftp://databricks.example.com\n",
+            "InferenceProvider): InvalidBackend: spec.baseURL is not an absolute http or https URL",
+        ),
+        ("", "InferenceProvider): Incomplete: spec.baseURL is absent"),
+    ] {
+        let demo = Demo::new();
+        demo.write(
+            "databricks/provider.yaml",
+            &PROVIDER_DATABRICKS.replace(valid, line),
+        );
+        let policy = demo.path("policy-1.yaml");
+        let provider = demo.path("databricks/provider.yaml");
+
+        let out = kinfctl(&["check", &policy, &provider]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{stdout}");
+        assert!(stdout.contains(finding), "{stdout}");
+    }
 }
 
 /// The documented way to check a draft against the cluster: the live objects

@@ -27,7 +27,7 @@ fn databricks() -> Arc<InferenceProvider> {
         "apiVersion": "kinference.buoyant.io/v1alpha1", "kind": "InferenceProvider",
         "metadata": {"name": "databricks", "namespace": "default"},
         "spec": {
-            "backendRef": {"name": "databricks"},
+            "baseURL": "https://databricks.example.com",
             "api": "OpenAI",
             "models": [{"name": "databricks-qwen", "aliases": ["qwen-2.5"]}]
         }

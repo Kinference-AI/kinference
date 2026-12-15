@@ -37,7 +37,6 @@ use kinference_fleet_state::workers::WorkerEntry;
 use kinference_policy::PoolKey;
 use kinference_policy::compile::CompiledPolicy;
 use kinference_policy::crd::{ApiFormat, InferencePolicySpec, ModelAlias, ProviderModel};
-use kinference_policy::engine::ObjectKey;
 use kinference_policy::resolve::ResolvedProvider;
 use prometheus::Encoder;
 use tokio::net::{TcpListener, TcpStream};
@@ -185,7 +184,8 @@ fn provider() -> ResolvedProvider {
         namespace: NS.into(),
         uid: None,
         labels: BTreeMap::new(),
-        backend_ref: ObjectKey::new(NS, "vendor-be"),
+        backend_key: format!("{NS}/vendor-be"),
+        backend: None,
         api: ApiFormat::OpenAI,
         path: Some(PROVIDER_PATH.into()),
         models: vec![ProviderModel {

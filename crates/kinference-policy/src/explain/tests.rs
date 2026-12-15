@@ -49,7 +49,7 @@ fn provider(name: &str, model: &str, observed: Option<f32>) -> Candidate {
         labels: Default::default(),
         target: CandidateTarget::Provider {
             provider: ObjectKey::new("default", name),
-            backend_ref: ObjectKey::new("default", name),
+            backend_key: format!("default/{name}"),
             path: None,
             observed_ttft_ms: observed,
         },
