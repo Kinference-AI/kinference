@@ -62,6 +62,10 @@ what it is and where its design decisions are written down.
   of the Gateway API. Its chart under `charts/gateway-helm/` scopes
   the controller's RBAC to watched namespaces. Bears on the config
   stream and on access to Secrets.
+- NGINX Gateway Fabric, `nginx/nginx-gateway-fabric`. An NGINX-based
+  implementation of the Gateway API that serves one Gateway for each
+  class. Its `internal/` tree holds the conflict rule and the
+  conditions. Bears on how a controller accepts one object of a kind.
 - Istio, `istio/istio`. A service mesh whose control plane, istiod,
   pushes config and certificates to Envoy. `architecture/` and
   `pilot/pkg/xds/` describe the push debounce and the secret
