@@ -237,8 +237,7 @@ fn an_inference_pool_compiles_its_policy() {
     let Destination::Provider(provider) = &pool.destinations[1] else {
         panic!("the second destination is a provider");
     };
-    assert_eq!(provider.backend_ref.namespace, "edge");
-    assert_eq!(provider.backend_ref.name, "anthropic");
+    assert_eq!(provider.backend_key, "edge/anthropic");
     assert_eq!(provider.api, ApiFormat::Anthropic);
     assert_eq!(provider.models[0].context_window, Some(200_000));
 }

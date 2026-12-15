@@ -20,7 +20,6 @@ use super::crd::{
     ApiFormat, BackendType, HTTPRoute, InferencePolicy, InferencePolicySpec, InferencePool,
     InferenceProvider, InferenceWorkerSet, ModelAlias, ParentRef, ProviderModel, ReferenceGrant,
 };
-use super::engine::ObjectKey;
 use super::{ApiCall, PoolId};
 
 /// `(namespace, name)`.
@@ -193,9 +192,9 @@ pub struct ResolvedProvider {
     pub uid: Option<String>,
     /// Object labels, for `backends.selector.matchLabels`.
     pub labels: BTreeMap<String, String>,
-    /// The `GatewayBackend`, with its namespace resolved so the caller never
-    /// has to default one.
-    pub backend_ref: ObjectKey,
+    /// The key of the backend that the caller dials: `{namespace}/{name}`
+    /// of the `GatewayBackend`.
+    pub backend_key: String,
     /// `spec.api`: `OpenAI` or `Anthropic`.
     pub api: ApiFormat,
     /// `spec.path`: the path the caller dispatches on instead of the one the
@@ -979,7 +978,7 @@ fn resolve_provider(
         namespace,
         uid: prov.uid(),
         labels: prov.labels().clone().into_iter().collect(),
-        backend_ref: ObjectKey::new(backend_ns, backend_name),
+        backend_key: format!("{backend_ns}/{backend_name}"),
         api,
         // An empty path means no rewrite. Anything else passes through; the
         // schema's `^/` is the only check.

@@ -258,10 +258,8 @@ fn providers(pool: &ResolvedPool) -> impl Iterator<Item = &ResolvedProvider> {
         .filter_map(ResolvedDestination::as_provider)
 }
 
-/// The key of the backend that a pick of `p` dials: the namespace and the
-/// name of the provider's `GatewayBackend`.
 fn provider_key(p: &ResolvedProvider) -> String {
-    format!("{}/{}", p.backend_ref.namespace, p.backend_ref.name)
+    p.backend_key.clone()
 }
 
 /// The dialable backend of `p`'s `GatewayBackend`, and the secrets that the
@@ -281,8 +279,9 @@ fn insert_provider(
     if snapshot.backends.contains_key(&key) {
         return;
     }
-    let ns = &p.backend_ref.namespace;
-    let Some(object) = backends.get(ns, &p.backend_ref.name) else {
+    let Some((ns, object)) =
+        split_namespaced(&p.backend_key).and_then(|(ns, name)| Some((ns, backends.get(ns, name)?)))
+    else {
         return;
     };
     let Ok(backend) = backend::validate(&object.spec) else {

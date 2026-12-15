@@ -304,11 +304,11 @@ impl KinferenceService {
                             ..
                         } => (endpoint.clone(), format!("{predicted_ttft_ms:.1}")),
                         engine::CandidateTarget::Provider {
-                            backend_ref,
+                            backend_key,
                             observed_ttft_ms,
                             ..
                         } => (
-                            backend_ref.label(),
+                            backend_key.clone(),
                             observed_ttft_ms
                                 .map(|ms| format!("~{ms:.1}"))
                                 .unwrap_or_else(|| "unobserved".to_string()),

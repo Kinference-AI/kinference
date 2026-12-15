@@ -877,7 +877,7 @@ fn a_provider_destination_resolves_to_a_backend_reference() {
     let got = p.destinations[0].as_provider().expect("provider");
     assert_eq!(got.name, "together");
     // The namespace is defaulted, so the pick response is fully qualified.
-    assert_eq!(got.backend_ref, ObjectKey::new("infra", "together-backend"));
+    assert_eq!(got.backend_key, "infra/together-backend");
     assert_eq!(
         got.upstreams_for("bar"),
         vec![("acme-llama-70b".to_string(), Some(131072))]
@@ -1069,8 +1069,8 @@ fn a_cross_namespace_backend_ref_needs_a_grant_and_fails_closed() {
         let p = p.lookup("infra", "chat").expect("pool");
         assert!(p.unresolved.is_empty(), "{:?}", p.unresolved);
         assert_eq!(
-            p.destinations[0].as_provider().unwrap().backend_ref,
-            ObjectKey::new("vendors", "shared-backend")
+            p.destinations[0].as_provider().unwrap().backend_key,
+            "vendors/shared-backend"
         );
     }
 }
@@ -1420,7 +1420,7 @@ fn openai_and_anthropic_resolve() {
         Arc::get_mut(&mut prov).unwrap().spec.api = Some(api);
         let r = resolve_provider(&prov, &[]).expect("resolves");
         assert_eq!(r.name, "p");
-        assert_eq!(r.backend_ref, ObjectKey::new("infra", "b"));
+        assert_eq!(r.backend_key, "infra/b");
         assert_eq!(r.api, api);
     }
 }

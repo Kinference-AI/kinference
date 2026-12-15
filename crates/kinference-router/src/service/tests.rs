@@ -198,7 +198,7 @@ fn resolved_provider(
         name: name.into(),
         namespace: "default".into(),
         labels: std::collections::BTreeMap::new(),
-        backend_ref: kinference_policy::engine::ObjectKey::new("default", format!("{name}-be")),
+        backend_key: format!("default/{name}-be"),
         api: kinference_policy::crd::ApiFormat::OpenAI,
         path: None,
         models: models

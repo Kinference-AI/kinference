@@ -384,13 +384,9 @@ fn worker_target(endpoint: &str, cx: &Cx) -> Result<Target, Error> {
 /// The provider's backend, under the key that the control plane registers
 /// it with. The host checks that the route lists the key.
 fn provider_target(pick: &ProviderPick) -> Target {
-    let key = &pick.backend_ref;
-    let name = if key.namespace.is_empty() {
-        key.name.clone()
-    } else {
-        format!("{}/{}", key.namespace, key.name)
-    };
-    Target::Backend { name }
+    Target::Backend {
+        name: pick.backend_key.clone(),
+    }
 }
 
 /// Replace the path and the query of the request with `path`. An empty

@@ -553,7 +553,7 @@ impl KinferenceService {
                 }
                 tracing::debug!(
                     provider = %pick.provider.label(),
-                    backend = %pick.backend_ref.label(),
+                    backend = %pick.backend_key,
                     to_model = %pick.upstream_model,
                     "routing to a provider"
                 );
