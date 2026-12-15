@@ -16,7 +16,6 @@ use crate::{metrics, version};
 use kinference_configstream::server::{self as configstream, PublisherHandles, ServerState};
 use kinference_controller::{self as controller, ControllerHandles};
 use kinference_fleet::Fleet;
-use kinference_policy::gateway_backends::GatewayBackendStore;
 use kinference_policy::secrets::SecretStore;
 use kinference_policy::store::PolicyStore;
 
@@ -61,7 +60,6 @@ pub async fn run() -> Result<()> {
     // for.
     let policy_store = cfg.policy.enabled.then(PolicyStore::new);
     let secrets = cfg.gateway.enabled.then(SecretStore::new);
-    let gateway_backends = cfg.gateway.enabled.then(GatewayBackendStore::new);
 
     let kubernetes =
         controller::discovery::factory(cfg.kubernetes.enabled, !cfg.worker_sets.is_empty())
@@ -82,7 +80,6 @@ pub async fn run() -> Result<()> {
             scrape: handles.scrape.clone(),
             store: policy_store.clone(),
             secrets: secrets.clone(),
-            gateway_backends: gateway_backends.clone(),
         },
         &registry,
         cancel.clone(),

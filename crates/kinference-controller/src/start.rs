@@ -7,7 +7,6 @@ use kinference_fleet::pool::PoolManager;
 use kinference_fleet_state::pool::PoolRegistry;
 use kinference_fleet_state::profile::ProfileConfig;
 use kinference_fleet_state::samples::MetricsRegistry;
-use kinference_policy::gateway_backends::GatewayBackendStore;
 use kinference_policy::secrets::{SecretIndex, SecretStore};
 use kinference_policy::store::PolicyStore;
 use tokio::sync::watch;
@@ -19,7 +18,6 @@ use super::api::KubeApi;
 use super::leader::{self, LeaderElectionConfig};
 use super::metrics::ControllerMetrics;
 use super::policy::PolicyConfig;
-use super::policy::gateway_backends::GatewayBackendWatcher;
 use super::policy::secrets::SecretWatcher;
 use super::policy::status::{StatusHandles, StatusWriter};
 use super::policy::store::PolicyWatcher;
@@ -47,8 +45,6 @@ pub struct ControllerHandles {
     pub store: Option<Arc<PolicyStore>>,
     /// `None` when the config stream is off: no Secret watch.
     pub secrets: Option<Arc<SecretStore>>,
-    /// `None` when the config stream is off: no `GatewayBackend` watch.
-    pub gateway_backends: Option<Arc<GatewayBackendStore>>,
 }
 
 /// The running control plane. `cancel` stops it; `shutdown` then waits for
@@ -79,9 +75,8 @@ impl Controller {
 
 /// Connect to the API server when `kubernetes.enabled` or policy is on, then
 /// start what runs: the worker-set watch or the reap sweep, with a Secret
-/// store the Secret watch, with a `GatewayBackend` store the `GatewayBackend`
-/// watch, and with policy on the CRD watch, the elector and the status
-/// writer. Registers the controller's metric families in
+/// store the Secret watch, and with policy on the CRD watch, the elector and
+/// the status writer. Registers the controller's metric families in
 /// `registry`.
 pub async fn start(
     cfg: ControllerConfig,
@@ -95,7 +90,6 @@ pub async fn start(
         scrape,
         store,
         secrets,
-        gateway_backends,
     } = handles;
     let prom = Arc::new(ControllerMetrics::new(registry));
     let api = if cfg.kubernetes.enabled || store.is_some() {
@@ -145,12 +139,6 @@ pub async fn start(
             let cancel = cancel.clone();
             tokio::spawn(async move { watcher.run(cancel).await });
         }
-    }
-
-    if let (Some(backends), Some(api)) = (gateway_backends, api.clone()) {
-        let watcher = GatewayBackendWatcher::new(api, cfg.policy.namespace.clone(), backends);
-        let cancel = cancel.clone();
-        tokio::spawn(async move { watcher.run(cancel).await });
     }
 
     // Optional CRD-driven routing policy, sharing the snapshot cell the pick

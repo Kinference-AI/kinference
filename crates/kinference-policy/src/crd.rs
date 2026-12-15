@@ -915,37 +915,11 @@ pub struct InferencePolicyStatus {
 }
 
 // ---------------------------------------------------------------------------
-// GatewayBackend (gateway.linkerd.io)
+// The backend fields of an InferenceProvider
 // ---------------------------------------------------------------------------
-
-/// A destination outside the cluster: the URL, the TLS settings and the
-/// credential. The config stream reads it to send a provider as a dialable
-/// backend.
-///
-/// The schema ships with the gateway. Enums are strings here and every
-/// field is optional, so one nonconforming object can't fail the list.
-/// `status` is the gateway's and is not read.
-#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[kube(
-    group = "gateway.linkerd.io",
-    version = "v1alpha1",
-    kind = "GatewayBackend",
-    plural = "gatewaybackends",
-    namespaced
-)]
-#[serde(rename_all = "camelCase")]
-pub struct GatewayBackendSpec {
-    /// Absolute `http` or `https` URL. The scheme decides TLS and the
-    /// default port, and a path is prepended to the request path.
-    #[serde(default, rename = "baseURL", skip_serializing_if = "Option::is_none")]
-    pub base_url: Option<String>,
-    /// Settings for the TLS that an `https` URL implies.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tls: Option<ProviderTls>,
-    /// Absent sends no credential.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auth: Option<ProviderAuth>,
-}
+//
+// Enums are strings here and every field is optional, so one nonconforming
+// object can't fail the list. `backend::validate` checks the values.
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

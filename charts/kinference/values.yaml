@@ -167,7 +167,7 @@ config:
     enabled: false
     # The namespaces whose Secrets kinference watches. The chart renders
     # one Role per namespace, so each namespace must exist. List the
-    # namespace of each provider's GatewayBackend.
+    # namespace of each provider that names a Secret.
     secret_namespaces: []
     # One entry per gatewayd, as `- name: <namespace>/<name>`, with its
     # `listeners`: `name`, `port`, optional `hostname`, and `pool` as

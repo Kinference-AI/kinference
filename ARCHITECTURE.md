@@ -55,11 +55,10 @@ any move. To follow one request step by step, read
 - `InferencePool`: the resource that names the destinations that a route
   may reach, and the policy that chooses among them. Not a pool.
 - Provider: a destination outside the cluster, which an
-  `InferenceProvider` declares. gatewayd dials it. gatewayd's router
+  `InferenceProvider` declares with its URL, TLS settings and credential
+  reference. gatewayd dials it. gatewayd's router
   learns the provider's health from the responses that gatewayd sees, and
   Kinference does not know the health.
-- `GatewayBackend`: the gateway's object that holds a provider's URL, TLS
-  settings and credential reference. Only the config stream reads it.
 - Snapshot: the resolved view of pools, worker sets, providers and
   compiled policies. The controller publishes it; the config stream and
   the admin API read it. gatewayd builds its own from the stream.
@@ -101,8 +100,8 @@ into the snapshot, candidate generation and selection, the explain trace,
 the lint, the manifest checks behind `kinfctl check` and the checks of a
 backend's URL, TLS settings and credential settings. The crate also
 holds the snapshot store that the controller fills and the router reads,
-and the `GatewayBackend` store and the Secret store that the controller
-fills and the config stream reads. Secret bytes stay out of the snapshot,
+and the Secret store that the controller fills and the config stream
+reads. Secret bytes stay out of the snapshot,
 because the admin API serves the snapshot.
 
 **Invariant.** No client, no runtime, no I/O. `resolve` is a pure function
@@ -155,9 +154,8 @@ The Kubernetes control plane. The CRD watch that feeds the snapshot, the
 worker-set reconcile that turns `InferenceWorkerSet`s into pools, the
 status writer, leader election over a Lease, and the
 EndpointSlice discovery that the fleet runs. When the `gateway` section
-is enabled, the controller also watches `GatewayBackend` objects and the
-Secrets in the namespaces under `secret_namespaces`, and fills their two
-stores.
+is enabled, the controller also watches the Secrets in the namespaces
+under `secret_namespaces`, and fills the Secret store.
 
 **Invariants.** It is the one crate that depends on `kube`. Everything that
 talks to the API server goes through `api::ApiServer`, which has a live

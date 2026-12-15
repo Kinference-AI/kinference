@@ -977,8 +977,6 @@ pub const POLICY_KIND: &str = "InferencePolicy";
 pub fn provider_backend_key(namespace: &str, name: &str) -> String {
     format!("provider/{namespace}/{name}")
 }
-pub const GATEWAY_BACKEND_GROUP: &str = "gateway.linkerd.io";
-pub const GATEWAY_BACKEND_KIND: &str = "GatewayBackend";
 
 /// Whether a `ReferenceGrant` in `target_ns` permits `from_kind` objects in
 /// `from_ns` to reference `(group, kind, name)` there.

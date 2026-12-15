@@ -33,8 +33,6 @@
 //! - `compile`: `InferencePolicy` to `CompiledPolicy`, collecting warnings.
 //! - `engine`: candidate generation, exclusion, selection.
 //! - `explain`: a rendered trace of what `engine` decided and why.
-//! - `gateway_backends`: the `GatewayBackend` objects that the config stream
-//!   reads, and their store.
 //! - `resolve`: the CRDs to the resolved snapshot, as a pure function.
 //! - `secrets`: the Secrets that the config stream reads, and their store.
 //! - `store`: the holder of the resolved snapshot the controller publishes.
@@ -51,7 +49,6 @@ pub mod compile;
 pub mod crd;
 pub mod engine;
 pub mod explain;
-pub mod gateway_backends;
 pub mod lint;
 pub mod predicate;
 pub mod provider_health;
