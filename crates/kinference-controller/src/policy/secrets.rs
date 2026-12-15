@@ -1,5 +1,5 @@
 //! The Secret watch, which fills the [`SecretStore`] that the config stream
-//! reads.
+//! and the status writer read.
 //!
 //! One reflector for each watched namespace. As in [`super::store`], watch
 //! events are bare wakeups and the index is built again from the stores on

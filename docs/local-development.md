@@ -50,8 +50,12 @@ The recipe applies the manifests in
   are real. The CPU backend uses 128-token blocks.
 - `workerset.yaml`: the `dummy` InferenceWorkerSet. It points at the
   `dummy-vllm` Service and declares the alias `dummy`.
-- `pool.yaml`: the `smoke` InferencePool, with that worker set as its one
-  destination.
+- `pool.yaml`: the `smoke` InferencePool, with that worker set and the
+  providers as its destinations.
+- `provider.yaml`: three InferenceProviders. `vllm` and `keyed` have the
+  `dummy-vllm` Service as their `baseURL`, and `keyed` names an API key
+  in the Secret `smoke-provider-key`. `bad` has a `baseURL` that
+  Kinference rejects.
 
 The script then waits for the worker, port-forwards Kinference and the
 worker, checks that `/readyz` reports a ready endpoint, sends one long
@@ -61,7 +65,10 @@ worker set is `Accepted`. The script then sends one chat completion to
 gatewayd's listener. gatewayd makes the pick in its own process, so the
 script checks that
 `kinference_picks_total{api="chat_completions",outcome="ok"}` on
-gatewayd's `/metrics` rose by one. The script also checks that
+gatewayd's `/metrics` rose by one. The script checks that the provider
+`keyed` shows `ResolvedRefs=False` while its Secret is missing. The
+script then creates the Secret, waits for `ResolvedRefs=True`, and sends
+a request for the alias of `keyed`. The script also checks that
 Kinference's `/metrics` serves no `kinference_picks_total`, and that the
 Service of Kinference lists only the `admin` and `gateway` ports. Every
 wait is bounded; when a step fails, the script says which step timed out.

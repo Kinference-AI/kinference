@@ -11,6 +11,22 @@ spec:
   models:
     - {name: HuggingFaceTB/SmolLM2-135M-Instruct, aliases: [smoke-provider]}
 ---
+# The dummy vLLM with a credential. smoke.sh creates the Secret.
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferenceProvider
+metadata:
+  name: keyed
+  namespace: default
+spec:
+  baseURL: http://dummy-vllm.default.svc.cluster.local:8000
+  api: OpenAI
+  auth:
+    type: ApiKey
+    apiKey:
+      secretRef: {name: smoke-provider-key, key: token}
+  models:
+    - {name: HuggingFaceTB/SmolLM2-135M-Instruct, aliases: [smoke-keyed]}
+---
 # The schema admits this baseURL, and Kinference rejects it.
 apiVersion: kinference.buoyant.io/v1alpha1
 kind: InferenceProvider

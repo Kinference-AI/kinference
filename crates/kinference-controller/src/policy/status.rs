@@ -9,14 +9,15 @@
 //! - `lastTransitionTime` is reused while `(type, status, reason)` is unchanged,
 //!   so a rewrite doesn't look like a transition.
 //!
-//! Status computation is pure over `(snapshot, PoolFacts)`; only the patching
-//! is async.
+//! Status computation is pure over the snapshot, the `PoolFacts` and the
+//! Secret index; only the patching is async.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error as StdError;
 use std::sync::{Arc, Mutex};
 
 use kinference_policy::PoolId;
+use kinference_policy::backend::SecretRef;
 use kinference_policy::crd::{
     Condition, ContextWindow, EndpointCounts, InferencePolicy, InferencePolicyStatus,
     InferencePool, InferencePoolStatus, InferenceProvider, InferenceProviderStatus,
@@ -24,8 +25,10 @@ use kinference_policy::crd::{
     UnresolvedDestination, WorkerSetModelStatus,
 };
 use kinference_policy::resolve::{
-    DanglingPolicy, ResolvedPolicy, ResolvedPool, ResolvedWorkerSet, UnresolvedReason,
+    DanglingPolicy, ResolvedPolicy, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
+    UnresolvedReason,
 };
+use kinference_policy::secrets::{SecretIndex, SecretStore, TLS_CERT_KEY};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -435,10 +438,57 @@ pub fn rejected_worker_set_status(
     }
 }
 
+/// What the status writer knows about the watched Secrets.
+#[derive(Debug, Clone, Copy)]
+pub enum SecretsView<'a> {
+    /// The `gateway` section is disabled, so Kinference watches no Secret.
+    Disabled,
+    /// Some namespace of `gateway.secret_namespaces` has not listed.
+    NotListed,
+    Listed {
+        index: &'a SecretIndex,
+        /// The namespaces of `gateway.secret_namespaces`.
+        namespaces: &'a [String],
+    },
+}
+
+/// Why the config stream sends no secret for `r`, or `None` when it sends
+/// one. Never holds a value of the Secret.
+fn unresolved_ref(
+    namespace: &str,
+    r: SecretRef<'_>,
+    index: &SecretIndex,
+    namespaces: &[String],
+) -> Option<String> {
+    let at = format!("spec.{} names the Secret `{}`", r.field, r.name);
+    if !namespaces.iter().any(|listed| listed == namespace) {
+        return Some(format!(
+            "{at}, and gateway.secret_namespaces does not list the namespace `{namespace}`"
+        ));
+    }
+    let Some(data) = index.get(namespace, r.name) else {
+        return Some(format!("{at}, which does not exist"));
+    };
+    match r.key {
+        Some(key) if data.get(key).is_none() => {
+            Some(format!("{at}, which has no data key `{key}`"))
+        }
+        None if data.certificate().is_none() => Some(format!(
+            "{at}, which has no usable certificate chain in `{TLS_CERT_KEY}`"
+        )),
+        _ => None,
+    }
+}
+
 /// Desired `InferenceProvider` status for a provider that resolved into a
 /// pool destination. The status holds no health: gatewayd dials the vendor,
 /// and Kinference sees none of the responses.
+///
+/// A Secret that `secrets` lacks leaves `Accepted=True`: the provider stays
+/// in its pools, and gatewayd fails the dial until the Secret arrives.
 pub fn desired_provider_status(
+    provider: &ResolvedProvider,
+    secrets: &SecretsView<'_>,
     previous: Option<&InferenceProviderStatus>,
 ) -> InferenceProviderStatus {
     let prev = previous.map(|s| s.conditions.as_slice());
@@ -452,17 +502,55 @@ pub fn desired_provider_status(
         None,
         find(prev, "Accepted"),
     );
-    // The status writer reads no Secret.
-    let refs = condition_with_status(
-        "ResolvedRefs",
-        "Unknown",
-        "Unchecked",
-        "the Secret references of tls and auth are not checked",
-        None,
-        find(prev, "ResolvedRefs"),
-    );
+    let prev_refs = find(prev, "ResolvedRefs");
+    let refs = match *secrets {
+        SecretsView::Disabled => condition_with_status(
+            "ResolvedRefs",
+            "Unknown",
+            "Unchecked",
+            "the gateway section is disabled, so kinference reads no Secret",
+            None,
+            prev_refs,
+        ),
+        SecretsView::NotListed => condition_with_status(
+            "ResolvedRefs",
+            "Unknown",
+            "Pending",
+            "the Secrets of gateway.secret_namespaces have not listed",
+            None,
+            prev_refs,
+        ),
+        SecretsView::Listed { index, namespaces } => {
+            let Some(backend) = &provider.backend else {
+                unreachable!("resolve gives every provider a backend");
+            };
+            let unresolved: Vec<String> = backend
+                .secret_refs()
+                .filter_map(|r| unresolved_ref(&provider.namespace, r, index, namespaces))
+                .collect();
+            if unresolved.is_empty() {
+                condition(
+                    "ResolvedRefs",
+                    true,
+                    "ResolvedRefs",
+                    "every Secret reference of tls and auth resolved",
+                    None,
+                    prev_refs,
+                )
+            } else {
+                condition(
+                    "ResolvedRefs",
+                    false,
+                    "InvalidRef",
+                    &unresolved.join("; "),
+                    None,
+                    prev_refs,
+                )
+            }
+        }
+    };
     InferenceProviderStatus {
-        state: state("Accepted", &[]),
+        state: state("Accepted", &[(refs.status == "False", "InvalidRef")]),
         // `Accepted` first, as in every other kind.
         conditions: vec![accepted, refs],
     }
@@ -779,6 +867,10 @@ pub struct StatusHandles {
     /// disabled.
     pub leader: watch::Receiver<bool>,
     pub prom: Arc<crate::metrics::ControllerMetrics>,
+    /// `None` when the `gateway` section is disabled.
+    pub secrets: Option<Arc<SecretStore>>,
+    /// The namespaces of `gateway.secret_namespaces`.
+    pub secret_namespaces: Vec<String>,
 }
 
 /// Patches status onto the CRDs, on a tick, only when something changed.
@@ -788,6 +880,8 @@ pub struct StatusWriter<A: ApiServer> {
     pools: Arc<kinference_fleet_state::pool::PoolRegistry>,
     rejections: Arc<super::worker_sets::RejectionStore>,
     metrics: Arc<MetricsRegistry>,
+    secrets: Option<Arc<SecretStore>>,
+    secret_namespaces: Vec<String>,
     /// Last status we wrote, per [`cache_key`]. Both the loop-breaker and the
     /// source of stable `lastTransitionTime`s.
     last: Mutex<HashMap<CacheKey, serde_json::Value>>,
@@ -810,6 +904,8 @@ impl<A: ApiServer> StatusWriter<A> {
             metrics,
             leader,
             prom,
+            secrets,
+            secret_namespaces,
         } = handles;
         // Seed the gauge so a follower reports 0 before its first transition.
         prom.set_leader(*leader.borrow());
@@ -819,6 +915,8 @@ impl<A: ApiServer> StatusWriter<A> {
             pools,
             rejections,
             metrics,
+            secrets,
+            secret_namespaces,
             leader,
             prom,
             last: Mutex::new(HashMap::new()),
@@ -912,6 +1010,15 @@ impl<A: ApiServer> StatusWriter<A> {
         // One snapshot for the whole reconcile, so every CR describes the same
         // fleet.
         let facts = gather_facts(self.pools.snapshot().as_slice(), &self.metrics);
+        let secret_index = self.secrets.as_ref().map(|s| s.snapshot());
+        let secrets = match &secret_index {
+            None => SecretsView::Disabled,
+            Some(index) if !index.listed() => SecretsView::NotListed,
+            Some(index) => SecretsView::Listed {
+                index,
+                namespaces: &self.secret_namespaces,
+            },
+        };
 
         for resolved in snapshot.pools() {
             // --- pool -----------------------------------------------------
@@ -939,7 +1046,7 @@ impl<A: ApiServer> StatusWriter<A> {
                     &prov.name,
                     prov.uid.as_deref(),
                 );
-                let desired = desired_provider_status(prev.as_ref());
+                let desired = desired_provider_status(prov, &secrets, prev.as_ref());
                 self.patch::<InferenceProvider>(
                     "InferenceProvider",
                     &prov.namespace,

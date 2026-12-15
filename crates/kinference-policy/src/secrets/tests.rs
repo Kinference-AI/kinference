@@ -66,3 +66,38 @@ fn publish_wakes_a_subscriber() {
     assert!(changed.has_changed().unwrap());
     assert!(store.snapshot().listed());
 }
+
+fn data(entries: &[(&str, &[u8])]) -> SecretData {
+    entries.iter().map(|(k, v)| (*k, *v)).collect()
+}
+
+#[test]
+fn certificate_gives_the_chain_and_the_key() {
+    let secret = data(&[("tls.crt", b"chain"), ("tls.key", b"key"), ("other", b"x")]);
+    assert_eq!(
+        secret.certificate(),
+        Some((b"chain".as_slice(), b"key".as_slice()))
+    );
+}
+
+#[test]
+fn certificate_gives_an_empty_key_for_an_absent_key() {
+    let secret = data(&[("tls.crt", b"chain")]);
+    assert_eq!(
+        secret.certificate(),
+        Some((b"chain".as_slice(), b"".as_slice()))
+    );
+}
+
+#[test]
+fn certificate_is_none_without_a_usable_chain_or_with_an_unusable_key() {
+    for secret in [
+        data(&[]),
+        data(&[("tls.key", b"key")]),
+        data(&[("tls.crt", b"")]),
+        data(&[("tls.crt", b"\xff")]),
+        data(&[("tls.crt", b"chain"), ("tls.key", b"\xff")]),
+    ] {
+        assert_eq!(secret.certificate(), None, "{secret:?}");
+    }
+}

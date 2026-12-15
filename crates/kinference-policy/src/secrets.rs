@@ -1,4 +1,5 @@
-//! The Secrets that the config stream reads, and the store that holds them.
+//! The Secrets that the config stream and the status writer read, and the
+//! store that holds them.
 //!
 //! Secret bytes stay out of [`PolicyIndex`](crate::resolve::PolicyIndex),
 //! which the admin API serves. Nothing here prints a value.
@@ -17,9 +18,25 @@ use crate::resolve::ObjKey;
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretData(BTreeMap<String, Vec<u8>>);
 
+/// The data keys of a `kubernetes.io/tls` Secret.
+pub const TLS_CERT_KEY: &str = "tls.crt";
+pub const TLS_KEY_KEY: &str = "tls.key";
+
 impl SecretData {
     pub fn get(&self, key: &str) -> Option<&[u8]> {
         self.0.get(key).map(Vec::as_slice)
+    }
+
+    /// The chain and the key of a certificate Secret. An absent `tls.key`
+    /// gives an empty key. `None` without a non-empty UTF-8 `tls.crt`, and
+    /// for a `tls.key` that is not UTF-8: gatewayd rejects the whole update
+    /// that holds such a secret.
+    pub fn certificate(&self) -> Option<(&[u8], &[u8])> {
+        let cert = self.get(TLS_CERT_KEY).filter(|cert| !cert.is_empty())?;
+        let key = self.get(TLS_KEY_KEY).unwrap_or_default();
+        std::str::from_utf8(cert).ok()?;
+        std::str::from_utf8(key).ok()?;
+        Some((cert, key))
     }
 }
 
@@ -88,8 +105,8 @@ impl SecretIndex {
     }
 }
 
-/// The published index: the controller writes it, the config stream reads
-/// it. A poisoned lock is recovered, since a publish is one pointer swap.
+/// The published index: the Secret watch writes it, and the config stream
+/// and the status writer read it. A poisoned lock is recovered, since a publish is one pointer swap.
 pub struct SecretStore {
     current: RwLock<Arc<SecretIndex>>,
     /// Bumped on every publish.

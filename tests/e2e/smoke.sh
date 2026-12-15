@@ -19,6 +19,9 @@ poll() { # poll <seconds> <description> <command...>
   echo "✓ $what"
 }
 
+# A Secret from an earlier run would hide the missing reference.
+$K delete secret smoke-provider-key --ignore-not-found
+
 # `rollout status` tracks the current generation, unlike `wait`.
 $K rollout status deployment/dummy-vllm --timeout=420s
 
@@ -103,14 +106,15 @@ echo "✓ gatewayd's kinference_picks_total rose by one"
 
 # No worker set serves `smoke-provider`, so the policy sends the request to
 # the provider `vllm`, and gatewayd dials the provider's baseURL.
-via_provider() {
+via_provider() { # via_provider <alias>
   curl -sf localhost:18080/v1/chat/completions \
     -H 'Content-Type: application/json' \
-    -d '{"model":"smoke-provider","max_tokens":8,
-         "messages":[{"role":"user","content":"hi"}]}' \
+    -d "{\"model\":\"$1\",\"max_tokens\":8,
+         \"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" \
     | grep -q '"choices"'
 }
-poll 60 "chat completion served by the provider through gatewayd" via_provider
+poll 60 "chat completion served by the provider through gatewayd" \
+  via_provider smoke-provider
 
 # The status writer runs every 10 seconds.
 provider_condition_is() { # provider_condition_is <name> <type> <field> <value>
@@ -119,8 +123,32 @@ provider_condition_is() { # provider_condition_is <name> <type> <field> <value>
     -o jsonpath="{.status.conditions[?(@.type==\"$2\")].$3}")
   [[ "$got" == "$4" ]]
 }
-poll 60 "provider vllm has ResolvedRefs=Unknown" \
-  provider_condition_is vllm ResolvedRefs status Unknown
+poll 60 "provider vllm has ResolvedRefs=True" \
+  provider_condition_is vllm ResolvedRefs status True
+
+# The provider `keyed` names a Secret that does not exist yet.
+keyed_message_names_the_secret() {
+  $K get inferenceproviders.kinference.buoyant.io keyed \
+    -o jsonpath='{.status.conditions[?(@.type=="ResolvedRefs")].message}' \
+    | grep -q smoke-provider-key
+}
+poll 60 "provider keyed has ResolvedRefs=False" \
+  provider_condition_is keyed ResolvedRefs status False
+poll 10 "provider keyed has the reason InvalidRef" \
+  provider_condition_is keyed ResolvedRefs reason InvalidRef
+poll 10 "provider keyed names the Secret in its status" keyed_message_names_the_secret
+poll 10 "provider keyed has Accepted=True" \
+  provider_condition_is keyed Accepted status True
+if via_provider smoke-keyed; then
+  echo "✗ the provider keyed served a request without its Secret" >&2; exit 1
+fi
+echo "✓ the provider keyed serves no request without its Secret"
+# The dummy vLLM checks no credential.
+$K create secret generic smoke-provider-key --from-literal=token=smoke
+poll 60 "provider keyed has ResolvedRefs=True" \
+  provider_condition_is keyed ResolvedRefs status True
+poll 60 "chat completion served by the provider keyed" via_provider smoke-keyed
+
 poll 60 "provider bad has Accepted=False" \
   provider_condition_is bad Accepted status False
 poll 10 "provider bad has the reason InvalidBackend" \
