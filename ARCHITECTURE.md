@@ -101,7 +101,8 @@ the lint, the manifest checks behind `kinfctl check` and the checks of a
 backend's URL, TLS settings and credential settings. The crate also
 holds the snapshot store that the controller fills and the router reads,
 and the Secret store that the controller fills and the config stream
-reads. Secret bytes stay out of the snapshot,
+reads. The status writer reads the Secret store too, to check each
+Secret reference of a provider. Secret bytes stay out of the snapshot,
 because the admin API serves the snapshot.
 
 **Invariant.** No client, no runtime, no I/O. `resolve` is a pure function
@@ -155,7 +156,9 @@ worker-set reconcile that turns `InferenceWorkerSet`s into pools, the
 status writer, leader election over a Lease, and the
 EndpointSlice discovery that the fleet runs. When the `gateway` section
 is enabled, the controller also watches the Secrets in the namespaces
-under `secret_namespaces`, and fills the Secret store.
+under `secret_namespaces`, and fills the Secret store. The status writer
+then reports in a provider's status whether the Secret store holds each
+Secret that the provider names.
 
 **Invariants.** It is the one crate that depends on `kube`. Everything that
 talks to the API server goes through `api::ApiServer`, which has a live

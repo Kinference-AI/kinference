@@ -3,6 +3,7 @@ use crate::api::recorded::{Key, Recorded, Write, key};
 use kinference_policy::compile::CompiledPolicy;
 use kinference_policy::crd::{InferencePolicySpec, ModelAlias, ParentRef};
 use kinference_policy::resolve::{Unresolved, UnresolvedReason};
+use kinference_policy::secrets::{SecretIndex, SecretStore};
 
 fn dest(name: &str, aliases: &[(&str, &str)]) -> ResolvedWorkerSet {
     ResolvedWorkerSet {
@@ -136,7 +137,18 @@ fn no_condition_message_has_a_double_space() {
         )
         .conditions,
     );
-    collect(&desired_provider_status(None).conditions);
+    collect(
+        &desired_provider_status(
+            &provider(serde_json::json!({})),
+            &SecretsView::Disabled,
+            None,
+        )
+        .conditions,
+    );
+    collect(
+        &desired_provider_status(&keyed(), &listed(&SecretIndex::listed_empty(), &[]), None)
+            .conditions,
+    );
     for r in [
         UnresolvedReason::UnsupportedApiFormat,
         UnresolvedReason::Incomplete,
@@ -203,10 +215,20 @@ fn state_tokens_compose_across_the_kinds() {
         Some("Accepted,UnresolvedDestinations,PolicyRefWrongKind")
     );
 
-    // Provider: the verdict alone, with no health qualifier.
+    // Provider: the verdict, with a qualifier for a Secret that is missing
+    // and none for health.
     assert_eq!(
-        desired_provider_status(None).state.as_deref(),
+        desired_provider_status(&keyed(), &SecretsView::Disabled, None)
+            .state
+            .as_deref(),
         Some("Accepted")
+    );
+    let prod = ["prod".to_string()];
+    assert_eq!(
+        desired_provider_status(&keyed(), &listed(&SecretIndex::listed_empty(), &prod), None)
+            .state
+            .as_deref(),
+        Some("Accepted,InvalidRef")
     );
     let refused = rejected_provider_status(&UnresolvedReason::Incomplete, None);
     assert_eq!(refused.state.as_deref(), Some("Incomplete"));
@@ -227,7 +249,9 @@ fn state_always_carries_at_least_one_token() {
         )
         .state
         .clone(),
-        desired_provider_status(None).state.clone(),
+        desired_provider_status(&keyed(), &SecretsView::Disabled, None)
+            .state
+            .clone(),
     ] {
         let st = st.expect("state is always written");
         assert!(!st.is_empty(), "and never the empty string");
@@ -237,15 +261,186 @@ fn state_always_carries_at_least_one_token() {
 /// A resolved provider carries `Accepted=True`.
 #[test]
 fn a_resolved_provider_reports_accepted() {
-    let s = desired_provider_status(None);
+    let s = desired_provider_status(&keyed(), &SecretsView::Disabled, None);
     assert_eq!(pcond(&s, "Accepted").status, "True");
     assert_eq!(pcond(&s, "Accepted").reason, "Accepted");
     assert_eq!(
         s.conditions[0].r#type, "Accepted",
         "first, like every other kind, since a printer column reads it"
     );
-    assert_eq!(pcond(&s, "ResolvedRefs").status, "Unknown");
-    assert_eq!(pcond(&s, "ResolvedRefs").reason, "Unchecked");
+}
+
+/// A provider in the namespace `prod` with the spec fields of `backend`.
+fn provider(backend: serde_json::Value) -> ResolvedProvider {
+    let mut spec = backend;
+    if spec.get("baseURL").is_none() {
+        spec["baseURL"] = "https://api.example.com".into();
+    }
+    let spec = serde_json::from_value(spec).expect("a provider spec");
+    let backend = kinference_policy::backend::validate(&spec).expect("a backend");
+    ResolvedProvider {
+        name: "openai".into(),
+        namespace: "prod".into(),
+        uid: None,
+        labels: BTreeMap::new(),
+        backend_key: "provider/prod/openai".into(),
+        backend: Some(Box::new(backend)),
+        api: Default::default(),
+        path: None,
+        models: Vec::new(),
+    }
+}
+
+/// A provider that names the CA `roots` and the data key `token` of the
+/// Secret `openai-key`.
+fn keyed() -> ResolvedProvider {
+    provider(serde_json::json!({
+        "tls": {"ca": {"name": "roots"}},
+        "auth": {"type": "ApiKey", "apiKey": {"secretRef": {"name": "openai-key", "key": "token"}}},
+    }))
+}
+
+fn k8s_secret(
+    ns: &str,
+    name: &str,
+    data: &[(&str, &[u8])],
+) -> Arc<k8s_openapi::api::core::v1::Secret> {
+    Arc::new(k8s_openapi::api::core::v1::Secret {
+        metadata: kube::api::ObjectMeta {
+            namespace: Some(ns.into()),
+            name: Some(name.into()),
+            ..Default::default()
+        },
+        data: Some(
+            data.iter()
+                .map(|(k, v)| ((*k).to_string(), k8s_openapi::ByteString(v.to_vec())))
+                .collect(),
+        ),
+        ..Default::default()
+    })
+}
+
+/// The index of `prod` with the two Secrets that [`keyed`] names.
+fn both_secrets() -> SecretIndex {
+    SecretIndex::build(&[
+        k8s_secret("prod", "roots", &[("tls.crt", b"chain")]),
+        k8s_secret("prod", "openai-key", &[("token", b"sk-1")]),
+    ])
+}
+
+fn listed<'a>(index: &'a SecretIndex, namespaces: &'a [String]) -> SecretsView<'a> {
+    SecretsView::Listed { index, namespaces }
+}
+
+/// The `ResolvedRefs` condition of [`keyed`] over `index`, with `prod`
+/// listed.
+fn keyed_refs(index: &SecretIndex) -> Condition {
+    let prod = ["prod".to_string()];
+    let s = desired_provider_status(&keyed(), &listed(index, &prod), None);
+    assert_eq!(pcond(&s, "Accepted").status, "True");
+    pcond(&s, "ResolvedRefs").clone()
+}
+
+#[test]
+fn a_provider_whose_secrets_are_all_present_reports_resolved_refs() {
+    let refs = keyed_refs(&both_secrets());
+    assert_eq!(
+        (refs.status.as_str(), refs.reason.as_str()),
+        ("True", "ResolvedRefs")
+    );
+}
+
+#[test]
+fn a_provider_without_a_secret_reference_reports_resolved_refs() {
+    let none = provider(serde_json::json!({}));
+    let s = desired_provider_status(&none, &listed(&SecretIndex::listed_empty(), &[]), None);
+    assert_eq!(pcond(&s, "ResolvedRefs").status, "True");
+}
+
+/// An absent Secret gives `InvalidRef`, the message names each field with
+/// its Secret, and the provider stays accepted.
+#[test]
+fn an_absent_secret_reports_invalid_ref_and_names_the_reference() {
+    let refs = keyed_refs(&SecretIndex::listed_empty());
+    assert_eq!(
+        (refs.status.as_str(), refs.reason.as_str()),
+        ("False", "InvalidRef")
+    );
+    for part in [
+        "spec.tls.ca",
+        "`roots`",
+        "spec.auth.apiKey.secretRef",
+        "`openai-key`",
+        "does not exist",
+    ] {
+        assert!(refs.message.contains(part), "{part}: {}", refs.message);
+    }
+}
+
+#[test]
+fn a_secret_without_the_data_key_reports_the_key() {
+    let refs = keyed_refs(&SecretIndex::build(&[
+        k8s_secret("prod", "roots", &[("tls.crt", b"chain")]),
+        k8s_secret("prod", "openai-key", &[("other", b"sk-1")]),
+    ]));
+    assert_eq!(refs.reason, "InvalidRef");
+    assert!(refs.message.contains("`openai-key`"), "{}", refs.message);
+    assert!(
+        refs.message.contains("data key `token`"),
+        "{}",
+        refs.message
+    );
+    assert!(!refs.message.contains("roots"), "{}", refs.message);
+    assert!(!refs.message.contains("sk-1"), "{}", refs.message);
+}
+
+#[test]
+fn a_ca_without_a_usable_chain_reports_the_ca() {
+    let refs = keyed_refs(&SecretIndex::build(&[
+        k8s_secret("prod", "roots", &[("ca.crt", b"chain")]),
+        k8s_secret("prod", "openai-key", &[("token", b"sk-1")]),
+    ]));
+    assert_eq!(refs.reason, "InvalidRef");
+    assert!(refs.message.contains("spec.tls.ca"), "{}", refs.message);
+    assert!(refs.message.contains("tls.crt"), "{}", refs.message);
+    assert!(!refs.message.contains("openai-key"), "{}", refs.message);
+}
+
+/// A Secret of the same name in another namespace does not count.
+#[test]
+fn a_namespace_outside_secret_namespaces_reports_the_setting() {
+    let edge = ["edge".to_string()];
+    let index = SecretIndex::build(&[k8s_secret("edge", "openai-key", &[("token", b"sk-1")])]);
+    let s = desired_provider_status(&keyed(), &listed(&index, &edge), None);
+    let refs = pcond(&s, "ResolvedRefs");
+    assert_eq!(
+        (refs.status.as_str(), refs.reason.as_str()),
+        ("False", "InvalidRef")
+    );
+    assert!(
+        refs.message.contains("gateway.secret_namespaces"),
+        "{}",
+        refs.message
+    );
+    assert!(refs.message.contains("`prod`"), "{}", refs.message);
+}
+
+#[test]
+fn resolved_refs_is_unknown_without_a_listed_secret_store() {
+    for (view, reason) in [
+        (SecretsView::Disabled, "Unchecked"),
+        (SecretsView::NotListed, "Pending"),
+    ] {
+        for prov in [keyed(), provider(serde_json::json!({}))] {
+            let s = desired_provider_status(&prov, &view, None);
+            let refs = pcond(&s, "ResolvedRefs");
+            assert_eq!(
+                (refs.status.as_str(), refs.reason.as_str()),
+                ("Unknown", reason)
+            );
+            assert_eq!(pcond(&s, "Accepted").status, "True");
+        }
+    }
 }
 
 /// A provider with an invalid backend reports `Accepted=False` with the
@@ -275,7 +470,11 @@ fn a_provider_status_holds_no_ready_condition() {
         s.conditions.iter().map(|c| c.r#type.clone()).collect()
     };
     assert_eq!(
-        types(&desired_provider_status(None)),
+        types(&desired_provider_status(
+            &keyed(),
+            &SecretsView::Disabled,
+            None
+        )),
         ["Accepted", "ResolvedRefs"]
     );
     let refused = rejected_provider_status(&UnresolvedReason::Incomplete, None);
@@ -287,7 +486,7 @@ fn a_provider_status_holds_no_ready_condition() {
 fn a_provider_that_recovers_flips_accepted_to_true() {
     let broken = rejected_provider_status(&UnresolvedReason::Incomplete, None);
     assert_eq!(pcond(&broken, "Accepted").status, "False");
-    let fixed = desired_provider_status(Some(&broken));
+    let fixed = desired_provider_status(&keyed(), &SecretsView::Disabled, Some(&broken));
     assert_eq!(pcond(&fixed, "Accepted").status, "True");
 }
 
@@ -622,6 +821,19 @@ fn writer_over(
     (StatusWriter<Recorded>, watch::Sender<bool>),
     prometheus::Registry,
 ) {
+    writer_with_secrets(api, leader, None)
+}
+
+/// As [`writer_over`], with `secrets` as the Secret store and `infra` under
+/// `gateway.secret_namespaces`.
+fn writer_with_secrets(
+    api: Recorded,
+    leader: bool,
+    secrets: Option<Arc<SecretStore>>,
+) -> (
+    (StatusWriter<Recorded>, watch::Sender<bool>),
+    prometheus::Registry,
+) {
     let (tx, rx) = watch::channel(leader);
     let registry = prometheus::Registry::new();
     let handles = StatusHandles {
@@ -631,6 +843,8 @@ fn writer_over(
         metrics: Arc::new(MetricsRegistry::new()),
         leader: rx,
         prom: Arc::new(crate::metrics::ControllerMetrics::new(&registry)),
+        secrets,
+        secret_namespaces: vec!["infra".to_string()],
     };
     let w = StatusWriter::new(api, handles);
     ((w, tx), registry)
@@ -650,9 +864,15 @@ fn cr_meta(name: &str) -> kube::api::ObjectMeta {
 /// One of each kind the writer patches: a pool naming a worker set, a
 /// provider and a policy.
 fn recorded_cluster() -> (Recorded, Arc<kinference_policy::resolve::PolicyIndex>) {
+    recorded_cluster_with(serde_json::json!({"baseURL": "https://api.openai.com/v1"}))
+}
+
+/// As [`recorded_cluster`], with `provider_spec` as the provider's spec.
+fn recorded_cluster_with(
+    provider_spec: serde_json::Value,
+) -> (Recorded, Arc<kinference_policy::resolve::PolicyIndex>) {
     use kinference_policy::crd::{
-        Destination, InferencePoolSpec, InferenceProviderSpec, InferenceWorkerSetSpec, PolicyRef,
-        ServiceRef,
+        Destination, InferencePoolSpec, InferenceWorkerSetSpec, PolicyRef, ServiceRef,
     };
     let pool = InferencePool {
         metadata: cr_meta("chat"),
@@ -691,10 +911,7 @@ fn recorded_cluster() -> (Recorded, Arc<kinference_policy::resolve::PolicyIndex>
     };
     let provider = InferenceProvider {
         metadata: cr_meta("openai"),
-        spec: InferenceProviderSpec {
-            base_url: Some("https://api.openai.com/v1".into()),
-            ..Default::default()
-        },
+        spec: serde_json::from_value(provider_spec).expect("a provider spec"),
         status: None,
     };
     let policy = InferencePolicy {
@@ -752,6 +969,43 @@ async fn a_listed_snapshot_patches_every_object_it_describes() {
         pool.status.is_some(),
         "the recording holds what was patched"
     );
+}
+
+/// The `ResolvedRefs` status of the recorded provider `infra/openai`.
+fn recorded_refs(api: &Recorded) -> String {
+    let provider: InferenceProvider = api.object("infra", "openai").unwrap();
+    let status = provider.status.expect("a provider status");
+    pcond(&status, "ResolvedRefs").status.clone()
+}
+
+/// The status follows the Secret store from one run to the next, with no
+/// change to the provider.
+#[tokio::test]
+async fn a_secret_that_arrives_turns_resolved_refs_true_on_the_next_run() {
+    let (api, index) = recorded_cluster_with(serde_json::json!({
+        "baseURL": "https://api.openai.com/v1",
+        "api": "OpenAI",
+        "models": [{"name": "gpt-4o"}],
+        "auth": {"type": "ApiKey", "apiKey": {"secretRef": {"name": "openai-key", "key": "token"}}},
+    }));
+    let secrets = SecretStore::new();
+    let ((w, _tx), _) = writer_with_secrets(api.clone(), true, Some(secrets.clone()));
+    w.store.publish(index);
+
+    w.reconcile_once().await;
+    assert_eq!(recorded_refs(&api), "Unknown");
+
+    secrets.publish(Arc::new(SecretIndex::listed_empty()));
+    w.reconcile_once().await;
+    assert_eq!(recorded_refs(&api), "False");
+
+    secrets.publish(Arc::new(SecretIndex::build(&[k8s_secret(
+        "infra",
+        "openai-key",
+        &[("token", b"sk-1")],
+    )])));
+    w.reconcile_once().await;
+    assert_eq!(recorded_refs(&api), "True");
 }
 
 #[tokio::test]

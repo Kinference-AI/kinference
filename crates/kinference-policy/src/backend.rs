@@ -10,6 +10,9 @@ use crate::crd::{InferenceProviderSpec, ProviderAuth, ProviderTls, SecretKeyRefe
 
 const AUTH_API_KEY: &str = "ApiKey";
 const AUTH_OAUTH2: &str = "OAuth2";
+const CA_FIELD: &str = "tls.ca";
+const API_KEY_SECRET_FIELD: &str = "auth.apiKey.secretRef";
+const OAUTH2_SECRET_FIELD: &str = "auth.oauth2.clientSecretRef";
 
 /// A provider's backend after validation, with every default filled in.
 /// Holds Secret names and data keys, never a value.
@@ -69,6 +72,41 @@ pub struct SecretKeyRef {
 pub enum ClientAuthMethod {
     ClientSecretBasic,
     ClientSecretPost,
+}
+
+/// One Secret that a backend names, in the backend's namespace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SecretRef<'a> {
+    /// The spec field, such as `tls.ca` or `auth.apiKey.secretRef`.
+    pub field: &'static str,
+    pub name: &'a str,
+    /// `None` for a CA, which is the Secret's certificate chain.
+    pub key: Option<&'a str>,
+}
+
+impl ProviderBackend {
+    /// The CA of `tls` and the credential of `auth`, for each one that is
+    /// set.
+    pub fn secret_refs(&self) -> impl Iterator<Item = SecretRef<'_>> {
+        let ca = self.tls.as_ref().and_then(|tls| tls.ca.as_deref());
+        let ca = ca.map(|name| SecretRef {
+            field: CA_FIELD,
+            name,
+            key: None,
+        });
+        let credential = self.auth.as_ref().map(|auth| {
+            let (field, secret) = match auth {
+                BackendAuth::ApiKey { secret, .. } => (API_KEY_SECRET_FIELD, secret),
+                BackendAuth::OAuth2 { secret, .. } => (OAUTH2_SECRET_FIELD, secret),
+            };
+            SecretRef {
+                field,
+                name: &secret.name,
+                key: Some(&secret.key),
+            }
+        });
+        ca.into_iter().chain(credential)
+    }
 }
 
 /// Why a spec gives no backend.
@@ -218,7 +256,7 @@ fn backend_auth(auth: &ProviderAuth) -> Result<BackendAuth, InvalidBackend> {
                 .api_key
                 .as_ref()
                 .ok_or(InvalidBackend::AuthBlock("apiKey"))?;
-            let secret = secret_ref(api_key.secret_ref.as_ref(), "auth.apiKey.secretRef")?;
+            let secret = secret_ref(api_key.secret_ref.as_ref(), API_KEY_SECRET_FIELD)?;
             let header = api_key
                 .header
                 .clone()
@@ -250,10 +288,7 @@ fn backend_auth(auth: &ProviderAuth) -> Result<BackendAuth, InvalidBackend> {
             if client_id.is_empty() {
                 return Err(InvalidBackend::ClientId);
             }
-            let secret = secret_ref(
-                oauth2.client_secret_ref.as_ref(),
-                "auth.oauth2.clientSecretRef",
-            )?;
+            let secret = secret_ref(oauth2.client_secret_ref.as_ref(), OAUTH2_SECRET_FIELD)?;
             let client_auth_method = match oauth2.client_auth_method.as_deref() {
                 None | Some("ClientSecretBasic") => ClientAuthMethod::ClientSecretBasic,
                 Some("ClientSecretPost") => ClientAuthMethod::ClientSecretPost,

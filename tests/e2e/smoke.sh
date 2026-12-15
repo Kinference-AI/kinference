@@ -119,8 +119,8 @@ provider_condition_is() { # provider_condition_is <name> <type> <field> <value>
     -o jsonpath="{.status.conditions[?(@.type==\"$2\")].$3}")
   [[ "$got" == "$4" ]]
 }
-poll 60 "provider vllm has ResolvedRefs=Unknown" \
-  provider_condition_is vllm ResolvedRefs status Unknown
+poll 60 "provider vllm has ResolvedRefs=True" \
+  provider_condition_is vllm ResolvedRefs status True
 poll 60 "provider bad has Accepted=False" \
   provider_condition_is bad Accepted status False
 poll 10 "provider bad has the reason InvalidBackend" \

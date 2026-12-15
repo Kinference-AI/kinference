@@ -43,7 +43,8 @@ pub struct ControllerHandles {
     pub scrape: Arc<MetricsRegistry>,
     /// `None` when policy is off: no CRD watch, no status writer, no election.
     pub store: Option<Arc<PolicyStore>>,
-    /// `None` when the config stream is off: no Secret watch.
+    /// `None` when the config stream is off: no Secret watch, and the
+    /// status writer checks no Secret reference.
     pub secrets: Option<Arc<SecretStore>>,
 }
 
@@ -131,7 +132,7 @@ pub async fn start(
         }
     }
 
-    if let (Some(secrets), Some(api)) = (secrets, api.clone()) {
+    if let (Some(secrets), Some(api)) = (secrets.clone(), api.clone()) {
         if cfg.secret_namespaces.is_empty() {
             secrets.publish(Arc::new(SecretIndex::listed_empty()));
         } else {
@@ -212,6 +213,8 @@ pub async fn start(
             metrics: scrape,
             leader: leader_rx,
             prom,
+            secrets,
+            secret_namespaces: cfg.secret_namespaces.clone(),
         },
     );
     tokio::spawn(async move { status.run(cancel).await });
