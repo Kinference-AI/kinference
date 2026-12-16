@@ -101,6 +101,13 @@ struct CheckArgs {
     #[arg(short = 'n', long, default_value = "default")]
     namespace: String,
 
+    /// The namespace of the release. The release serves the oldest pool of
+    /// that namespace, and every other pool there is reported as conflicted.
+    /// A manifest rarely holds a creation timestamp, so offline the name that
+    /// sorts first usually wins.
+    #[arg(long, value_name = "NAMESPACE")]
+    release_namespace: Option<String>,
+
     /// Output format.
     #[arg(short = 'o', long, value_enum, default_value_t = Format::Text)]
     output: Format,
@@ -131,6 +138,7 @@ fn run_check(args: CheckArgs) -> ExitCode {
     let opts = Options {
         namespace: args.namespace,
         pool: args.pool,
+        release_namespace: args.release_namespace,
     };
     let report = match check::check(&inputs, &opts) {
         Ok(r) => r,
@@ -277,6 +285,14 @@ fn render_text(r: &Report) -> String {
         );
     }
 
+    for c in &r.conflicted_pools {
+        let _ = writeln!(
+            s,
+            "E Pool {}: Conflicted: the release serves pool `{}`",
+            c.pool, c.accepted
+        );
+    }
+
     for p in &r.policies {
         if p.is_clean() {
             let _ = writeln!(s, "{}: {}: ok", p.source, p.policy);
@@ -295,7 +311,7 @@ fn render_text(r: &Report) -> String {
         let count = |f: fn(&check::PolicyReport) -> usize| r.policies.iter().map(f).sum::<usize>();
         let _ = writeln!(
             s,
-            "\n{} polic{} checked, {} with findings: {} error(s), {} warning(s){}{}",
+            "\n{} polic{} checked, {} with findings: {} error(s), {} warning(s){}{}{}",
             r.policies.len(),
             if r.policies.len() == 1 { "y" } else { "ies" },
             with_findings,
@@ -308,6 +324,10 @@ fn render_text(r: &Report) -> String {
             match r.skipped_documents.len() {
                 0 => String::new(),
                 n => format!("; skipped {n} document(s) of other kinds"),
+            },
+            match r.conflicted_pools.len() {
+                0 => String::new(),
+                n => format!("; {n} conflicted pool(s)"),
             }
         );
     }

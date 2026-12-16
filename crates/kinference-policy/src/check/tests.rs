@@ -12,6 +12,7 @@ fn opts() -> Options {
     Options {
         namespace: "default".into(),
         pool: None,
+        release_namespace: None,
     }
 }
 
@@ -457,6 +458,7 @@ fn spec_findings_are_errors_and_name_findings_warnings() {
         &Options {
             namespace: "default".into(),
             pool: Some("default/inference-all".into()),
+            release_namespace: None,
         },
     )
     .unwrap();
@@ -509,6 +511,7 @@ spec:
         &Options {
             namespace: "team-a".into(),
             pool: None,
+            release_namespace: None,
         },
     )
     .unwrap();
@@ -548,6 +551,7 @@ fn against_pool_all(policy: Input, files: Vec<Input>) -> Report {
     let opts = Options {
         namespace: "default".into(),
         pool: Some("default/inference-all".into()),
+        release_namespace: None,
     };
     check(&inputs, &opts).unwrap()
 }
@@ -629,6 +633,7 @@ fn a_pool_that_does_not_name_its_destinations_needs_their_manifests() {
     let o = Options {
         namespace: "default".into(),
         pool: Some("default/everything".into()),
+        release_namespace: None,
     };
     let policy = policy_1;
     let r = check(&[policy(), pool()], &o).unwrap();
@@ -690,6 +695,7 @@ fn input_that_cannot_be_checked_is_an_error_not_a_finding() {
     let o = Options {
         namespace: "default".into(),
         pool: Some("default/nope".into()),
+        release_namespace: None,
     };
     assert_eq!(
         check(&[policy_1()], &o).unwrap_err(),
@@ -746,6 +752,7 @@ fn every_demo_policy_checks_clean_against_its_pool() {
         &Options {
             namespace: "default".into(),
             pool: Some("default/inference-all".into()),
+            release_namespace: None,
         },
     )
     .unwrap();
@@ -852,6 +859,7 @@ fn a_worker_set_in_another_namespace_needs_the_pools_namespace() {
         let opts = Options {
             namespace: "infra".into(),
             pool: Some("infra/chat".into()),
+            release_namespace: None,
         };
         let r = check(&inputs, &opts).unwrap();
         r.policies[0]
@@ -866,4 +874,32 @@ fn a_worker_set_in_another_namespace_needs_the_pools_namespace() {
         [("qwen".to_string(), "CrossNamespaceNotGranted".to_string())]
     );
     assert_eq!(run("  allowedNamespaces: [infra]\n"), []);
+}
+
+#[test]
+fn a_second_pool_of_the_release_namespace_is_reported_as_conflicted() {
+    let second = POOL_ALL.replace("name: inference-all", "name: inference-zz");
+    let inputs = [
+        input("pool.yaml", POOL_ALL),
+        input("second.yaml", &second),
+        input("policy.yaml", POLICY_1),
+    ];
+    let mut o = opts();
+    let r = check(&inputs, &o).unwrap();
+    assert!(
+        r.conflicted_pools.is_empty(),
+        "no release namespace, no rule"
+    );
+    assert!(r.ok, "{r:?}");
+
+    o.release_namespace = Some("default".into());
+    let r = check(&inputs, &o).unwrap();
+    assert_eq!(
+        r.conflicted_pools,
+        vec![ConflictedPool {
+            pool: "default/inference-zz".into(),
+            accepted: "inference-all".into(),
+        }]
+    );
+    assert!(!r.ok);
 }

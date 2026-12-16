@@ -300,6 +300,30 @@ spec:
     assert!(lines.iter().all(|l| l.ends_with(": ok")), "{stdout}");
 }
 
+/// `--release-namespace` reports each pool that the release would not serve.
+#[test]
+fn a_second_pool_of_the_release_namespace_is_conflicted() {
+    let demo = Demo::new();
+    let second = demo.write(
+        "pool-zz.yaml",
+        &POOL_ALL.replace("name: inference-all", "name: inference-zz"),
+    );
+    let mut files = demo.destinations();
+    files.push(second);
+    files.push(demo.path("policy-1.yaml"));
+    let mut args = vec!["check", "--release-namespace", "default"];
+    args.extend(files.iter().map(String::as_str));
+    let out = kinfctl(&args);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains(
+            "E Pool default/inference-zz: Conflicted: the release serves pool `inference-all`"
+        ),
+        "{stdout}"
+    );
+}
+
 /// What limited the checks is said once, before the results, not per policy.
 #[test]
 fn skipped_name_checks_are_noted_once_at_the_top() {
