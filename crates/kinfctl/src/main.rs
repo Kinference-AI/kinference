@@ -35,9 +35,8 @@ Examples:
   kinfctl check --pool default/inference-all policy.yaml demo/*.yaml
 
   # Check against what is in the cluster right now (`-` is standard input).
-  # -A because a destination in another namespace, and the ReferenceGrant
-  # that allows it, live outside the pool's
-  kubectl get infpool,iws,infprov,refgrant -A -o yaml \\
+  # -A because a destination in another namespace lives outside the pool's
+  kubectl get infpool,iws,infprov -A -o yaml \\
     | kinfctl check --pool default/inference-all - policy.yaml
 
   # Machine-readable findings
@@ -260,7 +259,8 @@ fn render_text(r: &Report) -> String {
             .any(|u| u.reason == "CrossNamespaceNotGranted")
         {
             why.push_str(
-                ". `CrossNamespaceNotGranted` means no ReferenceGrant among the inputs allows it",
+                ". `CrossNamespaceNotGranted` means no object among the inputs lists the \
+                 pool's namespace in allowedNamespaces, or the object is not among the inputs",
             );
         }
         let _ = writeln!(

@@ -533,12 +533,6 @@ pub fn rejected_provider_status(
              one models[] row naming what the vendor calls a model"
             .to_string(),
         R::InvalidBackend(invalid) => format!("spec.{invalid}"),
-        R::CrossNamespaceNotGranted => {
-            "the pool's destinations[].namespace crosses namespaces, and no \
-             ReferenceGrant in this namespace lets InferencePools from the pool's \
-             namespace reference this provider"
-                .to_string()
-        }
         R::AmbiguousName => {
             "another destination of a different kind in this pool has the same name, \
              so a policy naming it would be ambiguous"
@@ -1015,23 +1009,26 @@ impl<A: ApiServer> StatusWriter<A> {
 
             // --- rejected providers ----------------------------------------
             //
-            // Never destinations, so the loop above misses them. Names starting
-            // with `<` are placeholders (`<unset>`, `<selector>`), not objects.
-            for u in resolved
-                .unresolved
-                .iter()
-                .filter(|u| u.kind == "InferenceProvider" && !u.name.starts_with('<'))
-            {
+            // Never destinations, so the loop above misses them. A provider
+            // that gave the pool's namespace no consent keeps its status: the
+            // pool reports the refusal.
+            for u in resolved.unresolved.iter().filter(|u| {
+                u.kind == "InferenceProvider"
+                    && u.reason != UnresolvedReason::CrossNamespaceNotGranted
+            }) {
+                let Some(namespace) = u.namespace.as_deref() else {
+                    continue;
+                };
                 let prev = self.previous::<InferenceProviderStatus>(
                     "InferenceProvider",
-                    &resolved.namespace,
+                    namespace,
                     &u.name,
                     u.uid.as_deref(),
                 );
                 let desired = rejected_provider_status(&u.reason, prev.as_ref());
                 self.patch::<InferenceProvider>(
                     "InferenceProvider",
-                    &resolved.namespace,
+                    namespace,
                     &u.name,
                     u.uid.as_deref(),
                     &desired,

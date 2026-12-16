@@ -24,6 +24,24 @@ fn worker_set_from_guide_example() {
 }
 
 #[test]
+fn allowed_namespaces_parse_and_default_to_empty() {
+    let ws: InferenceWorkerSetSpec = serde_json::from_value(serde_yaml_lite(
+        r#"{"serviceRef":{"name":"s"},"allowedNamespaces":["infra","team-b"]}"#,
+    ))
+    .unwrap();
+    assert_eq!(ws.allowed_namespaces, ["infra", "team-b"]);
+    let prov: InferenceProviderSpec = serde_json::from_value(serde_yaml_lite(
+        r#"{"baseURL":"https://api.example.com","allowedNamespaces":["infra"]}"#,
+    ))
+    .unwrap();
+    assert_eq!(prov.allowed_namespaces, ["infra"]);
+
+    let ws: InferenceWorkerSetSpec =
+        serde_json::from_value(serde_yaml_lite(r#"{"serviceRef":{"name":"s"}}"#)).unwrap();
+    assert!(ws.allowed_namespaces.is_empty());
+}
+
+#[test]
 fn numeric_port_parses_as_number() {
     let spec: InferenceWorkerSetSpec = serde_json::from_value(serde_yaml_lite(
         r#"{"serviceRef":{"name":"s","port":8000}}"#,

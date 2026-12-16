@@ -146,7 +146,6 @@ fn no_condition_message_has_a_double_space() {
     for r in [
         UnresolvedReason::UnsupportedApiFormat,
         UnresolvedReason::Incomplete,
-        UnresolvedReason::CrossNamespaceNotGranted,
         UnresolvedReason::AmbiguousName,
     ] {
         collect(&rejected_provider_status(&r, None).conditions);
@@ -195,6 +194,7 @@ fn state_tokens_compose_across_the_kinds() {
     r.unresolved = vec![Unresolved {
         kind: "InferenceWorkerSet".into(),
         name: "gone".into(),
+        namespace: Some("infra".into()),
         uid: None,
         reason: UnresolvedReason::NotFound,
     }];
@@ -705,6 +705,7 @@ fn unresolved_destination_flips_resolved_refs_but_not_accepted() {
         vec![Unresolved {
             kind: "InferenceWorkerSet".into(),
             name: "gone".into(),
+            namespace: Some("infra".into()),
             uid: None,
             reason: UnresolvedReason::NotFound,
         }],
@@ -842,12 +843,43 @@ fn writer_with_secrets(
 // --- the reconcile loop, over a recorded API server ---------------------
 
 fn cr_meta(name: &str) -> kube::api::ObjectMeta {
+    cr_meta_in(name, "infra")
+}
+
+fn cr_meta_in(name: &str, namespace: &str) -> kube::api::ObjectMeta {
     kube::api::ObjectMeta {
         name: Some(name.into()),
-        namespace: Some("infra".into()),
-        uid: Some(format!("uid-{name}")),
+        namespace: Some(namespace.into()),
+        uid: Some(format!("uid-{namespace}-{name}")),
         ..Default::default()
     }
+}
+
+/// A pool in `infra` whose destination `vendors/together` did not resolve
+/// for `reason`, over a recording that holds a provider `together` in both
+/// `infra` and `vendors`. `uid` is what `resolve` records for the reason.
+fn refused_provider_in_vendors(
+    reason: UnresolvedReason,
+    uid: Option<&str>,
+) -> (Recorded, Arc<kinference_policy::resolve::PolicyIndex>) {
+    let provider = |namespace: &str| InferenceProvider {
+        metadata: cr_meta_in("together", namespace),
+        spec: Default::default(),
+        status: None,
+    };
+    let pool = resolved(
+        vec![],
+        vec![Unresolved {
+            kind: "InferenceProvider".into(),
+            name: "together".into(),
+            namespace: Some("vendors".into()),
+            uid: uid.map(str::to_string),
+            reason,
+        }],
+    );
+    let api = Recorded::default().with([provider("infra"), provider("vendors")]);
+    let index = kinference_policy::resolve::PolicyIndex::from_pools([Arc::new(pool)]);
+    (api, Arc::new(index))
 }
 
 /// One of each kind the writer patches: a pool naming a worker set, a
@@ -913,7 +945,6 @@ fn recorded_cluster_with(
         &[Arc::new(policy.clone())],
         &[Arc::new(set.clone())],
         &[Arc::new(provider.clone())],
-        &[],
         &Default::default(),
         &Default::default(),
     );
@@ -933,6 +964,43 @@ fn patched_keys(api: &Recorded) -> Vec<Key> {
             other => panic!("the status writer only patches status, got {other:?}"),
         })
         .collect()
+}
+
+#[tokio::test]
+async fn a_refusal_without_consent_patches_no_provider() {
+    let (api, index) =
+        refused_provider_in_vendors(UnresolvedReason::CrossNamespaceNotGranted, None);
+    let ((w, _tx), _) = writer_over(api.clone(), true);
+    w.store.publish(index);
+
+    w.reconcile_once().await;
+
+    assert!(
+        !patched_keys(&api)
+            .iter()
+            .any(|k| k.0.ends_with("/InferenceProvider")),
+        "{:?}",
+        patched_keys(&api)
+    );
+}
+
+#[tokio::test]
+async fn a_refused_provider_is_patched_in_its_own_namespace() {
+    let (api, index) =
+        refused_provider_in_vendors(UnresolvedReason::Incomplete, Some("uid-vendors-together"));
+    let ((w, _tx), _) = writer_over(api.clone(), true);
+    w.store.publish(index);
+
+    w.reconcile_once().await;
+
+    let providers: Vec<Key> = patched_keys(&api)
+        .into_iter()
+        .filter(|k| k.0.ends_with("/InferenceProvider"))
+        .collect();
+    assert_eq!(
+        providers,
+        vec![key::<InferenceProvider>("vendors", "together")]
+    );
 }
 
 #[tokio::test]
@@ -1565,19 +1633,14 @@ fn a_refused_provider_reports_the_reason_and_the_fix() {
 #[test]
 fn every_refusal_reason_gets_its_own_message() {
     use kinference_policy::resolve::UnresolvedReason as R;
-    let msgs: Vec<String> = [
-        R::UnsupportedApiFormat,
-        R::Incomplete,
-        R::CrossNamespaceNotGranted,
-        R::AmbiguousName,
-    ]
-    .into_iter()
-    .map(|r| {
-        rejected_provider_status(&r, None).conditions[0]
-            .message
-            .clone()
-    })
-    .collect();
+    let msgs: Vec<String> = [R::UnsupportedApiFormat, R::Incomplete, R::AmbiguousName]
+        .into_iter()
+        .map(|r| {
+            rejected_provider_status(&r, None).conditions[0]
+                .message
+                .clone()
+        })
+        .collect();
     // Distinct guidance per reason.
     let unique: std::collections::BTreeSet<&String> = msgs.iter().collect();
     assert_eq!(unique.len(), msgs.len(), "{msgs:?}");

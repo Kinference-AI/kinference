@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use super::crd::{
     BackendType, InferencePolicy, InferencePolicySpec, InferencePool, InferenceProvider,
-    InferenceWorkerSet, ReferenceGrant,
+    InferenceWorkerSet,
 };
 use super::resolve::{PoolIndex, ResolvedPool};
 use super::warning::{PolicyWarning, did_you_mean};
@@ -88,7 +88,7 @@ impl std::fmt::Display for InputError {
 pub struct Report {
     pub ok: bool,
     pub policies: Vec<PolicyReport>,
-    /// Supporting objects (pools, worker sets, providers, grants) that could
+    /// Supporting objects (pools, worker sets, providers) that could
     /// not be read, which cannot take part in name checks, and providers
     /// without a valid backend.
     pub other_errors: Vec<DocumentError>,
@@ -438,7 +438,6 @@ pub fn check(inputs: &[Input], opts: &Options) -> Result<Report, InputError> {
     let mut pools: Vec<Arc<InferencePool>> = Vec::new();
     let mut worker_sets: Vec<Arc<InferenceWorkerSet>> = Vec::new();
     let mut providers: Vec<Arc<InferenceProvider>> = Vec::new();
-    let mut grants: Vec<Arc<ReferenceGrant>> = Vec::new();
     let mut other_errors = Vec::new();
     let mut skipped_documents = Vec::new();
 
@@ -523,12 +522,6 @@ pub fn check(inputs: &[Input], opts: &Options) -> Result<Report, InputError> {
                             }
                             providers.push(Arc::new(p));
                         }
-                        Err(e) => other_errors.push(typed_err(e)),
-                    }
-                }
-                "ReferenceGrant" if in_group(&obj, "gateway.networking.k8s.io") => {
-                    match serde_json::from_value(obj) {
-                        Ok(g) => grants.push(Arc::new(g)),
                         Err(e) => other_errors.push(typed_err(e)),
                     }
                 }
@@ -631,7 +624,6 @@ pub fn check(inputs: &[Input], opts: &Options) -> Result<Report, InputError> {
         &policy_objects,
         &worker_sets,
         &providers,
-        &grants,
         &bound,
         &Default::default(),
     );

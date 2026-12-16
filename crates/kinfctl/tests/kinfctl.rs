@@ -585,7 +585,7 @@ fn check_help_carries_examples_and_exit_statuses() {
     let out = kinfctl(&["check", "--help"]);
     let help = String::from_utf8_lossy(&out.stdout);
     assert!(
-        help.contains("kubectl get infpool,iws,infprov,refgrant -A -o yaml"),
+        help.contains("kubectl get infpool,iws,infprov -A -o yaml"),
         "{help}"
     );
     assert!(

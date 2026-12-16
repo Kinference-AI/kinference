@@ -73,7 +73,6 @@ fn check(
         &[policy(spec.clone())],
         &sets,
         &providers,
-        &[],
         &bound,
         &Default::default(),
     );
