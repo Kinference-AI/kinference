@@ -30,6 +30,15 @@ lint-chart:
     helm template charts/kinference-crds > /dev/null
     helm template charts/kinference > /dev/null
     helm template charts/kinference -f tests/e2e/values.yaml > /dev/null
+    # Each of these values fails the render.
+    for set in gatewayd.enabled=true config.gateway.enabled=true \
+        'config.gateway.gateways[0].name=x' config.data_plane.inbound_port=8080 \
+        config.policy.enabled=false config.kubernetes.enabled=false \
+        dataPlane.inboundPort=80 dataPlane.inboundPort=9002; do \
+        if helm template charts/kinference --set "$set" > /dev/null 2>&1; then \
+            echo "the render accepted $set" >&2; exit 1; \
+        fi; \
+    done
 
 [group('check')]
 lint: check-fmt clippy lint-chart

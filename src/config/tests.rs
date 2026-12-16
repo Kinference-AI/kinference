@@ -184,20 +184,9 @@ fn gateway_defaults_off_and_is_not_validated_when_off() {
     assert!(!cfg.gateway.enabled);
     assert_eq!(cfg.gateway.listen, "0.0.0.0:8443".parse().unwrap());
 
-    cfg_with_gateway(json!({"gateways": [{"name": "no-namespace"}]}))
+    cfg_with_gateway(json!({"secret_namespaces": [""]}))
         .validate()
-        .expect("gateway names are inert while disabled");
-}
-
-#[test]
-fn enabled_gateway_with_well_formed_names_is_accepted() {
-    cfg_with_gateway(json!({
-        "enabled": true,
-        "listen": "0.0.0.0:9443",
-        "gateways": [{"name": "edge/llm"}, {"name": "edge/batch"}],
-    }))
-    .validate()
-    .expect("valid");
+        .expect("secret namespaces are inert while disabled");
 }
 
 #[test]
@@ -216,96 +205,49 @@ fn enabled_gateway_requires_policy_and_kubernetes() {
 }
 
 #[test]
-fn malformed_and_duplicate_gateway_names_are_rejected() {
-    for gateways in [
-        json!([{"name": "llm"}]),
-        json!([{"name": "/llm"}]),
-        json!([{"name": "edge/"}]),
-        json!([{"name": "edge/llm"}, {"name": "edge/llm"}]),
-    ] {
-        cfg_with_gateway(json!({
-            "enabled": true,
-            "gateways": gateways,
-        }))
-        .validate()
-        .unwrap_err();
-    }
-}
-
-/// The `gateway` section of the config stream design, without `tls`.
-#[test]
-fn enabled_gateway_with_listeners_is_accepted() {
+fn the_controller_gets_the_secret_namespaces() {
     let cfg = cfg_with_gateway(json!({
         "enabled": true,
-        "gateways": [{
-            "name": "edge/llm",
-            "listeners": [{
-                "name": "http",
-                "port": 8080,
-                "hostname": "llm.example.com",
-                "pool": "prod/chat",
-            }],
-        }],
+        "secret_namespaces": ["edge", "prod"],
     }));
-    cfg.validate().expect("valid");
-    let listener = &cfg.gateway.gateways[0].listeners[0];
-    assert_eq!(listener.port.get(), 8080);
-    assert_eq!(listener.hostname.as_deref(), Some("llm.example.com"));
-}
-
-/// A `gateway` section with one `tls` listener, with `namespaces` under
-/// `secret_namespaces`.
-fn cfg_with_tls_listener(namespaces: &[&str]) -> Config {
-    cfg_with_gateway(json!({
-        "enabled": true,
-        "secret_namespaces": namespaces,
-        "gateways": [{
-            "name": "edge/llm",
-            "listeners": [{
-                "name": "https",
-                "port": 443,
-                "hostname": "llm.example.com",
-                "tls": {"certificate_refs": ["edge/llm-cert"]},
-                "pool": "prod/chat",
-            }],
-        }],
-    }))
-}
-
-#[test]
-fn a_listener_with_tls_is_accepted_and_the_controller_gets_the_namespaces() {
-    let cfg = cfg_with_tls_listener(&["edge", "prod"]);
     cfg.validate().expect("valid");
     assert_eq!(cfg.controller().secret_namespaces, ["edge", "prod"]);
 }
 
 #[test]
-fn a_certificate_ref_outside_secret_namespaces_fails_validate() {
-    let err = cfg_with_tls_listener(&["prod"]).validate().unwrap_err();
+fn a_repeated_secret_namespace_fails_validate() {
+    let err = cfg_with_gateway(json!({
+        "enabled": true,
+        "secret_namespaces": ["prod", "prod"],
+    }))
+    .validate()
+    .unwrap_err();
     let msg = format!("{err:#}");
     assert!(msg.contains("secret_namespaces"), "got: {msg}");
 }
 
 #[test]
-fn a_listener_with_port_zero_or_without_a_pool_fails_parse() {
-    for listener in [
-        json!({"name": "http", "port": 0, "pool": "prod/chat"}),
-        json!({"name": "http", "port": 70000, "pool": "prod/chat"}),
-        json!({"name": "http", "port": 8080}),
+fn a_list_of_gateways_or_another_unknown_gateway_key_fails_parse() {
+    for section in [
+        json!({"enabled": true, "gateways": []}),
+        json!({"enabled": false, "listeners": []}),
     ] {
-        parse(json!({
-            "gateway": {"gateways": [{"name": "edge/llm", "listeners": [listener]}]},
-        }))
-        .expect_err("rejected at parse");
+        parse(json!({"gateway": section})).expect_err("unknown key in the gateway section");
     }
 }
 
 #[test]
-fn unknown_gateway_key_fails_parse() {
-    parse(json!({
-        "gateway": {"enabled": false, "listeners": []},
+fn the_inbound_port_of_the_data_plane_defaults_to_8080() {
+    assert_eq!(minimal().data_plane.inbound_port.get(), 8080);
+    let cfg = parse(json!({
+        "profile": [{"name": "t"}],
+        "data_plane": {"inbound_port": 9090},
     }))
-    .expect_err("unknown key in the gateway section");
+    .expect("parses");
+    assert_eq!(cfg.data_plane.inbound_port.get(), 9090);
+    for bad in [json!({"inbound_port": 0}), json!({"port": 8080})] {
+        parse(json!({"data_plane": bad})).expect_err("rejected at parse");
+    }
 }
 
 #[test]

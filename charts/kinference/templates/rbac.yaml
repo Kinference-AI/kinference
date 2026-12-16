@@ -73,10 +73,9 @@ subjects:
     name: {{ include "kinference.fullname" . }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
-{{- if include "kinference.gatewayEnabled" . }}
 {{- range $ns := dig "gateway" "secret_namespaces" (list) .Values.config }}
 ---
-# The Secrets that a config stream listener or a provider names.
+# The Secrets that a provider names.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -104,6 +103,5 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "kinference.fullname" $ }}
     namespace: {{ $.Release.Namespace }}
-{{- end }}
 {{- end }}
 {{- end }}

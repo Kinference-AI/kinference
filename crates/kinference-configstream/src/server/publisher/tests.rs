@@ -8,45 +8,20 @@ use kinference_policy::secrets::SecretIndex;
 
 use super::*;
 use crate::fixtures::{index, index_with, pool, pool_with, provider, secret, worker_set};
-use crate::snapshot::GatewayId;
 
-fn cfg() -> GatewayConfig {
-    let cfg: GatewayConfig = serde_json::from_value(serde_json::json!({
-        "gateways": [{
-            "name": "edge/llm",
-            "listeners": [{"name": "http", "port": 8080, "pool": "prod/chat"}],
-        }],
-    }))
-    .expect("parses");
-    cfg.validate().expect("valid");
-    cfg
-}
-
-/// One gateway, `edge/llm`, with a TLS listener that names `edge/llm-cert`.
-fn tls_cfg() -> GatewayConfig {
-    let cfg: GatewayConfig = serde_json::from_value(serde_json::json!({
-        "secret_namespaces": ["edge"],
-        "gateways": [{
-            "name": "edge/llm",
-            "listeners": [{
-                "name": "https",
-                "port": 443,
-                "tls": {"certificate_refs": ["edge/llm-cert"]},
-                "pool": "prod/chat",
-            }],
-        }],
-    }))
-    .expect("parses");
-    cfg.validate().expect("valid");
-    cfg
-}
-
-fn cert(chain: &[u8]) -> SecretIndex {
-    SecretIndex::build(&[secret(
-        "edge",
-        "llm-cert",
-        &[("tls.crt", chain), ("tls.key", b"key")],
-    )])
+/// The publisher of `handles` on the default sections.
+fn spawn(
+    handles: PublisherHandles,
+    state: Arc<ServerState>,
+    cancel: CancellationToken,
+) -> JoinHandle<()> {
+    spawn_publisher(
+        GatewayConfig::default(),
+        DataPlaneConfig::default(),
+        handles,
+        state,
+        cancel,
+    )
 }
 
 /// A store whose index is listed and holds `secrets`.
@@ -91,19 +66,20 @@ fn dialable_hosts(update: &pb::ConfigUpdate) -> Vec<(String, String)> {
         .collect()
 }
 
-fn secret_chains(update: &pb::ConfigUpdate) -> Vec<(String, Vec<u8>)> {
+/// The name and the `token` of each secret in `update`.
+fn secret_tokens(update: &pb::ConfigUpdate) -> Vec<(String, Vec<u8>)> {
     update
         .upserts
         .iter()
         .filter_map(|u| match u.body.as_ref()? {
-            pb::upsert::Body::Secret(s) => Some((s.name.clone(), s.data["tls.crt"].clone())),
+            pb::upsert::Body::Secret(s) => Some((s.name.clone(), s.data["token"].clone())),
             _ => None,
         })
         .collect()
 }
 
-fn gateway() -> GatewayId {
-    ("edge".to_string(), "llm".to_string())
+fn api_key(token: &[u8]) -> SecretIndex {
+    SecretIndex::build(&[secret("prod", "openai-key", &[("token", token)])])
 }
 
 fn register(pool: &Pool, num: u64, name: &str, endpoint: &str) {
@@ -128,31 +104,36 @@ fn chat_over(fleet_pool: &Pool) -> PolicyIndex {
 #[test]
 fn listed_waits_for_the_policy_snapshot() {
     let pools = PoolMap::default();
-    assert!(!listed(&cfg(), &PolicyIndex::default(), &pools));
-    assert!(listed(&cfg(), &PolicyIndex::listed_empty(), &pools));
+    assert!(!listed(&PolicyIndex::default(), &pools));
+    assert!(listed(&PolicyIndex::listed_empty(), &pools));
 }
 
 #[test]
-fn listed_waits_for_discovery_of_each_worker_set_of_a_configured_pool() {
+fn listed_waits_for_discovery_of_each_worker_set_of_the_accepted_pool() {
     let a = test_pool("a");
     let policy = chat_over(&a);
     let pools = PoolMap::from_pools(vec![a.clone()]);
 
-    assert!(!listed(&cfg(), &policy, &pools));
+    assert!(!listed(&policy, &pools));
     a.registry.mark_listed();
-    assert!(listed(&cfg(), &policy, &pools));
+    assert!(listed(&policy, &pools));
     // The pool is gone from the fleet, and the policy snapshot is stale.
-    assert!(!listed(&cfg(), &policy, &PoolMap::default()));
+    assert!(!listed(&policy, &PoolMap::default()));
 }
 
 #[test]
-fn listed_ignores_a_pool_that_no_listener_names() {
-    let other = test_pool("other");
+fn listed_ignores_a_conflicted_pool() {
+    let (a, other) = (test_pool("a"), test_pool("other"));
+    a.registry.mark_listed();
+    // `chat` sorts before `zz`, so `zz` is conflicted.
     let policy = index(
-        &[pool("prod", "batch", &["other"])],
-        &[worker_set("prod", "other", other.id)],
+        &[pool("prod", "chat", &["a"]), pool("prod", "zz", &["other"])],
+        &[
+            worker_set("prod", "a", a.id),
+            worker_set("prod", "other", other.id),
+        ],
     );
-    assert!(listed(&cfg(), &policy, &PoolMap::from_pools(vec![other])));
+    assert!(listed(&policy, &PoolMap::from_pools(vec![a, other])));
 }
 
 #[test]
@@ -161,7 +142,7 @@ fn listed_waits_for_a_worker_set_that_has_no_pool_yet() {
         &[pool("prod", "chat", &["a"])],
         &[worker_set("prod", "a", None)],
     );
-    assert!(!listed(&cfg(), &policy, &PoolMap::default()));
+    assert!(!listed(&policy, &PoolMap::default()));
 }
 
 /// `fleet` reads a worker's context length from the load samples and its
@@ -245,7 +226,7 @@ async fn publishes_after_the_first_list_and_on_each_worker_change() {
     let (policy, membership) = (handles.policy.clone(), handles.membership.clone());
     let state = Arc::new(ServerState::new());
     let cancel = CancellationToken::new();
-    let task = spawn_publisher(cfg(), handles, state.clone(), cancel.clone());
+    let task = spawn(handles, state.clone(), cancel.clone());
 
     assert!(
         tokio::time::timeout(Duration::from_millis(100), state.wait_synced())
@@ -259,8 +240,8 @@ async fn publishes_after_the_first_list_and_on_each_worker_change() {
     tokio::time::timeout(Duration::from_secs(5), state.wait_synced())
         .await
         .expect("the first publish");
-    let mut updates = state.subscribe(&gateway());
-    let first = state.bootstrap(&gateway());
+    let mut updates = state.subscribe();
+    let first = state.bootstrap();
     assert_eq!(
         backend_endpoints(&first),
         [("workerset/prod/a".to_string(), vec!["pod-a".to_string()])],
@@ -313,11 +294,11 @@ async fn publishes_after_the_secrets_list_and_on_each_secret_change() {
     };
     handles
         .policy
-        .publish(Arc::new(PolicyIndex::listed_empty()));
+        .publish(Arc::new(chat_over_a_provider(openai("api.example.com"))));
     let secrets = handles.secrets.clone();
     let state = Arc::new(ServerState::new());
     let cancel = CancellationToken::new();
-    let task = spawn_publisher(tls_cfg(), handles, state.clone(), cancel.clone());
+    let task = spawn(handles, state.clone(), cancel.clone());
 
     assert!(
         tokio::time::timeout(Duration::from_millis(100), state.wait_synced())
@@ -326,17 +307,17 @@ async fn publishes_after_the_secrets_list_and_on_each_secret_change() {
         "no publish before the Secrets have listed"
     );
 
-    secrets.publish(Arc::new(cert(b"old")));
+    secrets.publish(Arc::new(api_key(b"old")));
     tokio::time::timeout(Duration::from_secs(5), state.wait_synced())
         .await
         .expect("the first publish");
-    let mut updates = state.subscribe(&gateway());
+    let mut updates = state.subscribe();
     assert_eq!(
-        secret_chains(&state.bootstrap(&gateway())),
-        [("llm-cert".to_string(), b"old".to_vec())],
+        secret_tokens(&state.bootstrap()),
+        [("openai-key".to_string(), b"old".to_vec())],
     );
 
-    secrets.publish(Arc::new(cert(b"new")));
+    secrets.publish(Arc::new(api_key(b"new")));
     let update = tokio::time::timeout(Duration::from_secs(5), updates.recv())
         .await
         .expect("an update for the rotated Secret")
@@ -344,8 +325,8 @@ async fn publishes_after_the_secrets_list_and_on_each_secret_change() {
     assert!(!update.sync_complete);
     assert_eq!(update.upserts.len(), 1, "{:?}", update.upserts);
     assert_eq!(
-        secret_chains(&update),
-        [("llm-cert".to_string(), b"new".to_vec())],
+        secret_tokens(&update),
+        [("openai-key".to_string(), b"new".to_vec())],
     );
 
     cancel.cancel();
@@ -353,25 +334,6 @@ async fn publishes_after_the_secrets_list_and_on_each_secret_change() {
         .await
         .expect("the publisher ends on cancel")
         .expect("no panic");
-}
-
-#[test]
-fn missing_certificates_names_each_ref_without_a_secret_on_the_stream() {
-    let cfg = tls_cfg();
-    let translate = |secrets: &SecretIndex| {
-        translate(
-            &cfg,
-            &PolicyIndex::listed_empty(),
-            &Fleet::default(),
-            secrets,
-        )
-        .unwrap()
-    };
-    assert_eq!(
-        missing_certificates(&cfg, &translate(&SecretIndex::listed_empty())),
-        BTreeSet::from(["edge/llm-cert".to_string()]),
-    );
-    assert!(missing_certificates(&cfg, &translate(&cert(b"chain"))).is_empty());
 }
 
 /// The publisher sends a provider whose `baseURL` changed to an open stream
@@ -390,15 +352,15 @@ async fn publishes_a_changed_provider_backend() {
     policy.publish(Arc::new(chat_over_a_provider(openai("old.example.com"))));
     let state = Arc::new(ServerState::new());
     let cancel = CancellationToken::new();
-    let task = spawn_publisher(cfg(), handles, state.clone(), cancel.clone());
+    let task = spawn(handles, state.clone(), cancel.clone());
 
     tokio::time::timeout(Duration::from_secs(5), state.wait_synced())
         .await
         .expect("the first publish");
-    let mut updates = state.subscribe(&gateway());
+    let mut updates = state.subscribe();
     let key = "provider/prod/gpt".to_string();
     assert_eq!(
-        dialable_hosts(&state.bootstrap(&gateway())),
+        dialable_hosts(&state.bootstrap()),
         [(key.clone(), "old.example.com".to_string())],
     );
 
@@ -420,18 +382,14 @@ async fn publishes_a_changed_provider_backend() {
         .expect("no panic");
 }
 
-/// `translate` over `cfg()` and `prod/chat` with the provider `prod/gpt`.
-fn provider_world(
-    backend: serde_json::Value,
-    secrets: &SecretIndex,
-) -> HashMap<GatewayId, Snapshot> {
+/// `translate` over `prod/chat` with the provider `prod/gpt`.
+fn provider_world(backend: serde_json::Value, secrets: &SecretIndex) -> Snapshot {
     translate(
-        &cfg(),
+        &DataPlaneConfig::default(),
         &chat_over_a_provider(backend),
         &Fleet::default(),
         secrets,
     )
-    .unwrap()
 }
 
 #[test]
@@ -453,7 +411,10 @@ fn missing_backend_secrets_names_each_secret_that_the_stream_does_not_hold() {
             "prod/roots".to_string()
         ]),
     );
-    assert_eq!(outside(&cfg(), &missing), BTreeSet::from(["prod"]));
+    assert_eq!(
+        outside(&GatewayConfig::default(), &missing),
+        BTreeSet::from(["prod"])
+    );
 
     // A Secret without the referenced key is still missing.
     let secrets = SecretIndex::build(&[

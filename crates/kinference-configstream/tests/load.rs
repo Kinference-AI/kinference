@@ -1,7 +1,6 @@
 //! Load samples from Kinference's store to gatewayd's store, over a real
 //! connection with gatewayd's client.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,7 +16,7 @@ const FRESH: u64 = 7;
 const STALE: u64 = 8;
 
 /// One gateway, `edge/llm`, with one worker set and two workers.
-fn world() -> HashMap<(String, String), Snapshot> {
+fn world() -> Snapshot {
     let key = pb::WorkerSetKey {
         namespace: None,
         name: "a".into(),
@@ -49,7 +48,7 @@ fn world() -> HashMap<(String, String), Snapshot> {
             },
         );
     }
-    HashMap::from([(("edge".to_string(), "llm".to_string()), snapshot)])
+    snapshot
 }
 
 fn scrape_of(scrape: &MetricsRegistry, worker: u64, waiting: u32, age: Duration) {

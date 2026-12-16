@@ -98,7 +98,9 @@ compute without a cluster: the predicate grammar, the compile step that
 runs once per `InferencePolicy` revision, the resolution of the resources
 into the snapshot, candidate generation and selection, the explain trace,
 the lint, the manifest checks behind `kinfctl check` and the checks of a
-backend's URL, TLS settings and credential settings. The crate also
+backend's URL, TLS settings and credential settings. `resolve` also
+chooses the pool that the release serves: the oldest pool of the release
+namespace, which the controller passes in. The crate also
 holds the snapshot store that the controller fills and the router reads,
 and the Secret store that the controller fills and the config stream
 reads. The status writer reads the Secret store too, to check each
@@ -166,16 +168,21 @@ implementation and a recorded one for tests. Only the leader writes.
 
 ### `kinference-configstream`, in `crates/kinference-configstream`
 
-The config stream that gatewayd takes its config from. The snapshot of one
-gateway's resources, the difference between two snapshots, the server of
-`ConfigStream.Watch`, and the `gateway` section of the config. `translate`
-turns the section, the policy snapshot, the fleet's worker sets with their
-workers and the watched Secrets into one snapshot for each gateway. Each
-provider of the policy snapshot gives one dialable backend. A snapshot also holds the fleet state of the
-pools that the gateway's listeners name: the inference pools, their worker
-sets, the workers of those worker sets, and the settings of a pick. The
-publisher runs `translate` again on each change of the policy snapshot, of
-the set of worker sets, of a worker or of a watched Secret.
+The config stream that gatewayd takes its config from. The snapshot that
+every gatewayd of the release receives, the difference between two
+snapshots, the server of `ConfigStream.Watch`, and the `gateway` and
+`data_plane` sections of the config. `translate` turns the `data_plane`
+section, the policy snapshot, the fleet's worker sets with their workers
+and the watched Secrets into one snapshot. The snapshot holds one
+cleartext bind on `data_plane.inbound_port`, one listener without a
+hostname, and a route for the pool that the release accepted. Each
+provider of the accepted pool gives one dialable backend. The snapshot
+also holds the fleet state of the accepted pool: the inference pool, its
+worker sets, the workers of those worker sets, and the settings of a pick.
+The server sends the one snapshot to every gatewayd, and the `client_id`
+of a gatewayd only names it in the log. The publisher runs `translate`
+again on each change of the policy snapshot, of the set of worker sets, of
+a worker or of a watched Secret.
 
 Each open stream also sends the cached blocks of the workers that it has
 sent. The stream registers one block sink, sends a worker's blocks as one
@@ -190,7 +197,7 @@ publisher and the snapshot hold no load.
 **Invariants.** Only the server crate imports this crate. `tonic` stays in
 the `server` module. `Watch` sends nothing before the publisher's first
 publish, which waits until the policy snapshot, the Secret watches and the
-discovery of every configured pool have listed.
+discovery of the accepted pool have listed.
 
 ### `kinference`, the server crate at the top of `src`
 

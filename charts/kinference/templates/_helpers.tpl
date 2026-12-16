@@ -36,6 +36,7 @@ The rendered kinference config, as JSON: Helm reads every number in
 values.yaml as a float64, and `toJson` still writes `1000` as `1000`.
 */}}
 {{- define "kinference.config" -}}
+{{- include "kinference.checkValues" . -}}
 {{- $cfg := deepCopy (.Values.config | default dict) -}}
 {{- $_ := set $cfg "admin_listen" (printf "0.0.0.0:%d" (int .Values.service.adminPort)) -}}
 {{- /* Maps keyed by name become the lists kinference reads, so one entry (or
@@ -65,10 +66,11 @@ drops it. */ -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if include "kinference.gatewayEnabled" . -}}
-{{- $gateway := get $cfg "gateway" -}}
+{{- $gateway := get $cfg "gateway" | default dict -}}
+{{- $_ := set $cfg "gateway" $gateway -}}
+{{- $_ := set $gateway "enabled" true -}}
 {{- $_ := set $gateway "listen" (printf "0.0.0.0:%d" (int .Values.service.gatewayPort)) -}}
-{{- end -}}
+{{- $_ := set $cfg "data_plane" (dict "inbound_port" (int .Values.dataPlane.inboundPort)) -}}
 {{- if or .Values.tokenizers.existingClaim .Values.tokenizers.configMap -}}
 {{- $tokenize := get $cfg "tokenize" | default dict -}}
 {{- $_ := set $cfg "tokenize" $tokenize -}}
@@ -84,13 +86,6 @@ drops it. */ -}}
 {{/* Whether CRD-driven routing policy is on, which gates its RBAC. */}}
 {{- define "kinference.policyEnabled" -}}
 {{- if dig "policy" "enabled" false (.Values.config | default dict) -}}
-true
-{{- end -}}
-{{- end -}}
-
-{{/* Whether the config stream is on, which gates its port. */}}
-{{- define "kinference.gatewayEnabled" -}}
-{{- if dig "gateway" "enabled" false (.Values.config | default dict) -}}
 true
 {{- end -}}
 {{- end -}}
@@ -118,26 +113,34 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 
 {{/*
-The listener ports of the `config.gateway.gateways` entry that
-`gatewayd.clientId` names, as a JSON list without duplicates.
+Fails the render on a value that this chart no longer reads, and on a data
+plane that gatewayd can't serve.
 */}}
-{{- define "kinference.gatewayd.ports" -}}
-{{- if not (include "kinference.gatewayEnabled" .) -}}
-{{- fail "gatewayd.enabled needs config.gateway.enabled" -}}
+{{- define "kinference.checkValues" -}}
+{{- $moved := "the release serves its one pool on dataPlane.inboundPort; remove %s" -}}
+{{- if hasKey .Values "gatewayd" -}}
+{{- fail (printf $moved "the gatewayd block and set its values under dataPlane") -}}
 {{- end -}}
-{{- $id := required "gatewayd.enabled needs gatewayd.clientId" .Values.gatewayd.clientId -}}
-{{- $ports := list -}}
-{{- $found := false -}}
-{{- range $gw := dig "gateway" "gateways" (list) .Values.config -}}
-{{- if eq $gw.name $id -}}
-{{- $found = true -}}
-{{- range $l := $gw.listeners -}}
-{{- $ports = append $ports (int $l.port) -}}
+{{- $cfg := .Values.config | default dict -}}
+{{- $gateway := get $cfg "gateway" | default dict -}}
+{{- range $key := list "enabled" "gateways" -}}
+{{- if hasKey $gateway $key -}}
+{{- fail (printf $moved (printf "config.gateway.%s" $key)) -}}
 {{- end -}}
 {{- end -}}
+{{- if hasKey $cfg "data_plane" -}}
+{{- fail (printf $moved "config.data_plane") -}}
 {{- end -}}
-{{- if not $found -}}
-{{- fail (printf "gatewayd.clientId %q names no entry of config.gateway.gateways" $id) -}}
+{{- range $section := list "policy" "kubernetes" -}}
+{{- if not (dig $section "enabled" false $cfg) -}}
+{{- fail (printf "gatewayd needs config.%s.enabled" $section) -}}
 {{- end -}}
-{{- $ports | uniq | toJson -}}
+{{- end -}}
+{{- $port := int .Values.dataPlane.inboundPort -}}
+{{- if lt $port 1024 -}}
+{{- fail "dataPlane.inboundPort must be above 1023, because gatewayd runs as a non-root user" -}}
+{{- end -}}
+{{- if eq $port (int .Values.dataPlane.adminPort) -}}
+{{- fail "dataPlane.inboundPort must differ from dataPlane.adminPort" -}}
+{{- end -}}
 {{- end -}}

@@ -1,5 +1,5 @@
-//! The resources of one gateway, grouped by kind, and the difference
-//! between two snapshots.
+//! The resources that every gatewayd of the release receives, grouped by
+//! kind, and the difference between two snapshots.
 //!
 //! `diff` orders its passes bind, backend, secret, extension, listener,
 //! route, worker set, worker, inference pool, pick settings. The order is
@@ -13,24 +13,6 @@ use gateway_state::{
     BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey,
 };
 use kinference_policy::PoolKey;
-
-use crate::error::Error;
-
-/// `(namespace, name)` of a gateway.
-pub type GatewayId = (String, String);
-
-/// Parses `{namespace}/{name}`, the form of a `Hello`'s `client_id`.
-pub fn parse_gateway_id(s: &str) -> Result<GatewayId, Error> {
-    split_namespaced(s)
-        .map(|(ns, name)| (ns.to_string(), name.to_string()))
-        .ok_or_else(|| Error::GatewayName(s.to_string()))
-}
-
-/// Splits `{namespace}/{name}`. `None` when either part is empty.
-pub(crate) fn split_namespaced(s: &str) -> Option<(&str, &str)> {
-    s.split_once('/')
-        .filter(|(ns, name)| !ns.is_empty() && !name.is_empty())
-}
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Snapshot {

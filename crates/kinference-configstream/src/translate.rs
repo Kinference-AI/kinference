@@ -1,6 +1,6 @@
-//! From the `gateway` section, the policy snapshot, the fleet's worker sets
-//! and the watched Secrets to one snapshot for each configured gateway.
-//! Pure: it takes data and returns data.
+//! From the `data_plane` section, the policy snapshot, the fleet's worker
+//! sets and the watched Secrets to the one snapshot that every gatewayd of
+//! the release receives. Pure: it takes data and returns data.
 //!
 //! Endpoints and backend references are sorted by name, so that two calls
 //! over the same input give equal snapshots and `diff` sends nothing.
@@ -20,9 +20,8 @@ use kinference_policy::resolve::{
 use kinference_policy::secrets::{SecretIndex, TLS_CERT_KEY, TLS_KEY_KEY};
 use kinference_policy::{PoolId, PoolKey};
 
-use crate::config::{GatewayConfig, GatewayEntry, ListenerEntry, ListenerTlsEntry};
-use crate::error::Error;
-use crate::snapshot::{GatewayId, Snapshot, parse_gateway_id, split_namespaced, worker_set_key};
+use crate::config::DataPlaneConfig;
+use crate::snapshot::{Snapshot, worker_set_key};
 use dialable::{credential, dialable};
 
 /// The API calls that the picker supports.
@@ -91,32 +90,16 @@ pub struct Fleet {
     pub pick_settings: Option<PickSettings>,
 }
 
-/// Fails on a gateway name that is not `{namespace}/{name}`.
-pub fn translate(
-    cfg: &GatewayConfig,
-    policy: &PolicyIndex,
-    fleet: &Fleet,
-    secrets: &SecretIndex,
-) -> Result<HashMap<GatewayId, Snapshot>, Error> {
-    cfg.gateways
-        .iter()
-        .map(|gw| {
-            let id = parse_gateway_id(&gw.name)?;
-            let snapshot = gateway_snapshot(&id, gw, policy, fleet, secrets);
-            Ok((id, snapshot))
-        })
-        .collect()
-}
+/// The name of the one listener on the inbound port.
+const LISTENER: &str = "http";
 
-/// One bind for each listener port, one listener for each entry, one
-/// secret for each usable Secret that a listener or a provider names, and
-/// for each listener whose pool has a destination, one route and the
-/// backends of the pool.
-/// Each listener's pool also gives the inference pool, its worker sets and
-/// their workers.
-fn gateway_snapshot(
-    id: &GatewayId,
-    gw: &GatewayEntry,
+/// One bind on the inbound port and one listener without a hostname or TLS.
+/// For an accepted pool, the snapshot also holds the inference pool, its
+/// worker sets and their workers, and when the pool has a destination, one
+/// route, the backends of the pool and the secrets that its providers name.
+/// Without a route, gatewayd answers 404.
+pub fn translate(
+    data_plane: &DataPlaneConfig,
     policy: &PolicyIndex,
     fleet: &Fleet,
     secrets: &SecretIndex,
@@ -125,92 +108,61 @@ fn gateway_snapshot(
         pick_settings: fleet.pick_settings.as_ref().map(pick_settings),
         ..Snapshot::default()
     };
-    for l in &gw.listeners {
-        let port = l.port.get();
-        let bind = bind_name(id, port);
-        // gatewayd rejects a listener whose kind contradicts its bind.
-        // `validate` keeps the listeners of one port on one protocol.
-        let bind_protocol = match l.tls {
-            Some(_) => pb::BindProtocol::Tls,
-            None => pb::BindProtocol::Http,
-        };
-        snapshot
-            .binds
-            .entry(BindKey::new(&bind))
-            .or_insert_with(|| pb::BindUpsert {
-                name: bind.clone(),
-                address: Ipv4Addr::UNSPECIFIED.to_string(),
-                port: u32::from(port),
-                bind_protocol: bind_protocol as i32,
-            });
-        for (ns, name) in l.tls.iter().flat_map(certificate_refs) {
-            if let Some(secret) = tls_secret(ns, name, secrets) {
-                snapshot.secrets.insert(SecretKey::new(ns, name), secret);
-            }
-        }
-        let listener_key = ListenerKey::new(BindKey::new(&bind), &l.name);
-        snapshot.listeners.insert(
-            listener_key.clone(),
-            pb::ListenerUpsert {
-                key: Some(pb::ListenerKey {
-                    bind: bind.clone(),
-                    name: l.name.clone(),
-                }),
-                hostname: l.hostname.clone().unwrap_or_default(),
-                has_hostname: l.hostname.is_some(),
-                tls: l.tls.as_ref().map(|tls| pb::ListenerTls {
-                    mode: pb::TlsMode::Terminate as i32,
-                    certificate_refs: certificate_refs(tls)
-                        .map(|(ns, name)| pb::SecretKey {
-                            namespace: ns.to_string(),
-                            name: name.to_string(),
-                        })
-                        .collect(),
-                }),
-            },
-        );
+    let port = data_plane.inbound_port.get();
+    let bind = bind_name(port);
+    snapshot.binds.insert(
+        BindKey::new(&bind),
+        pb::BindUpsert {
+            name: bind.clone(),
+            address: Ipv4Addr::UNSPECIFIED.to_string(),
+            port: u32::from(port),
+            bind_protocol: pb::BindProtocol::Http as i32,
+        },
+    );
+    let listener_key = ListenerKey::new(BindKey::new(&bind), LISTENER);
+    snapshot.listeners.insert(
+        listener_key.clone(),
+        pb::ListenerUpsert {
+            key: Some(pb::ListenerKey {
+                bind: bind.clone(),
+                name: LISTENER.to_string(),
+            }),
+            hostname: String::new(),
+            has_hostname: false,
+            tls: None,
+        },
+    );
 
-        let Some(pool) = split_namespaced(&l.pool).and_then(|(ns, name)| policy.lookup(ns, name))
-        else {
-            continue;
-        };
-        insert_inference_pool(&mut snapshot, pool, fleet);
-        // A pick could choose no backend of a route without a backend
-        // reference.
-        if pool.destinations.is_empty() {
-            continue;
-        }
-        for ws in pool.local_destinations() {
-            snapshot
-                .backends
-                .entry(BackendKey::new(backend_name(ws)))
-                .or_insert_with(|| backend(ws, fleet));
-        }
-        for p in providers(pool) {
-            insert_provider(&mut snapshot, p, secrets);
-        }
-        snapshot.routes.insert(
-            RouteKey::new(listener_key, route_name(pool)),
-            route(&bind, l, pool),
-        );
+    let Some(pool) = policy.accepted() else {
+        return snapshot;
+    };
+    insert_inference_pool(&mut snapshot, pool, fleet);
+    // A pick could choose no backend of a route without a backend
+    // reference.
+    if pool.destinations.is_empty() {
+        return snapshot;
     }
+    for ws in pool.local_destinations() {
+        snapshot
+            .backends
+            .entry(BackendKey::new(backend_name(ws)))
+            .or_insert_with(|| backend(ws, fleet));
+    }
+    for p in providers(pool) {
+        insert_provider(&mut snapshot, p, secrets);
+    }
+    snapshot.routes.insert(
+        RouteKey::new(listener_key, route_name(pool)),
+        route(&bind, pool),
+    );
     snapshot
 }
 
-/// The `(namespace, name)` of each certificate Secret, in config order.
-fn certificate_refs(tls: &ListenerTlsEntry) -> impl Iterator<Item = (&str, &str)> {
-    tls.certificate_refs
-        .iter()
-        .filter_map(|r| split_namespaced(r))
-}
-
 /// The secret of one certificate Secret, with `tls.crt` and `tls.key` only.
-/// A Secret without `tls.key` travels with an empty key, and gatewayd then
-/// holds its listener inactive.
+/// A Secret without `tls.key` travels with an empty key.
 ///
 /// `None` for an absent Secret and for one without a UTF-8 chain. gatewayd
-/// rejects the whole update that holds such a secret, and it holds a
-/// listener inactive until the listener's secret arrives.
+/// rejects the whole update that holds such a secret.
 fn tls_secret(ns: &str, name: &str, secrets: &SecretIndex) -> Option<pb::SecretUpsert> {
     let (cert, key) = secrets.get(ns, name)?.certificate()?;
     Some(pb::SecretUpsert {
@@ -224,10 +176,9 @@ fn tls_secret(ns: &str, name: &str, secrets: &SecretIndex) -> Option<pb::SecretU
     })
 }
 
-/// The colon keeps a bind name apart from a listener that is named after
-/// a port.
-fn bind_name(id: &GatewayId, port: u16) -> String {
-    format!("{}/{}:{port}", id.0, id.1)
+/// A new port gives a new bind, so gatewayd closes the old socket.
+fn bind_name(port: u16) -> String {
+    format!("inbound:{port}")
 }
 
 fn route_name(pool: &ResolvedPool) -> String {
@@ -283,9 +234,8 @@ fn insert_provider(snapshot: &mut Snapshot, p: &ResolvedProvider, secrets: &Secr
 /// referenced key travels, and several backends may name several keys of
 /// one Secret, so the keys merge.
 ///
-/// A secret has one shape on the stream. A Secret that a listener or a CA
-/// reference also names travels as a certificate, and its credential does
-/// not travel.
+/// A secret has one shape on the stream. A Secret that a CA reference also
+/// names travels as a certificate, and its credential does not travel.
 fn insert_credential(
     snapshot: &mut Snapshot,
     secret: &pb::SecretKey,
@@ -544,14 +494,12 @@ fn backend(ws: &ResolvedWorkerSet, fleet: &Fleet) -> pb::BackendUpsert {
     }
 }
 
-/// The route of one listener: the listener's hostname on each API path, the
-/// reference to `pool`, and every destination of `pool`.
-fn route(bind: &str, l: &ListenerEntry, pool: &ResolvedPool) -> pb::HttpRouteUpsert {
+/// The route of the listener: each API path for every host, the reference
+/// to `pool`, and every destination of `pool`.
+fn route(bind: &str, pool: &ResolvedPool) -> pb::HttpRouteUpsert {
     let matches = API_PATHS
         .iter()
         .map(|path| pb::HttpMatch {
-            host: l.hostname.clone().unwrap_or_default(),
-            has_host: l.hostname.is_some(),
             path: Some(pb::PathMatch {
                 kind: pb::PathMatchKind::Exact as i32,
                 value: (*path).to_string(),
@@ -572,7 +520,7 @@ fn route(bind: &str, l: &ListenerEntry, pool: &ResolvedPool) -> pb::HttpRouteUps
     pb::HttpRouteUpsert {
         key: Some(pb::RouteKey {
             bind: bind.to_string(),
-            listener: l.name.clone(),
+            listener: LISTENER.to_string(),
             name: route_name(pool),
         }),
         matches,
@@ -598,46 +546,22 @@ mod tests {
     };
     use kinference_policy::crd::InferenceProvider;
 
-    fn listener(name: &str, port: u16, hostname: Option<&str>) -> ListenerEntry {
-        ListenerEntry {
-            name: name.to_string(),
-            port: NonZeroU16::new(port).unwrap(),
-            hostname: hostname.map(str::to_string),
-            tls: None,
-            pool: "prod/chat".to_string(),
+    const BIND: &str = "inbound:8080";
+
+    fn data_plane(port: u16) -> DataPlaneConfig {
+        DataPlaneConfig {
+            inbound_port: NonZeroU16::new(port).unwrap(),
         }
     }
 
-    /// `translate` over an empty policy snapshot and no workers.
-    fn translate_cfg(cfg: &GatewayConfig) -> Result<HashMap<GatewayId, Snapshot>, Error> {
+    /// `translate` on the inbound port 8080, without Secrets.
+    fn translate_on_8080(policy: &PolicyIndex, fleet: &Fleet) -> Snapshot {
         translate(
-            cfg,
-            &PolicyIndex::listed_empty(),
-            &Fleet::default(),
+            &data_plane(8080),
+            policy,
+            fleet,
             &SecretIndex::listed_empty(),
         )
-    }
-
-    fn tls_listener(name: &str, port: u16, refs: &[&str]) -> ListenerEntry {
-        ListenerEntry {
-            tls: Some(ListenerTlsEntry {
-                certificate_refs: refs.iter().map(|r| (*r).to_string()).collect(),
-            }),
-            ..listener(name, port, Some("llm.example.com"))
-        }
-    }
-
-    /// `translate` over one gateway, `edge/llm`, an empty policy snapshot
-    /// and `secrets`.
-    fn translate_tls(listeners: Vec<ListenerEntry>, secrets: &[Arc<Secret>]) -> Snapshot {
-        let mut world = translate(
-            &cfg(&[("edge/llm", listeners)]),
-            &PolicyIndex::listed_empty(),
-            &Fleet::default(),
-            &SecretIndex::build(secrets),
-        )
-        .unwrap();
-        world.remove(&id("edge", "llm")).unwrap()
     }
 
     fn worker(id: u64, name: &str, addr: &str) -> Worker {
@@ -687,62 +611,64 @@ mod tests {
             .collect()
     }
 
-    fn cfg(gateways: &[(&str, Vec<ListenerEntry>)]) -> GatewayConfig {
-        GatewayConfig {
-            gateways: gateways
-                .iter()
-                .map(|(name, listeners)| GatewayEntry {
-                    name: (*name).to_string(),
-                    listeners: listeners.clone(),
-                })
-                .collect(),
-            ..GatewayConfig::default()
-        }
-    }
-
-    fn id(ns: &str, name: &str) -> GatewayId {
-        (ns.to_string(), name.to_string())
-    }
-
-    fn listener_key(bind: &str, name: &str) -> ListenerKey {
-        ListenerKey::new(BindKey::new(bind), name)
+    fn listener_key() -> ListenerKey {
+        ListenerKey::new(BindKey::new(BIND), LISTENER)
     }
 
     #[test]
-    fn a_gateway_without_listeners_gets_an_empty_snapshot() {
-        let world = translate_cfg(&cfg(&[("edge/llm", vec![]), ("edge/batch", vec![])])).unwrap();
-        assert_eq!(world.len(), 2);
-        let snapshot = &world[&id("edge", "llm")];
-        assert_eq!(snapshot, &Snapshot::default());
+    fn the_inbound_port_gives_one_bind_and_one_listener_without_a_hostname_or_tls() {
+        let snapshot = translate(
+            &data_plane(9090),
+            &PolicyIndex::listed_empty(),
+            &Fleet::default(),
+            &SecretIndex::listed_empty(),
+        );
+
+        assert_eq!(snapshot.binds.len(), 1);
+        assert_eq!(
+            snapshot.binds.get(&BindKey::new("inbound:9090")),
+            Some(&pb::BindUpsert {
+                name: "inbound:9090".to_string(),
+                address: "0.0.0.0".to_string(),
+                port: 9090,
+                bind_protocol: pb::BindProtocol::Http as i32,
+            }),
+        );
+        assert_eq!(snapshot.listeners.len(), 1);
+        assert_eq!(
+            snapshot
+                .listeners
+                .get(&ListenerKey::new(BindKey::new("inbound:9090"), "http")),
+            Some(&pb::ListenerUpsert {
+                key: Some(pb::ListenerKey {
+                    bind: "inbound:9090".to_string(),
+                    name: "http".to_string(),
+                }),
+                hostname: String::new(),
+                has_hostname: false,
+                tls: None,
+            }),
+        );
+        assert!(snapshot.routes.is_empty());
+        assert!(snapshot.secrets.is_empty());
     }
 
     #[test]
-    fn a_listener_gives_one_route_for_its_hostname_and_pool() {
+    fn the_accepted_pool_gets_one_route_on_each_api_path_for_every_host() {
         let a = PoolId::from_raw(1);
         let b = PoolId::from_raw(2);
         let policy = index(
             &[pool("prod", "chat", &["b", "a"])],
             &[worker_set("prod", "a", a), worker_set("prod", "b", b)],
         );
-        let world = translate(
-            &cfg(&[(
-                "edge/llm",
-                vec![listener("http", 8080, Some("llm.example.com"))],
-            )]),
-            &policy,
-            &Fleet::default(),
-            &SecretIndex::listed_empty(),
-        )
-        .unwrap();
-        let snapshot = &world[&id("edge", "llm")];
+        let snapshot = translate_on_8080(&policy, &Fleet::default());
 
         assert_eq!(snapshot.routes.len(), 1);
-        let route =
-            &snapshot.routes[&RouteKey::new(listener_key("edge/llm:8080", "http"), "prod/chat")];
+        let route = &snapshot.routes[&RouteKey::new(listener_key(), "prod/chat")];
         assert_eq!(
             route.key,
             Some(pb::RouteKey {
-                bind: "edge/llm:8080".to_string(),
+                bind: BIND.to_string(),
                 listener: "http".to_string(),
                 name: "prod/chat".to_string(),
             }),
@@ -759,9 +685,9 @@ mod tests {
         assert_eq!(
             matches,
             [
-                ("llm.example.com", true, exact, "/v1/chat/completions"),
-                ("llm.example.com", true, exact, "/v1/messages"),
-                ("llm.example.com", true, exact, "/v1/messages/count_tokens"),
+                ("", false, exact, "/v1/chat/completions"),
+                ("", false, exact, "/v1/messages"),
+                ("", false, exact, "/v1/messages/count_tokens"),
             ],
         );
         assert_eq!(
@@ -789,28 +715,6 @@ mod tests {
     }
 
     #[test]
-    fn a_route_without_a_hostname_matches_every_host() {
-        let policy = index(
-            &[pool("prod", "chat", &["a"])],
-            &[worker_set("prod", "a", PoolId::from_raw(1))],
-        );
-        let world = translate(
-            &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
-            &policy,
-            &Fleet::default(),
-            &SecretIndex::listed_empty(),
-        )
-        .unwrap();
-        let route = world[&id("edge", "llm")].routes.values().next().unwrap();
-        assert!(
-            route
-                .matches
-                .iter()
-                .all(|m| !m.has_host && m.host.is_empty())
-        );
-    }
-
-    #[test]
     fn a_worker_set_gives_one_backend_with_its_workers_sorted_by_name() {
         let a = PoolId::from_raw(1);
         let policy = index(
@@ -829,69 +733,56 @@ mod tests {
                 worker(3, "pod-c", "vllm.example.com:8000"),
             ],
         )]);
-        let world = translate(
-            &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
-            &policy,
-            &workers,
-            &SecretIndex::listed_empty(),
-        )
-        .unwrap();
-        let snapshot = &world[&id("edge", "llm")];
+        let snapshot = translate_on_8080(&policy, &workers);
 
         assert_eq!(snapshot.backends.len(), 2);
         assert_eq!(
-            endpoints(snapshot, "workerset/prod/a"),
+            endpoints(&snapshot, "workerset/prod/a"),
             [
                 ("pod-a".to_string(), "10.0.0.1".to_string(), 8000),
                 ("pod-b".to_string(), "10.0.0.2".to_string(), 8000),
             ],
         );
-        assert!(endpoints(snapshot, "workerset/prod/empty").is_empty());
+        assert!(endpoints(&snapshot, "workerset/prod/empty").is_empty());
     }
 
-    /// A gateway gets the inference pools that its listeners name, the worker
-    /// sets of those pools and the workers of those worker sets.
+    /// The snapshot holds the accepted pool, its worker sets and their
+    /// workers, and nothing of a conflicted pool.
     #[test]
-    fn a_gateway_gets_the_fleet_state_of_its_own_pools() {
+    fn only_the_accepted_pool_and_its_fleet_state_travel() {
         let (a, b) = (PoolId::from_raw(1), PoolId::from_raw(2));
+        // Neither pool has a timestamp, so `chat` wins on the name.
         let policy = index(
-            &[pool("prod", "chat", &["a"]), pool("prod", "batch", &["b"])],
+            &[
+                pool("prod", "zz-batch", &["b"]),
+                pool("prod", "chat", &["a"]),
+            ],
             &[worker_set("prod", "a", a), worker_set("prod", "b", b)],
         );
         let fleet = fleet(vec![
             (a, "a", vec![worker(1, "pod-a", "10.0.0.1:8000")]),
             (b, "b", vec![worker(2, "pod-b", "10.0.0.2:8000")]),
         ]);
-        let batch = ListenerEntry {
-            pool: "prod/batch".to_string(),
-            ..listener("http", 8080, None)
-        };
-        let world = translate(
-            &cfg(&[
-                ("edge/llm", vec![listener("http", 8080, None)]),
-                ("edge/batch", vec![batch]),
-            ]),
-            &policy,
-            &fleet,
-            &SecretIndex::listed_empty(),
-        )
-        .unwrap();
+        let snapshot = translate_on_8080(&policy, &fleet);
 
-        let llm = &world[&id("edge", "llm")];
         let key = PoolKey::namespaced("prod", "a");
-        assert_eq!(llm.worker_sets.keys().collect::<Vec<_>>(), [&key]);
-        assert_eq!(llm.workers.keys().collect::<Vec<_>>(), [&1]);
-        assert!(llm.pick_settings.is_some());
-        let set = &llm.worker_sets[&key];
+        assert_eq!(snapshot.worker_sets.keys().collect::<Vec<_>>(), [&key]);
+        assert_eq!(snapshot.workers.keys().collect::<Vec<_>>(), [&1]);
+        assert_eq!(
+            snapshot.routes.keys().collect::<Vec<_>>(),
+            [&RouteKey::new(listener_key(), "prod/chat")],
+        );
+        assert!(snapshot.pick_settings.is_some());
+        let set = &snapshot.worker_sets[&key];
         assert_eq!(set.service_name, "a");
         assert_eq!(set.tokenize_mode, pb::TokenizeMode::Render as i32);
-        let worker = &llm.workers[&1];
+        let worker = &snapshot.workers[&1];
         assert_eq!(worker.worker_set, Some(worker_set_key(&key)));
         assert_eq!(worker.models[0].context_length, Some(4096));
         assert_eq!(worker.block_size, Some(32));
 
-        let [pool] = llm.inference_pools.values().collect::<Vec<_>>()[..] else {
-            panic!("one inference pool: {:?}", llm.inference_pools);
+        let [pool] = snapshot.inference_pools.values().collect::<Vec<_>>()[..] else {
+            panic!("one inference pool: {:?}", snapshot.inference_pools);
         };
         assert_eq!(pool.key.as_ref().unwrap().name, "chat");
         assert_eq!(
@@ -902,9 +793,6 @@ mod tests {
             pool.policy,
             Some(pb::inference_pool_upsert::Policy::ServeAsAsked(_))
         ));
-
-        let batch = &world[&id("edge", "batch")];
-        assert_eq!(batch.workers.keys().collect::<Vec<_>>(), [&2]);
     }
 
     /// A destination whose worker set the fleet lacks is left out of the
@@ -915,14 +803,7 @@ mod tests {
             &[pool("prod", "chat", &["a"])],
             &[worker_set("prod", "a", PoolId::from_raw(1))],
         );
-        let world = translate(
-            &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
-            &policy,
-            &Fleet::default(),
-            &SecretIndex::listed_empty(),
-        )
-        .unwrap();
-        let snapshot = &world[&id("edge", "llm")];
+        let snapshot = translate_on_8080(&policy, &Fleet::default());
 
         let pool = &snapshot.inference_pools[&InferencePoolKey::new("prod", "chat")];
         assert!(pool.destinations.is_empty());
@@ -931,264 +812,22 @@ mod tests {
     }
 
     #[test]
-    fn listeners_that_share_a_pool_share_its_backends() {
-        let policy = index(
-            &[pool("prod", "chat", &["a"])],
-            &[worker_set("prod", "a", PoolId::from_raw(1))],
-        );
-        let world = translate(
-            &cfg(&[(
-                "edge/llm",
-                vec![
-                    listener("a", 8080, Some("a.example.com")),
-                    listener("b", 8080, Some("b.example.com")),
-                ],
-            )]),
-            &policy,
-            &Fleet::default(),
-            &SecretIndex::listed_empty(),
-        )
-        .unwrap();
-        let snapshot = &world[&id("edge", "llm")];
-        assert_eq!(snapshot.routes.len(), 2);
-        assert_eq!(snapshot.backends.len(), 1);
-    }
-
-    #[test]
-    fn a_pool_that_is_unknown_or_has_no_destination_gives_no_route() {
-        // `prod/chat` lists a worker set that does not exist.
+    fn without_an_accepted_pool_or_a_destination_there_is_no_route() {
+        // `prod/chat` lists a worker set that does not exist. `other/chat`
+        // lies outside the release namespace.
         for policy in [
             PolicyIndex::listed_empty(),
             index(&[pool("prod", "chat", &["gone"])], &[]),
+            index(
+                &[pool("other", "chat", &["a"])],
+                &[worker_set("other", "a", PoolId::from_raw(1))],
+            ),
         ] {
-            let world = translate(
-                &cfg(&[("edge/llm", vec![listener("http", 8080, None)])]),
-                &policy,
-                &Fleet::default(),
-                &SecretIndex::listed_empty(),
-            )
-            .unwrap();
-            let snapshot = &world[&id("edge", "llm")];
+            let snapshot = translate_on_8080(&policy, &Fleet::default());
             assert_eq!(snapshot.listeners.len(), 1);
             assert!(snapshot.routes.is_empty());
             assert!(snapshot.backends.is_empty());
         }
-    }
-
-    #[test]
-    fn a_malformed_gateway_name_is_an_error() {
-        assert_eq!(
-            translate_cfg(&cfg(&[("llm", vec![])])),
-            Err(Error::GatewayName("llm".to_string())),
-        );
-    }
-
-    #[test]
-    fn a_listener_gives_one_bind_and_one_listener() {
-        let world = translate_cfg(&cfg(&[(
-            "edge/llm",
-            vec![listener("http", 8080, Some("llm.example.com"))],
-        )]))
-        .unwrap();
-        let snapshot = &world[&id("edge", "llm")];
-
-        assert_eq!(snapshot.binds.len(), 1);
-        assert_eq!(
-            snapshot.binds.get(&BindKey::new("edge/llm:8080")),
-            Some(&pb::BindUpsert {
-                name: "edge/llm:8080".to_string(),
-                address: "0.0.0.0".to_string(),
-                port: 8080,
-                bind_protocol: pb::BindProtocol::Http as i32,
-            }),
-        );
-        assert_eq!(snapshot.listeners.len(), 1);
-        assert_eq!(
-            snapshot
-                .listeners
-                .get(&listener_key("edge/llm:8080", "http")),
-            Some(&pb::ListenerUpsert {
-                key: Some(pb::ListenerKey {
-                    bind: "edge/llm:8080".to_string(),
-                    name: "http".to_string(),
-                }),
-                hostname: "llm.example.com".to_string(),
-                has_hostname: true,
-                tls: None,
-            }),
-        );
-        assert!(snapshot.routes.is_empty());
-    }
-
-    #[test]
-    fn listeners_on_one_port_share_one_bind() {
-        let world = translate_cfg(&cfg(&[(
-            "edge/llm",
-            vec![
-                listener("a", 8080, Some("a.example.com")),
-                listener("b", 8080, Some("b.example.com")),
-                listener("c", 8081, Some("a.example.com")),
-            ],
-        )]))
-        .unwrap();
-        let snapshot = &world[&id("edge", "llm")];
-
-        assert_eq!(snapshot.binds.len(), 2);
-        assert_eq!(snapshot.listeners.len(), 3);
-        for (bind, name) in [
-            ("edge/llm:8080", "a"),
-            ("edge/llm:8080", "b"),
-            ("edge/llm:8081", "c"),
-        ] {
-            assert!(
-                snapshot.listeners.contains_key(&listener_key(bind, name)),
-                "{bind} {name}",
-            );
-        }
-    }
-
-    #[test]
-    fn a_listener_without_a_hostname_has_no_hostname() {
-        let world =
-            translate_cfg(&cfg(&[("edge/llm", vec![listener("http", 8080, None)])])).unwrap();
-        let l = &world[&id("edge", "llm")].listeners[&listener_key("edge/llm:8080", "http")];
-        assert!(!l.has_hostname);
-        assert!(l.hostname.is_empty());
-    }
-
-    #[test]
-    fn two_gateways_on_one_port_each_get_their_own_bind() {
-        let world = translate_cfg(&cfg(&[
-            ("edge/llm", vec![listener("http", 8080, None)]),
-            ("edge/batch", vec![listener("http", 8080, None)]),
-        ]))
-        .unwrap();
-        assert!(
-            world[&id("edge", "llm")]
-                .binds
-                .contains_key(&BindKey::new("edge/llm:8080"))
-        );
-        assert!(
-            world[&id("edge", "batch")]
-                .binds
-                .contains_key(&BindKey::new("edge/batch:8080"))
-        );
-    }
-
-    #[test]
-    fn a_tls_listener_gives_a_tls_bind_a_terminating_listener_and_its_secret() {
-        let snapshot = translate_tls(
-            vec![tls_listener("https", 443, &["edge/llm-cert"])],
-            &[k8s_secret(
-                "edge",
-                "llm-cert",
-                &[
-                    ("tls.crt", b"chain"),
-                    ("tls.key", b"key"),
-                    ("ca.crt", b"ca"),
-                ],
-            )],
-        );
-
-        let bind = &snapshot.binds[&BindKey::new("edge/llm:443")];
-        assert_eq!(bind.bind_protocol, pb::BindProtocol::Tls as i32);
-        let l = &snapshot.listeners[&listener_key("edge/llm:443", "https")];
-        assert_eq!(
-            l.tls,
-            Some(pb::ListenerTls {
-                mode: pb::TlsMode::Terminate as i32,
-                certificate_refs: vec![pb::SecretKey {
-                    namespace: "edge".to_string(),
-                    name: "llm-cert".to_string(),
-                }],
-            }),
-        );
-        assert_eq!(snapshot.secrets.len(), 1);
-        assert_eq!(
-            snapshot.secrets[&SecretKey::new("edge", "llm-cert")],
-            pb::SecretUpsert {
-                namespace: "edge".to_string(),
-                name: "llm-cert".to_string(),
-                r#type: pb::SecretType::Tls as i32,
-                data: HashMap::from([
-                    ("tls.crt".to_string(), b"chain".to_vec()),
-                    ("tls.key".to_string(), b"key".to_vec()),
-                ]),
-            },
-        );
-    }
-
-    #[test]
-    fn certificate_refs_keep_the_order_of_the_config() {
-        let snapshot = translate_tls(vec![tls_listener("https", 443, &["prod/b", "edge/a"])], &[]);
-        let tls = snapshot.listeners[&listener_key("edge/llm:443", "https")]
-            .tls
-            .clone()
-            .unwrap();
-        let refs: Vec<(&str, &str)> = tls
-            .certificate_refs
-            .iter()
-            .map(|r| (r.namespace.as_str(), r.name.as_str()))
-            .collect();
-        assert_eq!(refs, [("prod", "b"), ("edge", "a")]);
-    }
-
-    #[test]
-    fn listeners_that_name_one_secret_share_it() {
-        let snapshot = translate_tls(
-            vec![
-                tls_listener("a", 443, &["edge/llm-cert"]),
-                ListenerEntry {
-                    hostname: Some("b.example.com".to_string()),
-                    ..tls_listener("b", 443, &["edge/llm-cert"])
-                },
-            ],
-            &[k8s_secret("edge", "llm-cert", &[("tls.crt", b"chain")])],
-        );
-        assert_eq!(snapshot.listeners.len(), 2);
-        assert_eq!(snapshot.secrets.len(), 1);
-    }
-
-    #[test]
-    fn a_secret_without_a_key_travels_with_an_empty_key() {
-        let snapshot = translate_tls(
-            vec![tls_listener("https", 443, &["edge/llm-cert"])],
-            &[k8s_secret("edge", "llm-cert", &[("tls.crt", b"chain")])],
-        );
-        let secret = &snapshot.secrets[&SecretKey::new("edge", "llm-cert")];
-        assert_eq!(secret.data["tls.key"], b"");
-    }
-
-    #[test]
-    fn a_secret_that_is_absent_or_has_no_usable_chain_is_not_sent() {
-        for secrets in [
-            vec![],
-            vec![k8s_secret("edge", "llm-cert", &[("tls.key", b"key")])],
-            vec![k8s_secret("edge", "llm-cert", &[("tls.crt", b"")])],
-            vec![k8s_secret("edge", "llm-cert", &[("tls.crt", b"\xff")])],
-            vec![k8s_secret(
-                "edge",
-                "llm-cert",
-                &[("tls.crt", b"chain"), ("tls.key", b"\xff")],
-            )],
-        ] {
-            let snapshot = translate_tls(
-                vec![tls_listener("https", 443, &["edge/llm-cert"])],
-                &secrets,
-            );
-            assert!(snapshot.secrets.is_empty(), "{secrets:?}");
-            let l = &snapshot.listeners[&listener_key("edge/llm:443", "https")];
-            assert!(l.tls.is_some());
-        }
-    }
-
-    #[test]
-    fn a_secret_that_no_listener_names_is_not_sent() {
-        let secrets = [k8s_secret("edge", "llm-cert", &[("tls.crt", b"chain")])];
-        let snapshot = translate_tls(vec![listener("http", 8080, None)], &secrets);
-        assert!(snapshot.secrets.is_empty());
-        let l = &snapshot.listeners[&listener_key("edge/llm:8080", "http")];
-        assert_eq!(l.tls, None);
     }
 
     const API_KEY: &str = "ApiKey";
@@ -1206,10 +845,9 @@ mod tests {
         )
     }
 
-    /// `translate` over `listeners` of `edge/llm`, whose pool `prod/chat`
-    /// lists the worker set `a` and `providers`.
+    /// `translate` over the accepted pool `prod/chat`, which lists the
+    /// worker set `a` and `providers`.
     fn translate_providers(
-        listeners: Vec<ListenerEntry>,
         providers: &[Arc<InferenceProvider>],
         secrets: &[Arc<Secret>],
     ) -> Snapshot {
@@ -1222,18 +860,12 @@ mod tests {
             &[worker_set("prod", "a", PoolId::from_raw(1))],
             providers,
         );
-        let mut world = translate(
-            &cfg(&[("edge/llm", listeners)]),
+        translate(
+            &data_plane(8080),
             &policy,
             &Fleet::default(),
             &SecretIndex::build(secrets),
         )
-        .unwrap();
-        world.remove(&id("edge", "llm")).unwrap()
-    }
-
-    fn http() -> Vec<ListenerEntry> {
-        vec![listener("http", 8080, None)]
     }
 
     fn dialable_of<'a>(snapshot: &'a Snapshot, backend: &str) -> &'a pb::Dialable {
@@ -1253,7 +885,6 @@ mod tests {
     #[test]
     fn a_provider_gives_a_dialable_backend_under_its_own_key() {
         let snapshot = translate_providers(
-            http(),
             &[keyed_provider("openai", "openai-key", "token")],
             &[k8s_secret("prod", "openai-key", &[("token", b"sk-1")])],
         );
@@ -1294,7 +925,6 @@ mod tests {
     #[test]
     fn only_the_referenced_key_of_a_credential_secret_travels() {
         let snapshot = translate_providers(
-            http(),
             &[keyed_provider("openai", "keys", "token")],
             &[k8s_secret(
                 "prod",
@@ -1317,7 +947,6 @@ mod tests {
     #[test]
     fn providers_that_name_two_keys_of_one_secret_share_one_secret() {
         let snapshot = translate_providers(
-            http(),
             &[
                 keyed_provider("openai", "keys", "openai"),
                 keyed_provider("anthropic", "keys", "anthropic"),
@@ -1348,11 +977,8 @@ mod tests {
             vec![],
             vec![k8s_secret("prod", "openai-key", &[("other", b"sk-1")])],
         ] {
-            let snapshot = translate_providers(
-                http(),
-                &[keyed_provider("openai", "openai-key", "token")],
-                &secrets,
-            );
+            let snapshot =
+                translate_providers(&[keyed_provider("openai", "openai-key", "token")], &secrets);
             assert!(snapshot.secrets.is_empty(), "{secrets:?}");
             assert_eq!(
                 credential(dialable_of(&snapshot, "provider/prod/openai"))
@@ -1374,7 +1000,6 @@ mod tests {
             }),
         );
         let snapshot = translate_providers(
-            http(),
             &[internal],
             &[k8s_secret("prod", "roots", &[("tls.crt", b"chain")])],
         );
@@ -1382,38 +1007,6 @@ mod tests {
         assert_eq!(secret.r#type, pb::SecretType::Tls as i32);
         assert_eq!(secret.data["tls.crt"], b"chain");
         assert_eq!(secret.data["tls.key"], b"");
-    }
-
-    #[test]
-    fn a_secret_named_as_a_certificate_and_as_a_credential_travels_as_a_certificate() {
-        let secrets = [k8s_secret(
-            "prod",
-            "shared",
-            &[
-                ("tls.crt", b"chain"),
-                ("tls.key", b"key"),
-                ("token", b"sk-1"),
-            ],
-        )];
-        let plain = listener("http", 8080, Some("a.example.com"));
-        let tls = tls_listener("https", 443, &["prod/shared"]);
-        // The provider's credential is inserted before and after the
-        // listener's certificate.
-        for listeners in [vec![plain.clone(), tls.clone()], vec![tls, plain]] {
-            let snapshot = translate_providers(
-                listeners,
-                &[keyed_provider("openai", "shared", "token")],
-                &secrets,
-            );
-            let secret = &snapshot.secrets[&SecretKey::new("prod", "shared")];
-            assert_eq!(secret.r#type, pb::SecretType::Tls as i32);
-            assert!(!secret.data.contains_key("token"));
-            assert!(
-                snapshot
-                    .backends
-                    .contains_key(&BackendKey::new("provider/prod/openai"))
-            );
-        }
     }
 
     /// A provider that `resolve` rejected is in no route, so every backend
@@ -1426,7 +1019,6 @@ mod tests {
             serde_json::json!({"baseURL": "ftp://broken.example.com"}),
         );
         let snapshot = translate_providers(
-            http(),
             &[keyed_provider("openai", "openai-key", "token"), invalid],
             &[],
         );
@@ -1449,22 +1041,14 @@ mod tests {
             &[],
             &[keyed_provider("openai", "openai-key", "token")],
         );
-        let world = translate(
-            &cfg(&[("edge/llm", http())]),
-            &policy,
-            &Fleet::default(),
-            &SecretIndex::listed_empty(),
-        )
-        .unwrap();
-        let snapshot = &world[&id("edge", "llm")];
-        assert_eq!(backend_refs(snapshot), ["provider/prod/openai"]);
+        let snapshot = translate_on_8080(&policy, &Fleet::default());
+        assert_eq!(backend_refs(&snapshot), ["provider/prod/openai"]);
         assert_eq!(snapshot.backends.len(), 1);
     }
 
     #[test]
     fn each_provider_gets_its_own_backend() {
         let snapshot = translate_providers(
-            http(),
             &[
                 keyed_provider("gpt", "openai-key", "token"),
                 keyed_provider("gpt-mini", "openai-key", "token"),
@@ -1486,7 +1070,6 @@ mod tests {
     fn two_calls_over_the_same_providers_give_equal_snapshots() {
         let call = || {
             translate_providers(
-                http(),
                 &[
                     keyed_provider("openai", "keys", "openai"),
                     keyed_provider("anthropic", "keys", "anthropic"),
