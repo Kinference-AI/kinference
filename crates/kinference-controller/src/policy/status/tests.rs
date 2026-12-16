@@ -757,6 +757,24 @@ fn no_destinations_means_not_accepted() {
 }
 
 #[test]
+fn a_conflicted_pool_is_not_accepted_and_names_the_accepted_pool() {
+    let r = ResolvedPool {
+        acceptance: kinference_policy::resolve::Acceptance::Conflicted("older".into()),
+        ..resolved(vec![dest("good", &[])], vec![])
+    };
+    let s = desired_pool_status(&r, &HashMap::new(), None);
+    let accepted = s
+        .conditions
+        .iter()
+        .find(|c| c.r#type == "Accepted")
+        .unwrap();
+    assert_eq!(accepted.status, "False");
+    assert_eq!(accepted.reason, "Conflicted");
+    assert_eq!(accepted.message, "the release serves pool `older`");
+    assert_eq!(s.state.as_deref(), Some("Conflicted"));
+}
+
+#[test]
 fn last_transition_time_is_stable_while_the_condition_holds() {
     let r = resolved(vec![dest("good", &[])], vec![]);
     let first = desired_pool_status(&r, &facts(1, &[]), None);
@@ -1027,6 +1045,28 @@ async fn a_listed_snapshot_patches_every_object_it_describes() {
         pool.status.is_some(),
         "the recording holds what was patched"
     );
+}
+
+#[tokio::test]
+async fn a_pool_outside_the_release_namespace_gets_no_status() {
+    let pool = InferencePool {
+        metadata: cr_meta("chat"),
+        spec: Default::default(),
+        status: None,
+    };
+    let resolved = ResolvedPool {
+        acceptance: kinference_policy::resolve::Acceptance::OutsideReleaseNamespace,
+        ..resolved(vec![], vec![])
+    };
+    let api = Recorded::default().with([pool]);
+    let ((w, _tx), _) = writer_over(api.clone(), true);
+    w.store.publish(Arc::new(
+        kinference_policy::resolve::PolicyIndex::from_pools([Arc::new(resolved)]),
+    ));
+
+    w.reconcile_once().await;
+
+    assert_eq!(patched_keys(&api), Vec::<Key>::new());
 }
 
 /// The `ResolvedRefs` status of the recorded provider `infra/openai`.

@@ -22,7 +22,7 @@ use kinference_policy::crd::{
     UnresolvedDestination, WorkerSetModelStatus,
 };
 use kinference_policy::resolve::{
-    DanglingPolicy, ResolvedPolicy, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
+    Acceptance, DanglingPolicy, ResolvedPolicy, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
     UnresolvedReason,
 };
 use kinference_policy::secrets::{SecretIndex, SecretStore, TLS_CERT_KEY};
@@ -286,16 +286,24 @@ pub fn desired_pool_status(
 
     // Unresolved destinations don't retract `Accepted`, since a pool with one
     // good destination still routes.
-    let accepted_ok = !resolved.destinations.is_empty();
-    let accepted_reason = if accepted_ok {
-        "Accepted"
-    } else {
-        "NoDestinations"
+    let (accepted_ok, accepted_reason, accepted_msg) = match &resolved.acceptance {
+        Acceptance::Conflicted(accepted) => (
+            false,
+            "Conflicted",
+            format!("the release serves pool `{accepted}`"),
+        ),
+        _ => {
+            let msg = format!(
+                "{} destination(s) resolved to a routable pool",
+                resolved.destinations.len()
+            );
+            if resolved.destinations.is_empty() {
+                (false, "NoDestinations", msg)
+            } else {
+                (true, "Accepted", msg)
+            }
+        }
     };
-    let accepted_msg = format!(
-        "{} destination(s) resolved to a routable pool",
-        resolved.destinations.len()
-    );
 
     let own = previous.map(|s| s.conditions.as_slice());
     InferencePoolStatus {
@@ -972,21 +980,25 @@ impl<A: ApiServer> StatusWriter<A> {
 
         for resolved in snapshot.pools() {
             // --- pool -----------------------------------------------------
-            let prev = self.previous::<InferencePoolStatus>(
-                "InferencePool",
-                &resolved.namespace,
-                &resolved.name,
-                resolved.uid.as_deref(),
-            );
-            let desired = desired_pool_status(resolved, &facts, prev.as_ref());
-            self.patch::<InferencePool>(
-                "InferencePool",
-                &resolved.namespace,
-                &resolved.name,
-                resolved.uid.as_deref(),
-                &desired,
-            )
-            .await;
+            //
+            // A pool of another namespace may belong to another release.
+            if resolved.acceptance != Acceptance::OutsideReleaseNamespace {
+                let prev = self.previous::<InferencePoolStatus>(
+                    "InferencePool",
+                    &resolved.namespace,
+                    &resolved.name,
+                    resolved.uid.as_deref(),
+                );
+                let desired = desired_pool_status(resolved, &facts, prev.as_ref());
+                self.patch::<InferencePool>(
+                    "InferencePool",
+                    &resolved.namespace,
+                    &resolved.name,
+                    resolved.uid.as_deref(),
+                    &desired,
+                )
+                .await;
+            }
 
             // --- providers -------------------------------------------------
             for prov in resolved.destinations.iter().filter_map(|d| d.as_provider()) {

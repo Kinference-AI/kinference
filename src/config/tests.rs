@@ -165,6 +165,20 @@ fn cfg_with_gateway(section: Value) -> Config {
 }
 
 #[test]
+fn the_release_namespace_of_policy_reaches_the_controller() {
+    let cfg = parse(json!({
+        "profile": [{"name": "t"}],
+        "policy": {"enabled": true, "pool_namespace": "inference"},
+        "kubernetes": {"enabled": true},
+    }))
+    .expect("parses");
+    assert_eq!(
+        cfg.controller().policy.pool_namespace.as_deref(),
+        Some("inference")
+    );
+}
+
+#[test]
 fn gateway_defaults_off_and_is_not_validated_when_off() {
     let cfg = cfg_with_gateway(json!({}));
     assert!(!cfg.gateway.enabled);

@@ -26,7 +26,12 @@ pub struct PolicyConfig {
     /// in `charts/kinference/templates/rbac.yaml`.
     #[serde(default)]
     pub enabled: bool,
-    /// Namespace to watch; `None` watches all.
+    /// Namespace to watch; `None` watches all. Must be the release
+    /// namespace when set.
     #[serde(default)]
     pub namespace: Option<String>,
+    /// The release namespace, whose oldest pool the release serves. `None`
+    /// reads the pod's namespace.
+    #[serde(default)]
+    pub pool_namespace: Option<String>,
 }
