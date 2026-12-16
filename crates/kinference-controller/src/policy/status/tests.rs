@@ -77,6 +77,7 @@ fn resolved(dests: Vec<ResolvedWorkerSet>, unresolved: Vec<Unresolved>) -> Resol
         uid: None,
         namespace: "infra".into(),
         name: "chat".into(),
+        acceptance: kinference_policy::resolve::Acceptance::Accepted,
         resource_version: "100".into(),
         generation: Some(3),
         policy: Arc::new(CompiledPolicy::serve_as_asked("<implicit>")),
@@ -945,6 +946,7 @@ fn recorded_cluster_with(
         &[Arc::new(policy.clone())],
         &[Arc::new(set.clone())],
         &[Arc::new(provider.clone())],
+        None,
         &Default::default(),
         &Default::default(),
     );

@@ -209,6 +209,7 @@ async fn hello_gets_the_dialable_backend_and_the_credential_of_a_provider() {
         &[],
         &[],
         &[provider],
+        None,
         &PoolIndex::default(),
         &RejectionIndex::new(),
     );

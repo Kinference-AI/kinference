@@ -153,6 +153,7 @@ impl<A: ApiServer> PolicyWatcher<A> {
                 &policy_store.state(),
                 &ws_store.state(),
                 &prov_store.state(),
+                None,
                 &pool_index(&self.pools.snapshot()),
                 &rejection_index(&self.rejections.snapshot()),
             );

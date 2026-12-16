@@ -127,6 +127,7 @@ pub(crate) fn index_with(
         &[],
         &sets,
         providers,
+        None,
         &by_key,
         &RejectionIndex::new(),
     )

@@ -60,6 +60,7 @@ fn seeding_a_reflector_store_feeds_resolve() {
         &[],
         &sets,
         &[],
+        None,
         &PoolIndex::from([(key, id)]),
         &RejectionIndex::new(),
     );

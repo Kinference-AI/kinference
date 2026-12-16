@@ -375,11 +375,21 @@ pub struct ResolvedWorkerSetEntry {
     pub referenced_by: Vec<String>,
 }
 
+/// How a pool fared against the other pools of the release namespace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Acceptance {
+    Accepted,
+    /// Holds the name of the accepted pool.
+    Conflicted(String),
+    OutsideReleaseNamespace,
+}
+
 /// One `InferencePool`, fully resolved.
 #[derive(Debug, Clone)]
 pub struct ResolvedPool {
     pub namespace: String,
     pub name: String,
+    pub acceptance: Acceptance,
     /// The object's UID, part of the status writer's cache key.
     pub uid: Option<String>,
     /// The revision this snapshot was built from, for the freshness check
@@ -422,6 +432,7 @@ pub struct PolicyIndex {
     policies: Vec<Arc<ResolvedPolicy>>,
     /// Every `InferenceWorkerSet` in scope, bound or not, referenced or not.
     worker_sets: Vec<Arc<ResolvedWorkerSetEntry>>,
+    accepted: Option<ObjKey>,
     /// False only on the initial `Default` snapshot, before every reflector has
     /// completed its first list. Distinguishes "no such pool" from "not listed
     /// yet".
@@ -431,6 +442,12 @@ pub struct PolicyIndex {
 impl PolicyIndex {
     pub fn lookup(&self, namespace: &str, name: &str) -> Option<&Arc<ResolvedPool>> {
         self.pools.get(&(namespace.to_string(), name.to_string()))
+    }
+
+    /// The pool that the release serves. `None` without a release
+    /// namespace, and without a pool in it.
+    pub fn accepted(&self) -> Option<&Arc<ResolvedPool>> {
+        self.pools.get(self.accepted.as_ref()?)
     }
 
     /// A listed snapshot with nothing in it, as in a cluster with no
@@ -517,11 +534,18 @@ pub fn rejection_index(rejections: &[super::rejection::Rejection]) -> RejectionI
 }
 
 /// Rebuild the whole index from the current contents of the CRD stores.
+///
+/// The release serves the pool of `release_namespace` with the oldest
+/// creation timestamp, and among equal timestamps the name that sorts
+/// first. A pool without a timestamp sorts after every pool with one.
+/// Without a release namespace, every pool is `Accepted` and no pool is
+/// served.
 pub fn resolve(
     pools: &[Arc<InferencePool>],
     policies: &[Arc<InferencePolicy>],
     worker_sets: &[Arc<InferenceWorkerSet>],
     providers: &[Arc<InferenceProvider>],
+    release_namespace: Option<&str>,
     pools_by_key: &PoolIndex,
     rejections: &RejectionIndex,
 ) -> PolicyIndex {
@@ -530,6 +554,16 @@ pub fn resolve(
         listed: true,
         ..Default::default()
     };
+    index.accepted = release_namespace.and_then(|release| {
+        pools
+            .iter()
+            .filter(|p| p.namespace().as_deref() == Some(release))
+            .min_by_key(|p| {
+                let created = p.creation_timestamp();
+                (created.is_none(), created, p.name_any())
+            })
+            .map(|p| (release.to_string(), p.name_any()))
+    });
 
     // Compile every policy up front, so shared policies compile once and
     // unreferenced ones still report status and warnings.
@@ -732,9 +766,17 @@ pub fn resolve(
                 .push(name.clone());
         }
 
+        let acceptance = match (release_namespace, &index.accepted) {
+            (None, _) => Acceptance::Accepted,
+            (Some(release), _) if release != ns => Acceptance::OutsideReleaseNamespace,
+            (Some(_), Some((_, accepted))) if *accepted == name => Acceptance::Accepted,
+            (Some(_), Some((_, accepted))) => Acceptance::Conflicted(accepted.clone()),
+            (Some(_), None) => unreachable!("a pool of the release namespace is accepted"),
+        };
         let resolved = ResolvedPool {
             namespace: ns.clone(),
             name: name.clone(),
+            acceptance,
             uid: pool.uid(),
             resource_version: pool.resource_version().unwrap_or_default(),
             generation: pool.meta().generation,

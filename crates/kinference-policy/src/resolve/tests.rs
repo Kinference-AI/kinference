@@ -21,7 +21,15 @@ fn resolve_local(
     pools_by_key: &PoolIndex,
     rejections: &RejectionIndex,
 ) -> PolicyIndex {
-    resolve(pools, policies, worker_sets, &[], pools_by_key, rejections)
+    resolve(
+        pools,
+        policies,
+        worker_sets,
+        &[],
+        None,
+        pools_by_key,
+        rejections,
+    )
 }
 
 fn meta(name: &str, ns: &str) -> ObjectMeta {
@@ -743,6 +751,7 @@ fn a_provider_destination_resolves_to_a_backend() {
         &[],
         &[],
         &[prov],
+        None,
         // Empty: a provider resolves without any pool.
         &PoolIndex::new(),
         &RejectionIndex::new(),
@@ -806,6 +815,7 @@ fn a_provider_missing_a_required_field_is_incomplete_not_dropped() {
         &[],
         &[],
         &[prov],
+        None,
         &PoolIndex::new(),
         &RejectionIndex::new(),
     );
@@ -844,6 +854,7 @@ fn a_provider_with_no_usable_model_row_is_incomplete() {
         &[],
         &[],
         &[prov],
+        None,
         &PoolIndex::new(),
         &RejectionIndex::new(),
     );
@@ -884,6 +895,7 @@ fn a_name_shared_across_kinds_is_ambiguous_and_neither_is_admitted() {
         &[],
         &[worker_set("a", "vllm-a", &[])],
         &[provider("a", "infra", "b", vec![("bar", "up", None)])],
+        None,
         &pools(),
         &RejectionIndex::new(),
     );
@@ -917,6 +929,7 @@ fn a_provider_in_another_namespace_needs_the_pools_namespace() {
             &[],
             &[],
             &[prov],
+            None,
             &PoolIndex::new(),
             &RejectionIndex::new(),
         );
@@ -958,6 +971,7 @@ fn a_worker_set_in_another_namespace_needs_the_pools_namespace() {
             &[],
             &[shared_set_in("qwen", "team-a", allowed)],
             &[],
+            None,
             &pools_in(&[("team-a", "qwen")]),
             &RejectionIndex::new(),
         )
@@ -1006,6 +1020,7 @@ fn a_selector_in_another_namespace_matches_only_consenting_sets() {
             &[],
             sets,
             &[],
+            None,
             &by_key,
             &RejectionIndex::new(),
         )
@@ -1051,6 +1066,7 @@ fn a_destination_in_the_pools_namespace_needs_no_consent() {
             "t",
             vec![("bar", "up", None)],
         )],
+        None,
         &pools(),
         &RejectionIndex::new(),
     );
@@ -1073,6 +1089,7 @@ fn an_omitted_destinations_list_never_picks_up_a_provider() {
             "b",
             vec![("bar", "up", None)],
         )],
+        None,
         &pools(),
         &RejectionIndex::new(),
     );
@@ -1269,6 +1286,7 @@ fn an_api_that_no_api_call_uses_is_refused() {
             &[],
             &[],
             std::slice::from_ref(&prov),
+            None,
             &PoolIndex::new(),
             &RejectionIndex::new(),
         );
@@ -1332,4 +1350,110 @@ fn a_provider_speaks_only_the_api_calls_of_its_format() {
     assert!(!anthropic.speaks(ApiCall::ChatCompletions));
     assert!(anthropic.speaks(ApiCall::Messages));
     assert!(anthropic.speaks(ApiCall::MessagesCountTokens));
+}
+
+/// A pool of `ns` created `created` seconds after the epoch.
+fn pool_created(name: &str, ns: &str, created: Option<i64>) -> Arc<InferencePool> {
+    let mut p = (*pool(name, Vec::new(), None)).clone();
+    p.metadata.namespace = Some(ns.into());
+    p.metadata.creation_timestamp = created.map(|s| {
+        k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+            k8s_openapi::jiff::Timestamp::from_second(s).unwrap(),
+        )
+    });
+    Arc::new(p)
+}
+
+fn resolve_in(pools: &[Arc<InferencePool>], release: Option<&str>) -> PolicyIndex {
+    resolve(
+        pools,
+        &[],
+        &[],
+        &[],
+        release,
+        &PoolIndex::new(),
+        &RejectionIndex::new(),
+    )
+}
+
+fn acceptance(idx: &PolicyIndex, ns: &str, name: &str) -> Acceptance {
+    idx.lookup(ns, name).unwrap().acceptance.clone()
+}
+
+#[test]
+fn the_oldest_pool_of_the_release_namespace_is_accepted() {
+    let idx = resolve_in(
+        &[
+            pool_created("b", "infra", Some(10)),
+            pool_created("a", "infra", Some(20)),
+        ],
+        Some("infra"),
+    );
+    assert_eq!(idx.accepted().unwrap().name, "b");
+    assert_eq!(acceptance(&idx, "infra", "b"), Acceptance::Accepted);
+    assert_eq!(
+        acceptance(&idx, "infra", "a"),
+        Acceptance::Conflicted("b".into())
+    );
+}
+
+#[test]
+fn the_name_breaks_a_tie_on_the_timestamp() {
+    let idx = resolve_in(
+        &[
+            pool_created("b", "infra", Some(10)),
+            pool_created("a", "infra", Some(10)),
+        ],
+        Some("infra"),
+    );
+    assert_eq!(idx.accepted().unwrap().name, "a");
+    assert_eq!(
+        acceptance(&idx, "infra", "b"),
+        Acceptance::Conflicted("a".into())
+    );
+}
+
+#[test]
+fn a_pool_without_a_timestamp_loses_to_one_with_a_timestamp() {
+    let idx = resolve_in(
+        &[
+            pool_created("a", "infra", None),
+            pool_created("b", "infra", Some(10)),
+        ],
+        Some("infra"),
+    );
+    assert_eq!(idx.accepted().unwrap().name, "b");
+}
+
+#[test]
+fn a_pool_outside_the_release_namespace_is_never_accepted() {
+    let idx = resolve_in(
+        &[
+            pool_created("old", "other", Some(1)),
+            pool_created("chat", "infra", Some(10)),
+        ],
+        Some("infra"),
+    );
+    assert_eq!(idx.accepted().unwrap().name, "chat");
+    assert_eq!(
+        acceptance(&idx, "other", "old"),
+        Acceptance::OutsideReleaseNamespace
+    );
+
+    let idx = resolve_in(&[pool_created("old", "other", Some(1))], Some("infra"));
+    assert!(idx.accepted().is_none());
+}
+
+#[test]
+fn without_a_release_namespace_every_pool_is_accepted_and_none_is_served() {
+    let idx = resolve_in(
+        &[
+            pool_created("a", "infra", Some(10)),
+            pool_created("b", "infra", Some(20)),
+        ],
+        None,
+    );
+    assert!(idx.accepted().is_none());
+    assert_eq!(acceptance(&idx, "infra", "a"), Acceptance::Accepted);
+    assert_eq!(acceptance(&idx, "infra", "b"), Acceptance::Accepted);
 }
