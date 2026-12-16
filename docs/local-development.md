@@ -28,9 +28,10 @@ The recipe builds `kinference:latest`, creates the kind cluster
 makes `kind-kinference-smoke` the current kubectl context.
 
 The recipe installs the chart with
-[tests/e2e/values.yaml](../tests/e2e/values.yaml). Those values enable the
-config stream and one gatewayd, which listens on port 8080 for the
-`default/smoke` pool. The cluster needs no Gateway API CRDs and no other
+[tests/e2e/values.yaml](../tests/e2e/values.yaml). Every release runs one
+gatewayd, which serves the oldest pool of the release namespace on
+`dataPlane.inboundPort`, 8080. In the kind cluster that pool is
+`default/smoke`. The cluster needs no Gateway API CRDs and no other
 gateway. The section "A full request path" sends a request through
 gatewayd.
 
@@ -186,12 +187,12 @@ Each event names its worker set and profile, and it includes the profile's
 predictor and picker settings. These events are the input for refitting a
 profile's predictor coefficients. Turn them on with JSON logs, because the
 text format does not quote its fields reliably. Helm splits `--set` values
-on commas, so the comma inside `gatewayd.logLevel` needs a backslash:
+on commas, so the comma inside `dataPlane.logLevel` needs a backslash:
 
 ```sh
 helm upgrade kinference charts/kinference --reset-then-reuse-values \
-  --set gatewayd.logFormat=json \
-  --set gatewayd.logLevel='info\,kinference::observation=debug'
+  --set dataPlane.logFormat=json \
+  --set dataPlane.logLevel='info\,kinference::observation=debug'
 ```
 
 The events go wherever the cluster's log pipeline sends the pod's output.
@@ -250,7 +251,10 @@ so a profile that still sets them runs on the per-token defaults.
 `just up` deploys gatewayd next to Kinference, and gatewayd takes its
 config from Kinference's config stream. Once the worker set and the pool
 from "Add a worker" exist, Kinference sends gatewayd a route for the
-`smoke` pool. Send a request to gatewayd's listener:
+`smoke` pool. A second pool in the `default` namespace reports
+`Accepted=False` with the reason `Conflicted`. gatewayd serves the second
+pool only after the operator deletes `smoke`. Send a request to gatewayd's
+listener:
 
 ```sh
 kubectl port-forward svc/kinference-gatewayd 18080:8080 &

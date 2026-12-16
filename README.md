@@ -160,24 +160,15 @@ allows agents to lint policies before applying them to the cluster. See the
 To install Kinference, you'll need a Kubernetes cluster, `kubectl`, and Helm.
 
 The chart installs Kinference and gatewayd, the proxy that picks a worker
-for each request. The values below give gatewayd one listener on port 8080
-for the `InferencePool` named `chat` in the `default` namespace.
+for each request. gatewayd serves one `InferencePool` on port 8080: the
+oldest pool in the release namespace. `dataPlane.inboundPort` sets the
+port. Every other pool in that namespace reports `Accepted=False` with the
+reason `Conflicted`.
 
 ```sh
 helm upgrade -i kinference-crds oci://cr.kinference.ai/kinference-ai/charts/kinference-crds --devel
 helm upgrade -i kinference oci://cr.kinference.ai/kinference-ai/charts/kinference \
-  --devel --wait -f - <<EOF
-config:
-  gateway:
-    enabled: true
-    gateways:
-      - name: default/llm
-        listeners:
-          - {name: http, port: 8080, pool: default/chat}
-gatewayd:
-  enabled: true
-  clientId: default/llm
-EOF
+  --devel --wait --namespace default
 ```
 
 See the [Kinference getting started
