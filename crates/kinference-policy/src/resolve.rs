@@ -106,6 +106,9 @@ impl DanglingPolicy {
 pub struct Unresolved {
     pub kind: String,
     pub name: String,
+    /// Namespace of the object that the destination named. `None` for a
+    /// placeholder name such as `<selector>`. Not published.
+    pub namespace: Option<String>,
     /// UID of the offending object, when it exists. Used as a status cache key;
     /// not published.
     pub uid: Option<String>,
@@ -622,6 +625,7 @@ pub fn resolve(
                     Err(reason) => unresolved.push(Unresolved {
                         kind: "InferenceWorkerSet".into(),
                         name: ws.name_any(),
+                        namespace: Some(ns.clone()),
                         uid: ws.uid(),
                         reason,
                     }),
@@ -639,6 +643,7 @@ pub fn resolve(
                             kind.to_string()
                         },
                         name: dest.name.clone().unwrap_or_default(),
+                        namespace: None,
                         uid: None,
                         reason: UnresolvedReason::UnsupportedKind,
                     });
@@ -663,6 +668,7 @@ pub fn resolve(
                     unresolved.push(Unresolved {
                         kind: kind.to_string(),
                         name: label,
+                        namespace: dest.name.as_ref().map(|_| target_ns.to_string()),
                         uid: None,
                         reason: UnresolvedReason::CrossNamespaceNotGranted,
                     });
@@ -695,6 +701,7 @@ pub fn resolve(
                             bind(ws, pools_by_key, rejections).map(ResolvedDestination::Local),
                             "InferenceWorkerSet",
                             &ws.name_any(),
+                            ws.namespace(),
                             ws.uid(),
                         );
                     }
@@ -714,6 +721,7 @@ pub fn resolve(
                             resolve_provider(prov).map(ResolvedDestination::Provider),
                             "InferenceProvider",
                             &prov.name_any(),
+                            prov.namespace(),
                             prov.uid(),
                         );
                     }
@@ -722,6 +730,7 @@ pub fn resolve(
                     unresolved.push(Unresolved {
                         kind: kind.to_string(),
                         name: label,
+                        namespace: dest.name.as_ref().map(|_| target_ns.to_string()),
                         uid: None,
                         reason: UnresolvedReason::NotFound,
                     });
@@ -852,6 +861,7 @@ fn push_destination(
     resolved: Result<ResolvedDestination, UnresolvedReason>,
     kind: &str,
     name: &str,
+    namespace: Option<String>,
     uid: Option<String>,
 ) {
     let reason = match resolved {
@@ -872,6 +882,7 @@ fn push_destination(
     unresolved.push(Unresolved {
         kind: kind.to_string(),
         name: name.to_string(),
+        namespace,
         uid,
         reason,
     });
