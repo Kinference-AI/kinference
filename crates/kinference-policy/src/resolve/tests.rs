@@ -1,7 +1,7 @@
 //! Resolution is driven directly against hand-seeded reflector stores.
 use super::*;
 use crate::crd::{
-    Destination, HTTPRouteRule, InferencePolicySpec, InferencePoolSpec, InferenceProviderSpec,
+    Destination, InferencePolicySpec, InferencePoolSpec, InferenceProviderSpec,
     InferenceWorkerSetSpec, LabelSelector, PolicyRef, ProviderModel, ReferenceGrantFrom,
     ReferenceGrantSpec, ReferenceGrantTo, ServiceRef,
 };
@@ -19,7 +19,6 @@ fn resolve_local(
     pools: &[Arc<InferencePool>],
     policies: &[Arc<InferencePolicy>],
     worker_sets: &[Arc<InferenceWorkerSet>],
-    routes: &[Arc<HTTPRoute>],
     pools_by_key: &PoolIndex,
     rejections: &RejectionIndex,
 ) -> PolicyIndex {
@@ -28,7 +27,6 @@ fn resolve_local(
         policies,
         worker_sets,
         &[],
-        routes,
         &[],
         pools_by_key,
         rejections,
@@ -204,7 +202,7 @@ fn the_default_snapshot_is_not_listed_but_a_resolved_one_is() {
         !PolicyIndex::default().listed(),
         "before the first list, a miss must not be read as 'no such pool'"
     );
-    let idx = resolve_local(&[], &[], &[], &[], &pools(), &RejectionIndex::new());
+    let idx = resolve_local(&[], &[], &[], &pools(), &RejectionIndex::new());
     assert!(
         idx.listed(),
         "anything resolve_local() builds came from listed stores"
@@ -218,7 +216,6 @@ fn worker_set_binds_to_the_pool_with_the_matching_service() {
         &[pool("chat", vec![dest_named("workers-h100")], None)],
         &[],
         &[worker_set("workers-h100", "vllm-h100", &[])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -235,7 +232,6 @@ fn a_worker_set_with_no_pool_yet_is_unresolved() {
         &[pool("chat", vec![dest_named("workers-a100")], None)],
         &[],
         &[worker_set("workers-a100", "vllm-a100", &[])],
-        &[],
         // The set is valid; the router just has not created its pool.
         &PoolIndex::new(),
         &RejectionIndex::new(),
@@ -250,7 +246,6 @@ fn a_worker_set_with_no_pool_yet_is_unresolved() {
 fn missing_destination_is_not_found() {
     let idx = resolve_local(
         &[pool("chat", vec![dest_named("gone")], None)],
-        &[],
         &[],
         &[],
         &pools(),
@@ -269,7 +264,6 @@ fn empty_destinations_means_every_worker_set_in_the_namespace() {
             worker_set("a", "vllm-h100", &[]),
             worker_set("b", "vllm-h100", &[]),
         ],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -294,7 +288,6 @@ fn selector_destination_matches_by_label() {
             worker_set("shared-1", "vllm-h100", &[("tier", "shared")]),
             worker_set("private", "vllm-h100", &[("tier", "private")]),
         ],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -319,7 +312,6 @@ fn a_set_matched_twice_is_only_added_once() {
         &[pool("chat", vec![dest_named("shared-1"), by_label], None)],
         &[],
         &[worker_set("shared-1", "vllm-h100", &[("tier", "shared")])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -341,7 +333,6 @@ fn a_worker_set_no_pool_names_is_still_published() {
             worker_set("workers-h100", "vllm-h100", &[]),
             worker_set("workers-a100", "vllm-a100", &[]),
         ],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -377,7 +368,6 @@ fn a_worker_set_reached_by_two_pools_lists_both_sorted() {
         ],
         &[],
         &[worker_set("workers-h100", "vllm-h100", &[])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -396,7 +386,6 @@ fn an_implicitly_reached_worker_set_counts_as_referenced() {
         &[pool("chat", vec![], None)],
         &[],
         &[worker_set("workers-h100", "vllm-h100", &[])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -411,7 +400,6 @@ fn a_worker_set_with_no_pool_is_published_with_its_reason() {
         &[],
         &[],
         &[worker_set("no-such-pool", "vllm-missing", &[])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -436,7 +424,6 @@ fn a_policy_ref_naming_the_wrong_kind_dangles() {
         std::slice::from_ref(&p),
         &[policy("real")],
         &[worker_set("workers-h100", "vllm-h100", &[])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -463,7 +450,6 @@ fn an_omitted_group_and_kind_still_resolve() {
         &[pool("chat", vec![dest_named("workers-h100")], Some("real"))],
         &[policy("real")],
         &[worker_set("workers-h100", "vllm-h100", &[])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -484,7 +470,6 @@ fn a_pool_keeps_the_source_of_its_policy() {
         ],
         std::slice::from_ref(&source),
         &[worker_set("workers-h100", "vllm-h100", &[])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -509,7 +494,6 @@ fn an_index_from_pools_answers_lookup() {
         &[pool("chat", vec![dest_named("workers-h100")], None)],
         &[],
         &[worker_set("workers-h100", "vllm-h100", &[])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -527,7 +511,6 @@ fn pool_without_policy_ref_serves_as_asked() {
         &[pool("chat", vec![dest_named("workers-h100")], None)],
         &[],
         &[worker_set("workers-h100", "vllm-h100", &[])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -542,7 +525,6 @@ fn dangling_policy_ref_fails_open_and_is_reported() {
         &[pool("chat", vec![dest_named("workers-h100")], Some("nope"))],
         &[],
         &[worker_set("workers-h100", "vllm-h100", &[])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -571,7 +553,6 @@ fn policy_ref_resolves_and_compiles() {
         )],
         &[policy],
         &[worker_set("workers-h100", "vllm-h100", &[])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -579,92 +560,6 @@ fn policy_ref_resolves_and_compiles() {
     assert!(p.dangling_policy.is_none());
     assert_eq!(p.policy.rules.len(), 1);
     assert_eq!(p.policy.rules[0].name, "r");
-}
-
-#[test]
-fn parents_come_from_httproutes_naming_the_pool() {
-    let route = Arc::new(HTTPRoute {
-        metadata: meta("llm", "infra"),
-        spec: serde_json::from_value(serde_json::json!({
-            "parentRefs": [{"kind": "Gateway", "name": "inference-gateway"}],
-            "rules": [{"backendRefs": [
-                {"group": "kinference.buoyant.io", "kind": "InferencePool", "name": "chat"}]}]
-        }))
-        .unwrap(),
-    });
-    let idx = resolve_local(
-        &[pool("chat", vec![], None)],
-        &[],
-        &[],
-        &[route],
-        &pools(),
-        &RejectionIndex::new(),
-    );
-    let p = idx.lookup("infra", "chat").unwrap();
-    assert_eq!(p.parents.len(), 1);
-    assert_eq!(p.parents[0].name, "inference-gateway");
-    // The namespace defaults to the route's, so status names the Gateway
-    // unambiguously.
-    assert_eq!(p.parents[0].namespace.as_deref(), Some("infra"));
-}
-
-#[test]
-fn a_route_targeting_a_different_pool_is_not_a_parent() {
-    let route = Arc::new(HTTPRoute {
-        metadata: meta("other", "infra"),
-        spec: serde_json::from_value(serde_json::json!({
-            "parentRefs": [{"name": "gw"}],
-            "rules": [{"backendRefs": [
-                {"group": "kinference.buoyant.io", "kind": "InferencePool", "name": "elsewhere"}]}]
-        }))
-        .unwrap(),
-    });
-    let idx = resolve_local(
-        &[pool("chat", vec![], None)],
-        &[],
-        &[],
-        &[route],
-        &pools(),
-        &RejectionIndex::new(),
-    );
-    assert!(idx.lookup("infra", "chat").unwrap().parents.is_empty());
-}
-
-#[test]
-fn a_service_backend_ref_is_not_a_parent() {
-    // Only kinference.buoyant.io InferencePool refs count.
-    let route = Arc::new(HTTPRoute {
-        metadata: meta("svc-route", "infra"),
-        spec: HTTPRouteSpecForTest::service_backend("chat"),
-    });
-    let idx = resolve_local(
-        &[pool("chat", vec![], None)],
-        &[],
-        &[],
-        &[route],
-        &pools(),
-        &RejectionIndex::new(),
-    );
-    assert!(idx.lookup("infra", "chat").unwrap().parents.is_empty());
-}
-
-struct HTTPRouteSpecForTest;
-impl HTTPRouteSpecForTest {
-    fn service_backend(name: &str) -> crate::crd::HTTPRouteSpec {
-        crate::crd::HTTPRouteSpec {
-            parent_refs: vec![ParentRef {
-                name: "gw".into(),
-                ..Default::default()
-            }],
-            rules: vec![HTTPRouteRule {
-                backend_refs: vec![crate::crd::BackendRef {
-                    // No group/kind → a core Service, not our pool.
-                    name: name.into(),
-                    ..Default::default()
-                }],
-            }],
-        }
-    }
 }
 
 #[test]
@@ -676,7 +571,6 @@ fn unsupported_destination_kind_is_reported() {
     };
     let idx = resolve_local(
         &[pool("chat", vec![dest], None)],
-        &[],
         &[],
         &[],
         &pools(),
@@ -700,7 +594,6 @@ fn a_pool_in_another_namespace_does_not_claim_this_worker_set() {
         &[pool("chat", vec![dest_named("workers-h100")], None)],
         &[],
         &[worker_set("workers-h100", "vllm-h100", &[])],
-        &[],
         &elsewhere,
         &RejectionIndex::new(),
     );
@@ -741,7 +634,6 @@ fn an_unresolved_destination_reports_the_resolvers_reason() {
         )],
         &[],
         &sets,
-        &[],
         // Neither produced a pool, which is why they were rejected.
         &PoolIndex::new(),
         &rejections,
@@ -765,7 +657,6 @@ fn an_unrecorded_miss_stays_no_matching_pool() {
         &[pool("chat", vec![dest_named("workers-h100")], None)],
         &[],
         &[worker_set("workers-h100", "vllm-h100", &[])],
-        &[],
         &PoolIndex::new(),
         &RejectionIndex::new(),
     );
@@ -851,7 +742,6 @@ fn a_provider_destination_resolves_to_a_backend() {
         &[],
         &[prov],
         &[],
-        &[],
         // Empty: a provider resolves without any pool.
         &PoolIndex::new(),
         &RejectionIndex::new(),
@@ -916,7 +806,6 @@ fn a_provider_missing_a_required_field_is_incomplete_not_dropped() {
         &[],
         &[prov],
         &[],
-        &[],
         &PoolIndex::new(),
         &RejectionIndex::new(),
     );
@@ -956,7 +845,6 @@ fn a_provider_with_no_usable_model_row_is_incomplete() {
         &[],
         &[prov],
         &[],
-        &[],
         &PoolIndex::new(),
         &RejectionIndex::new(),
     );
@@ -976,7 +864,6 @@ fn a_destination_with_no_kind_is_rejected_rather_than_assumed_local() {
         &[pool("chat", vec![dest], None)],
         &[],
         &[worker_set("a", "vllm-a", &[])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -998,7 +885,6 @@ fn a_name_shared_across_kinds_is_ambiguous_and_neither_is_admitted() {
         &[],
         &[worker_set("a", "vllm-a", &[])],
         &[provider("a", "infra", "b", vec![("bar", "up", None)])],
-        &[],
         &[],
         &pools(),
         &RejectionIndex::new(),
@@ -1031,7 +917,6 @@ fn a_cross_namespace_destination_needs_a_grant_for_pools() {
             &[],
             &[],
             std::slice::from_ref(&prov),
-            &[],
             grants,
             &PoolIndex::new(),
             &RejectionIndex::new(),
@@ -1087,7 +972,6 @@ fn an_omitted_destinations_list_never_picks_up_a_provider() {
             "b",
             vec![("bar", "up", None)],
         )],
-        &[],
         &[],
         &pools(),
         &RejectionIndex::new(),
@@ -1199,7 +1083,6 @@ fn a_policy_no_pool_references_is_still_published() {
         &[pool("chat", vec![], Some("attached"))],
         &[policy("attached"), policy("orphan")],
         &[],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -1220,7 +1103,6 @@ fn referenced_by_names_the_pools() {
         ],
         &[policy("shared")],
         &[],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -1235,7 +1117,6 @@ fn referenced_by_names_the_pools() {
 fn a_dangling_policy_ref_leaves_no_policy_to_publish() {
     let idx = resolve_local(
         &[pool("chat", vec![], Some("typo"))],
-        &[],
         &[],
         &[],
         &pools(),
@@ -1256,7 +1137,6 @@ fn the_published_order_is_stable() {
             &[pool("chat", vec![], Some("b"))],
             &[policy("c"), policy("a"), policy("b")],
             &[],
-            &[],
             &pools(),
             &RejectionIndex::new(),
         )
@@ -1274,7 +1154,6 @@ fn a_policy_shared_by_two_pools_is_compiled_once() {
             pool("batch", vec![], Some("shared")),
         ],
         &[policy("shared")],
-        &[],
         &[],
         &pools(),
         &RejectionIndex::new(),
@@ -1305,7 +1184,6 @@ fn an_api_that_no_api_call_uses_is_refused() {
             &[],
             &[],
             std::slice::from_ref(&prov),
-            &[],
             &[],
             &PoolIndex::new(),
             &RejectionIndex::new(),

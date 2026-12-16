@@ -335,7 +335,6 @@ impl Fleet {
             dangling_policy: None,
             destinations,
             unresolved: Vec::new(),
-            parents: Vec::new(),
         }
     }
 }

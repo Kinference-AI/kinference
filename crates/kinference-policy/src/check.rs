@@ -631,7 +631,6 @@ pub fn check(inputs: &[Input], opts: &Options) -> Result<Report, InputError> {
         &policy_objects,
         &worker_sets,
         &providers,
-        &[],
         &grants,
         &bound,
         &Default::default(),

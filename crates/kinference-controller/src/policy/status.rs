@@ -1,8 +1,5 @@
 //! Publishing `status` on the kinference.buoyant.io resources.
 //!
-//! A conforming gateway does not program a route until the referenced pool
-//! reports `Accepted=True`, so nothing routes until this runs.
-//!
 //! - We watch the objects we patch, so every write wakes our own watch. Status
 //!   is patched only when it differs from what we last wrote; that is what
 //!   keeps the loop from writing forever.
@@ -21,7 +18,7 @@ use kinference_policy::backend::SecretRef;
 use kinference_policy::crd::{
     Condition, ContextWindow, EndpointCounts, InferencePolicy, InferencePolicyStatus,
     InferencePool, InferencePoolStatus, InferenceProvider, InferenceProviderStatus,
-    InferenceWorkerSet, InferenceWorkerSetStatus, KvEventsStatus, ParentStatus, PoolModelStatus,
+    InferenceWorkerSet, InferenceWorkerSetStatus, KvEventsStatus, PoolModelStatus,
     UnresolvedDestination, WorkerSetModelStatus,
 };
 use kinference_policy::resolve::{
@@ -37,9 +34,6 @@ use crate::sync;
 use kinference_fleet_state::pool::Pool;
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_policy::store::PolicyStore;
-
-/// The controller identity written into `status.parents[].controllerName`.
-pub const CONTROLLER_NAME: &str = "kinference.buoyant.io/router";
 
 /// What one worker set's pool actually has right now, from the live registries.
 #[derive(Debug, Clone, Default)]
@@ -290,7 +284,8 @@ pub fn desired_pool_status(
         (None, n) => format!("{n} destination(s) did not resolve"),
     };
 
-    // Written both top-level and per parent.
+    // Unresolved destinations don't retract `Accepted`, since a pool with one
+    // good destination still routes.
     let accepted_ok = !resolved.destinations.is_empty();
     let accepted_reason = if accepted_ok {
         "Accepted"
@@ -301,44 +296,6 @@ pub fn desired_pool_status(
         "{} destination(s) resolved to a routable pool",
         resolved.destinations.len()
     );
-
-    let parents: Vec<ParentStatus> = resolved
-        .parents
-        .iter()
-        .map(|p| {
-            let prev = previous.and_then(|s| {
-                s.parents
-                    .iter()
-                    .find(|q| q.parent_ref.name == p.name)
-                    .map(|q| q.conditions.as_slice())
-            });
-            ParentStatus {
-                parent_ref: p.clone(),
-                controller_name: Some(CONTROLLER_NAME.to_string()),
-                conditions: vec![
-                    // The handshake the gateway waits on. Unresolved
-                    // destinations don't retract it, since a pool with one good
-                    // destination still routes.
-                    condition(
-                        "Accepted",
-                        accepted_ok,
-                        accepted_reason,
-                        &accepted_msg,
-                        resolved.generation,
-                        find(prev, "Accepted"),
-                    ),
-                    condition(
-                        "ResolvedRefs",
-                        refs_ok,
-                        refs_reason,
-                        &refs_msg,
-                        resolved.generation,
-                        find(prev, "ResolvedRefs"),
-                    ),
-                ],
-            }
-        })
-        .collect();
 
     let own = previous.map(|s| s.conditions.as_slice());
     InferencePoolStatus {
@@ -393,7 +350,6 @@ pub fn desired_pool_status(
                 reason: Some(u.reason.as_str().to_string()),
             })
             .collect(),
-        parents,
     }
 }
 

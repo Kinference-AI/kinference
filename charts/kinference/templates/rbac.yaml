@@ -39,8 +39,7 @@ subjects:
     namespace: {{ .Release.Namespace }}
 {{- if include "kinference.policyEnabled" . }}
 ---
-# Policy-only permissions. HTTPRoutes are read because InferencePool
-# `status.parents[]` is keyed by parent Gateway.
+# Policy-only permissions.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -58,9 +57,6 @@ rules:
       - "inferenceworkersets/status"
       - "inferenceproviders/status"
     verbs: ["get", "update", "patch"]
-  - apiGroups: ["gateway.networking.k8s.io"]
-    resources: ["httproutes"]
-    verbs: ["get", "list", "watch"]
   # Gates cross-namespace destinations.
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["referencegrants"]

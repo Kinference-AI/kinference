@@ -1,5 +1,5 @@
 //! Rust types for the `kinference.buoyant.io/v1alpha1` custom resources, plus
-//! the parts of the Gateway API kinference reads and writes.
+//! the parts of the Gateway API that kinference reads.
 //!
 //! These mirror `charts/kinference-crds/templates/*.yaml`, which is the source
 //! of truth; no schema is generated from these types. The `JsonSchema` derive
@@ -405,8 +405,7 @@ pub struct ReferenceGrantTo {
 // InferencePool
 // ---------------------------------------------------------------------------
 
-/// The HTTPRoute backendRef: which destinations traffic may reach, and which
-/// policy chooses among them.
+/// Which destinations traffic may reach, and which policy chooses among them.
 ///
 /// A policy cannot reach a destination the pool does not list, so tenants can
 /// own policies while pools stay platform-owned.
@@ -471,9 +470,6 @@ pub struct InferencePoolStatus {
     pub state: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination_count: Option<i64>,
-    /// The pool's own admission state, as distinct from the per-parent
-    /// handshake in `parents[].conditions`. A pool with no `HTTPRoute` has no
-    /// parents.
     #[serde(default)]
     pub conditions: Vec<Condition>,
     /// What traffic on this pool can reach, aggregated across destinations.
@@ -481,10 +477,6 @@ pub struct InferencePoolStatus {
     pub models: Vec<PoolModelStatus>,
     #[serde(default)]
     pub unresolved_destinations: Vec<UnresolvedDestination>,
-    /// Gateway API status contract, per parent Gateway. This is why kinference
-    /// reads HTTPRoutes.
-    #[serde(default)]
-    pub parents: Vec<ParentStatus>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
@@ -507,28 +499,6 @@ pub struct UnresolvedDestination {
     /// Why it didn't resolve: `NotFound`, `NoMatchingPool`, etc.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ParentStatus {
-    pub parent_ref: ParentRef,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub controller_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conditions: Vec<Condition>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ParentRef {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub namespace: Option<String>,
 }
 
 /// `metav1.Condition`. Hand-rolled rather than reused from `k8s-openapi`
@@ -844,57 +814,6 @@ pub enum OnEmpty {
     /// Continue evaluating subsequent rules; if none yields a candidate, apply
     /// `spec.unmatched`.
     FallThrough,
-}
-
-// ---------------------------------------------------------------------------
-// HTTPRoute (gateway.networking.k8s.io/v1), read-only
-// ---------------------------------------------------------------------------
-
-/// Just enough `HTTPRoute` to answer "which Gateways route to this pool".
-///
-/// Needed because `InferencePool` status reports conditions per parent
-/// Gateway. kinference never writes HTTPRoute status.
-#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[kube(
-    group = "gateway.networking.k8s.io",
-    version = "v1",
-    kind = "HTTPRoute",
-    plural = "httproutes",
-    namespaced
-)]
-#[serde(rename_all = "camelCase")]
-pub struct HTTPRouteSpec {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub parent_refs: Vec<ParentRef>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rules: Vec<HTTPRouteRule>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct HTTPRouteRule {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub backend_refs: Vec<BackendRef>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct BackendRef {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub namespace: Option<String>,
-}
-
-impl BackendRef {
-    /// True when this ref targets an `kinference.buoyant.io` `InferencePool`.
-    pub fn is_inference_pool(&self) -> bool {
-        self.group.as_deref() == Some("kinference.buoyant.io")
-            && self.kind.as_deref() == Some("InferencePool")
-    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
