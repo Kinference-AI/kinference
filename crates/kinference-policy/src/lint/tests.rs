@@ -74,7 +74,6 @@ fn check(
         &sets,
         &providers,
         &[],
-        &[],
         &bound,
         &Default::default(),
     );

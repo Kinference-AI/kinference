@@ -227,7 +227,6 @@ impl ServiceBuilder {
                     &worker_sets,
                     &provs,
                     &[],
-                    &[],
                     &bound,
                     &Default::default(),
                 )));

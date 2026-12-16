@@ -18,8 +18,8 @@ use kube::{Resource, ResourceExt};
 use super::backend::{self, InvalidBackend, ProviderBackend};
 use super::compile::CompiledPolicy;
 use super::crd::{
-    ApiFormat, BackendType, HTTPRoute, InferencePolicy, InferencePolicySpec, InferencePool,
-    InferenceProvider, InferenceWorkerSet, ModelAlias, ParentRef, ProviderModel, ReferenceGrant,
+    ApiFormat, BackendType, InferencePolicy, InferencePolicySpec, InferencePool, InferenceProvider,
+    InferenceWorkerSet, ModelAlias, ProviderModel, ReferenceGrant,
 };
 use super::{ApiCall, PoolId};
 
@@ -394,8 +394,6 @@ pub struct ResolvedPool {
     /// reach anything outside this list.
     pub destinations: Vec<ResolvedDestination>,
     pub unresolved: Vec<Unresolved>,
-    /// Gateways that route to this pool, from HTTPRoutes naming it.
-    pub parents: Vec<ParentRef>,
 }
 
 impl ResolvedPool {
@@ -514,13 +512,11 @@ pub fn rejection_index(rejections: &[super::rejection::Rejection]) -> RejectionI
 }
 
 /// Rebuild the whole index from the current contents of the CRD stores.
-#[allow(clippy::too_many_arguments)]
 pub fn resolve(
     pools: &[Arc<InferencePool>],
     policies: &[Arc<InferencePolicy>],
     worker_sets: &[Arc<InferenceWorkerSet>],
     providers: &[Arc<InferenceProvider>],
-    routes: &[Arc<HTTPRoute>],
     grants: &[Arc<ReferenceGrant>],
     pools_by_key: &PoolIndex,
     rejections: &RejectionIndex,
@@ -733,41 +729,6 @@ pub fn resolve(
             }
         }
 
-        // --- parents (from HTTPRoutes naming this pool) -----------------
-        let mut parents: Vec<ParentRef> = Vec::new();
-        for route in routes {
-            let Some(route_ns) = route.namespace() else {
-                continue;
-            };
-            let targets_us = route.spec.rules.iter().any(|r| {
-                r.backend_refs.iter().any(|b| {
-                    b.is_inference_pool()
-                        && b.name == name
-                        // backendRef namespace defaults to the route's own.
-                        && b.namespace.as_deref().unwrap_or(route_ns.as_str()) == ns.as_str()
-                })
-            });
-            if !targets_us {
-                continue;
-            }
-            for p in &route.spec.parent_refs {
-                let already = parents.iter().any(|q| {
-                    q.name == p.name
-                        && q.namespace.as_deref().unwrap_or(route_ns.as_str())
-                            == p.namespace.as_deref().unwrap_or(route_ns.as_str())
-                });
-                if !already {
-                    let mut p = p.clone();
-                    // Default the parent's namespace to the route's, so status
-                    // identifies the Gateway unambiguously.
-                    if p.namespace.is_none() {
-                        p.namespace = Some(route_ns.clone());
-                    }
-                    parents.push(p);
-                }
-            }
-        }
-
         for rws in destinations.iter().filter_map(|d| d.as_local()) {
             ws_referenced_by
                 .entry((rws.namespace.clone(), rws.name.clone()))
@@ -786,7 +747,6 @@ pub fn resolve(
             dangling_policy,
             destinations,
             unresolved,
-            parents,
         };
         index.pools.insert((ns, name), Arc::new(resolved));
     }

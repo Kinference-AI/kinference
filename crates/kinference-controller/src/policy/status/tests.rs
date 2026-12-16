@@ -1,7 +1,7 @@
 use super::*;
 use crate::api::recorded::{Key, Recorded, Write, key};
 use kinference_policy::compile::CompiledPolicy;
-use kinference_policy::crd::{InferencePolicySpec, ModelAlias, ParentRef};
+use kinference_policy::crd::{InferencePolicySpec, ModelAlias};
 use kinference_policy::resolve::{Unresolved, UnresolvedReason};
 use kinference_policy::secrets::{SecretIndex, SecretStore};
 
@@ -87,12 +87,6 @@ fn resolved(dests: Vec<ResolvedWorkerSet>, unresolved: Vec<Unresolved>) -> Resol
             .map(kinference_policy::resolve::ResolvedDestination::Local)
             .collect(),
         unresolved,
-        parents: vec![ParentRef {
-            kind: Some("Gateway".into()),
-            name: "inference-gateway".into(),
-            namespace: Some("infra".into()),
-            ..Default::default()
-        }],
     }
 }
 
@@ -638,17 +632,12 @@ fn pool_status_reports_count_models_and_accepted() {
     assert_eq!(s.models[0].served_by, vec!["workers-h100"]);
     let cw = s.models[0].context_window.as_ref().unwrap();
     assert_eq!((cw.min, cw.max), (Some(32768), Some(131072)));
-    // The handshake the gateway waits on.
-    let accepted = s.parents[0]
+    let accepted = s
         .conditions
         .iter()
         .find(|c| c.r#type == "Accepted")
         .unwrap();
     assert_eq!(accepted.status, "True");
-    assert_eq!(
-        s.parents[0].controller_name.as_deref(),
-        Some(CONTROLLER_NAME)
-    );
     assert_eq!(accepted.observed_generation, Some(3));
 }
 
@@ -721,7 +710,7 @@ fn unresolved_destination_flips_resolved_refs_but_not_accepted() {
         }],
     );
     let s = desired_pool_status(&r, &facts(1, &[]), None);
-    let c = &s.parents[0].conditions;
+    let c = &s.conditions;
     assert_eq!(
         c.iter().find(|c| c.r#type == "Accepted").unwrap().status,
         "True"
@@ -742,7 +731,7 @@ fn dangling_policy_ref_flips_resolved_refs() {
         name: "nope".into(),
     });
     let s = desired_pool_status(&r, &facts(1, &[]), None);
-    let refs = s.parents[0]
+    let refs = s
         .conditions
         .iter()
         .find(|c| c.r#type == "ResolvedRefs")
@@ -756,7 +745,7 @@ fn dangling_policy_ref_flips_resolved_refs() {
 fn no_destinations_means_not_accepted() {
     let r = resolved(vec![], vec![]);
     let s = desired_pool_status(&r, &HashMap::new(), None);
-    let accepted = s.parents[0]
+    let accepted = s
         .conditions
         .iter()
         .find(|c| c.r#type == "Accepted")
@@ -769,9 +758,9 @@ fn no_destinations_means_not_accepted() {
 fn last_transition_time_is_stable_while_the_condition_holds() {
     let r = resolved(vec![dest("good", &[])], vec![]);
     let first = desired_pool_status(&r, &facts(1, &[]), None);
-    let t0 = first.parents[0].conditions[0].last_transition_time.clone();
+    let t0 = first.conditions[0].last_transition_time.clone();
     let second = desired_pool_status(&r, &facts(1, &[]), Some(&first));
-    assert_eq!(second.parents[0].conditions[0].last_transition_time, t0);
+    assert_eq!(second.conditions[0].last_transition_time, t0);
 }
 
 #[test]
@@ -780,20 +769,20 @@ fn last_transition_time_moves_when_the_condition_flips() {
     const OLD: &str = "2020-01-01T00:00:00Z";
     let good = resolved(vec![dest("good", &[])], vec![]);
     let mut first = desired_pool_status(&good, &facts(1, &[]), None);
-    for c in &mut first.parents[0].conditions {
+    for c in &mut first.conditions {
         c.last_transition_time = OLD.to_string();
     }
 
     // Unchanged condition: the old timestamp is carried forward.
     let same = desired_pool_status(&good, &facts(1, &[]), Some(&first));
-    assert_eq!(same.parents[0].conditions[0].last_transition_time, OLD);
+    assert_eq!(same.conditions[0].last_transition_time, OLD);
 
     // Flipped condition: a fresh timestamp replaces it.
     let empty = resolved(vec![], vec![]);
     let flipped = desired_pool_status(&empty, &HashMap::new(), Some(&first));
-    assert_eq!(flipped.parents[0].conditions[0].status, "False");
+    assert_eq!(flipped.conditions[0].status, "False");
     assert_ne!(
-        flipped.parents[0].conditions[0].last_transition_time, OLD,
+        flipped.conditions[0].last_transition_time, OLD,
         "a real transition must restamp the time"
     );
 }
@@ -924,7 +913,6 @@ fn recorded_cluster_with(
         &[Arc::new(policy.clone())],
         &[Arc::new(set.clone())],
         &[Arc::new(provider.clone())],
-        &[],
         &[],
         &Default::default(),
         &Default::default(),
@@ -1151,6 +1139,14 @@ async fn demotion_withdraws_the_policy_warning_counts() {
         cleared.is_ok(),
         "a demoted replica must stop exporting policy warning counts"
     );
+}
+
+/// A pool's status holds no `parents`.
+#[test]
+fn pool_status_has_no_parents() {
+    let r = resolved(vec![dest("workers-h100", &[])], vec![]);
+    let json = serde_json::to_value(desired_pool_status(&r, &facts(1, &[]), None)).unwrap();
+    assert!(json.get("parents").is_none());
 }
 
 /// Emptying a status list must be expressible on the wire.
