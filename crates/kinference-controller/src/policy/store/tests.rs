@@ -60,7 +60,6 @@ fn seeding_a_reflector_store_feeds_resolve() {
         &[],
         &sets,
         &[],
-        &[],
         &PoolIndex::from([(key, id)]),
         &RejectionIndex::new(),
     );
@@ -197,7 +196,7 @@ async fn run_once_publishes_when_every_gated_kind_has_listed() {
 async fn an_absent_crd_does_not_hold_the_gate() {
     let api = Recorded::default()
         .with([pool("chat", vec![])])
-        .without::<ReferenceGrant>();
+        .without::<InferenceProvider>();
     let snapshot = run_once_over(api).await;
     assert_eq!(
         snapshot.len(),

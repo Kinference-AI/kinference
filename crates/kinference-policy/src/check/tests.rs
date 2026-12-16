@@ -822,3 +822,48 @@ fn a_provider_without_a_valid_backend_is_an_error() {
         assert_eq!(e.message, message);
     }
 }
+
+#[test]
+fn a_worker_set_in_another_namespace_needs_the_pools_namespace() {
+    let run = |allowed: &str| {
+        let inputs = [
+            input(
+                "draft.yaml",
+                "apiVersion: kinference.buoyant.io/v1alpha1\nkind: InferencePolicy\n\
+                 metadata: {name: draft, namespace: infra}\nspec:\n  rules:\n  - name: r\n    \
+                 matches: [{model: m}]\n    route:\n      select: [{order: [qwen]}]\n      \
+                 tieBreak: [Random]\n",
+            ),
+            input(
+                "pool.yaml",
+                "apiVersion: kinference.buoyant.io/v1alpha1\nkind: InferencePool\n\
+                 metadata: {name: chat, namespace: infra}\nspec:\n  destinations:\n  - \
+                 {kind: InferenceWorkerSet, name: qwen, namespace: team-a}\n",
+            ),
+            input(
+                "qwen.yaml",
+                &format!(
+                    "apiVersion: kinference.buoyant.io/v1alpha1\nkind: InferenceWorkerSet\n\
+                     metadata: {{name: qwen, namespace: team-a}}\nspec:\n  \
+                     serviceRef: {{name: qwen, port: 8000}}\n  profile: default\n{allowed}"
+                ),
+            ),
+        ];
+        let opts = Options {
+            namespace: "infra".into(),
+            pool: Some("infra/chat".into()),
+        };
+        let r = check(&inputs, &opts).unwrap();
+        r.policies[0]
+            .name_checks
+            .unresolved
+            .iter()
+            .map(|u| (u.name.clone(), u.reason.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        run(""),
+        [("qwen".to_string(), "CrossNamespaceNotGranted".to_string())]
+    );
+    assert_eq!(run("  allowedNamespaces: [infra]\n"), []);
+}

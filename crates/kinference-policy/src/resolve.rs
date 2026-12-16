@@ -19,7 +19,7 @@ use super::backend::{self, InvalidBackend, ProviderBackend};
 use super::compile::CompiledPolicy;
 use super::crd::{
     ApiFormat, BackendType, InferencePolicy, InferencePolicySpec, InferencePool, InferenceProvider,
-    InferenceWorkerSet, ModelAlias, ProviderModel, ReferenceGrant,
+    InferenceWorkerSet, ModelAlias, ProviderModel,
 };
 use super::{ApiCall, PoolId};
 
@@ -44,8 +44,10 @@ pub enum UnresolvedReason {
     /// Two destinations of different kinds have the same name, which
     /// `backends.names` and `order` couldn't tell apart.
     AmbiguousName,
-    /// A cross-namespace reference with no `ReferenceGrant` permitting it in the
-    /// target namespace.
+    /// A destination in another namespace matched no object whose
+    /// `allowedNamespaces` lists the pool's namespace. The reason also covers
+    /// a missing object, so a pool learns nothing about a namespace that gave
+    /// it no consent.
     CrossNamespaceNotGranted,
     /// The object is missing a field kinference needs to route to it.
     Incomplete,
@@ -520,7 +522,6 @@ pub fn resolve(
     policies: &[Arc<InferencePolicy>],
     worker_sets: &[Arc<InferenceWorkerSet>],
     providers: &[Arc<InferenceProvider>],
-    grants: &[Arc<ReferenceGrant>],
     pools_by_key: &PoolIndex,
     rejections: &RejectionIndex,
 ) -> PolicyIndex {
@@ -652,28 +653,10 @@ pub fn resolve(
                 let target_ns = dest.namespace.as_deref().unwrap_or(ns.as_str());
                 let label = dest.name.clone().unwrap_or_else(|| "<selector>".into());
 
-                // Cross-namespace needs a grant in the target namespace, and fails
-                // closed, including when the watch can't see that namespace.
-                if target_ns != ns.as_str()
-                    && !grant_permits(
-                        grants,
-                        target_ns,
-                        "kinference.buoyant.io",
-                        kind,
-                        dest.name.as_deref(),
-                        &ns,
-                        "InferencePool",
-                    )
-                {
-                    unresolved.push(Unresolved {
-                        kind: kind.to_string(),
-                        name: label,
-                        namespace: dest.name.as_ref().map(|_| target_ns.to_string()),
-                        uid: None,
-                        reason: UnresolvedReason::CrossNamespaceNotGranted,
-                    });
-                    continue;
-                }
+                // In another namespace, an object that does not list the pool's
+                // namespace is invisible to the pool.
+                let cross = target_ns != ns.as_str();
+                let admits = |allowed: &[String]| !cross || allowed.contains(&ns);
 
                 let matches_selector = |labels: &BTreeMap<String, String>| {
                     dest.selector.as_ref().is_some_and(|sel| {
@@ -691,7 +674,7 @@ pub fn resolve(
                             Some(n) => &ws.name_any() == n,
                             None => matches_selector(&ws.labels().clone().into_iter().collect()),
                         };
-                        if !hit {
+                        if !hit || !admits(&ws.spec.allowed_namespaces) {
                             continue;
                         }
                         any_matched = true;
@@ -711,7 +694,7 @@ pub fn resolve(
                             Some(n) => &prov.name_any() == n,
                             None => matches_selector(&prov.labels().clone().into_iter().collect()),
                         };
-                        if !hit {
+                        if !hit || !admits(&prov.spec.allowed_namespaces) {
                             continue;
                         }
                         any_matched = true;
@@ -732,7 +715,11 @@ pub fn resolve(
                         name: label,
                         namespace: dest.name.as_ref().map(|_| target_ns.to_string()),
                         uid: None,
-                        reason: UnresolvedReason::NotFound,
+                        reason: if cross {
+                            UnresolvedReason::CrossNamespaceNotGranted
+                        } else {
+                            UnresolvedReason::NotFound
+                        },
                     });
                 }
             }
@@ -947,47 +934,6 @@ pub const POLICY_KIND: &str = "InferencePolicy";
 /// the key apart from a worker set's `workerset/{namespace}/{name}`.
 pub fn provider_backend_key(namespace: &str, name: &str) -> String {
     format!("provider/{namespace}/{name}")
-}
-
-/// Whether a `ReferenceGrant` in `target_ns` permits `from_kind` objects in
-/// `from_ns` to reference `(group, kind, name)` there.
-///
-/// `from_kind` is the kind that holds the reference, as the Gateway API defines
-/// `from`: `InferencePool` for a pool's destination.
-///
-/// Fails closed: a grant kinference can't see counts as absent.
-fn grant_permits(
-    grants: &[Arc<ReferenceGrant>],
-    target_ns: &str,
-    group: &str,
-    kind: &str,
-    name: Option<&str>,
-    from_ns: &str,
-    from_kind: &str,
-) -> bool {
-    grants
-        .iter()
-        .filter(|g| g.namespace().as_deref() == Some(target_ns))
-        .any(|g| {
-            let from_ok = g.spec.from.iter().any(|f| {
-                f.namespace.as_deref() == Some(from_ns)
-                    && f.group.as_deref().unwrap_or("kinference.buoyant.io")
-                        == "kinference.buoyant.io"
-                    && f.kind.as_deref() == Some(from_kind)
-            });
-            // Absent `to[].name` means every object of that kind, per the
-            // Gateway API.
-            let to_ok = g.spec.to.iter().any(|t| {
-                t.group.as_deref().unwrap_or("") == group
-                    && t.kind.as_deref() == Some(kind)
-                    && match (&t.name, name) {
-                        (None, _) => true,
-                        (Some(n), Some(want)) => n == want,
-                        (Some(_), None) => false,
-                    }
-            });
-            from_ok && to_ok
-        })
 }
 
 #[cfg(test)]

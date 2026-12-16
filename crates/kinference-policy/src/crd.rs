@@ -56,8 +56,7 @@ pub type RawPredicateValue = serde_json::Value;
 )]
 #[serde(rename_all = "camelCase")]
 pub struct InferenceWorkerSetSpec {
-    /// The Service fronting these model servers. Same-namespace only, so no
-    /// `ReferenceGrant` is involved.
+    /// The Service fronting these model servers, in the set's namespace.
     pub service_ref: ServiceRef,
     /// Which profile in kinference's config supplies this set's predictor
     /// coefficients, picker policy, and tokenize mode.
@@ -85,6 +84,9 @@ pub struct InferenceWorkerSetSpec {
     /// multiple candidates.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ModelAlias>,
+    /// The namespaces whose pools may name this set, besides its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_namespaces: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
@@ -311,6 +313,9 @@ pub struct InferenceProviderSpec {
     /// `InferencePool.status.models[].servedBy` shows every claim.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ProviderModel>,
+    /// The namespaces whose pools may name this provider, besides its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_namespaces: Vec<String>,
 }
 
 /// Wire format an upstream speaks.
@@ -352,53 +357,6 @@ pub struct InferenceProviderStatus {
     pub state: Option<String>,
     #[serde(default)]
     pub conditions: Vec<Condition>,
-}
-
-// ---------------------------------------------------------------------------
-// ReferenceGrant (gateway.networking.k8s.io/v1beta1), read-only
-// ---------------------------------------------------------------------------
-
-/// Just enough `ReferenceGrant` to answer "may namespace A reference this
-/// object in namespace B".
-///
-/// Checked for a pool's `destinations[].namespace`.
-#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[kube(
-    group = "gateway.networking.k8s.io",
-    version = "v1beta1",
-    kind = "ReferenceGrant",
-    plural = "referencegrants",
-    namespaced
-)]
-#[serde(rename_all = "camelCase")]
-pub struct ReferenceGrantSpec {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub from: Vec<ReferenceGrantFrom>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub to: Vec<ReferenceGrantTo>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ReferenceGrantFrom {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub namespace: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ReferenceGrantTo {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    /// Absent means every object of that kind in this namespace.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
 }
 
 // ---------------------------------------------------------------------------

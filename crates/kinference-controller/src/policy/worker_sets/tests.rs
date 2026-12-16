@@ -32,6 +32,7 @@ fn full_spec() -> InferenceWorkerSetSpec {
         kv_events: None,
         model_discovery: None,
         models: Vec::new(),
+        allowed_namespaces: Vec::new(),
     }
 }
 
@@ -269,7 +270,6 @@ fn a_portless_kv_events_block_binds_as_incomplete() {
         &[std::sync::Arc::new(pool)],
         &[],
         &[std::sync::Arc::new(ws)],
-        &[],
         &[],
         // What `desired_pools` built: empty.
         &PoolIndex::new(),

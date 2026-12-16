@@ -47,7 +47,13 @@ spec:
                     group: {type: string, default: kinference.buoyant.io, maxLength: 253}
                     kind: {type: string, enum: [InferenceWorkerSet, InferenceProvider]}
                     name: {type: string, maxLength: 253}
-                    namespace: {type: string, maxLength: 253}
+                    namespace:
+                      description: |-
+                        Namespace of the destination. Defaults to the pool's
+                        namespace. A destination in another namespace must
+                        list the pool's namespace in its allowedNamespaces.
+                      type: string
+                      maxLength: 253
                     selector:
                       type: object
                       properties:

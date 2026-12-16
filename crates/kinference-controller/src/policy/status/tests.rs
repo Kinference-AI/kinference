@@ -945,7 +945,6 @@ fn recorded_cluster_with(
         &[Arc::new(policy.clone())],
         &[Arc::new(set.clone())],
         &[Arc::new(provider.clone())],
-        &[],
         &Default::default(),
         &Default::default(),
     );

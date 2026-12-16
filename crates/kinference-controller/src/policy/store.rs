@@ -1,15 +1,16 @@
 //! The CRD watch, which publishes the resolved snapshot the pick path reads.
 //!
-//! Five reflectors feed [`resolve`]: `InferencePool`, `InferencePolicy`,
-//! `InferenceWorkerSet`, `InferenceProvider`, and (read-only) `ReferenceGrant`. As in [`crate::discovery`], watch events are
-//! bare wakeups and all state is re-derived from the stores on each one.
+//! Four reflectors feed [`resolve`]: `InferencePool`, `InferencePolicy`,
+//! `InferenceWorkerSet` and `InferenceProvider`. As in [`crate::discovery`],
+//! watch events are bare wakeups and all state is re-derived from the stores
+//! on each one.
 
 use std::error::Error as StdError;
 use std::sync::Arc;
 
 use futures::TryStreamExt;
 use kinference_policy::crd::{
-    InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet, ReferenceGrant,
+    InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet,
 };
 use kinference_policy::resolve::{PoolIndex, rejection_index, resolve};
 use kinference_policy::store::PolicyStore;
@@ -95,15 +96,13 @@ impl<A: ApiServer> PolicyWatcher<A> {
         let (policy_store, policy_writer) = reflector::store::<InferencePolicy>();
         let (ws_store, ws_writer) = reflector::store::<InferenceWorkerSet>();
         let (prov_store, prov_writer) = reflector::store::<InferenceProvider>();
-        let (grant_store, grant_writer) = reflector::store::<ReferenceGrant>();
 
         let cfg = watcher::Config::default();
         let pools = reflector::reflector(pool_writer, self.watch(&cfg)).default_backoff();
         let policies = reflector::reflector(policy_writer, self.watch(&cfg)).default_backoff();
         let sets = reflector::reflector(ws_writer, self.watch(&cfg)).default_backoff();
         let provs = reflector::reflector(prov_writer, self.watch(&cfg)).default_backoff();
-        let grants = reflector::reflector(grant_writer, self.watch(&cfg)).default_backoff();
-        tokio::pin!(pools, policies, sets, provs, grants);
+        tokio::pin!(pools, policies, sets, provs);
 
         tracing::info!(
             namespace = ?self.namespace,
@@ -113,9 +112,8 @@ impl<A: ApiServer> PolicyWatcher<A> {
 
         // One flag per kind, set when that kind finishes its initial list.
         //
-        // Providers and grants are gated too: before they list, every provider
-        // destination would be unresolved and every cross-namespace reference
-        // retracted.
+        // Providers are gated too: before they list, every provider destination
+        // would be unresolved.
         let mut listed = [false; KINDS];
         // Per kind, whether the current run of watcher errors has been logged.
         let mut failing = [false; KINDS];
@@ -132,14 +130,11 @@ impl<A: ApiServer> PolicyWatcher<A> {
                 r = policies.try_next() => (1, "InferencePolicy", step(r, "InferencePolicy", &mut failing[1])),
                 r = sets.try_next() => (2, "InferenceWorkerSet", step(r, "InferenceWorkerSet", &mut failing[2])),
                 r = provs.try_next() => (3, "InferenceProvider", step(r, "InferenceProvider", &mut failing[3])),
-                r = grants.try_next() => (4, "ReferenceGrant", step(r, "ReferenceGrant", &mut failing[4])),
             };
             match kind {
                 Step::Listed => listed[idx] = true,
                 // A kind whose CRD is not installed counts as listed with an
                 // empty store; otherwise it would hold the gate shut forever.
-                // `ReferenceGrant` is genuinely optional. This fails closed: no
-                // grants means no cross-namespace reference is permitted.
                 Step::Absent => {
                     if !listed[idx] {
                         tracing::warn!(kind = name, "CRD not installed; treating it as empty");
@@ -158,7 +153,6 @@ impl<A: ApiServer> PolicyWatcher<A> {
                 &policy_store.state(),
                 &ws_store.state(),
                 &prov_store.state(),
-                &grant_store.state(),
                 &pool_index(&self.pools.snapshot()),
                 &rejection_index(&self.rejections.snapshot()),
             );
@@ -174,7 +168,7 @@ impl<A: ApiServer> PolicyWatcher<A> {
 }
 
 /// The number of watched kinds. Every kind holds the publish gate.
-const KINDS: usize = 5;
+const KINDS: usize = 4;
 
 pub(super) enum Step {
     /// This kind just completed its initial list; its store is now whole.

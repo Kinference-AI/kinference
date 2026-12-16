@@ -34,6 +34,18 @@ spec:
             type: object
             required: [baseURL, api, models]
             properties:
+              allowedNamespaces:
+                description: |-
+                  Namespaces whose InferencePools may name this InferenceProvider as a
+                  destination, besides its own namespace.
+                type: array
+                maxItems: 64
+                x-kubernetes-list-type: set
+                items:
+                  type: string
+                  minLength: 1
+                  maxLength: 63
+                  pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
               baseURL:
                 description: |-
                   Absolute `http` or `https` URL of the provider, without a

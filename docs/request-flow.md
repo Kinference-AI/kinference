@@ -295,7 +295,7 @@ That claim is what makes a model routable.
   completes, because a partial store would retire every pool and discard
   its prefix cache. The reap sweep runs regardless.
 - The policy watch. Reflectors on `InferencePool`, `InferencePolicy`,
-  `InferenceWorkerSet`, `InferenceProvider` and `ReferenceGrant` feed
+  `InferenceWorkerSet` and `InferenceProvider` feed
   `kinference_policy::resolve`, a pure function over their contents.
   The watch publishes the result into the policy store that the pick
   path reads, but only after every kind has listed once.

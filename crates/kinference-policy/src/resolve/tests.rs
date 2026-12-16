@@ -2,8 +2,7 @@
 use super::*;
 use crate::crd::{
     Destination, InferencePolicySpec, InferencePoolSpec, InferenceProviderSpec,
-    InferenceWorkerSetSpec, LabelSelector, PolicyRef, ProviderModel, ReferenceGrantFrom,
-    ReferenceGrantSpec, ReferenceGrantTo, ServiceRef,
+    InferenceWorkerSetSpec, LabelSelector, PolicyRef, ProviderModel, ServiceRef,
 };
 use kube::core::ObjectMeta;
 
@@ -14,7 +13,7 @@ fn local(p: &ResolvedPool, i: usize) -> &ResolvedWorkerSet {
         .expect("test expects a local destination")
 }
 
-/// `resolve` with no providers and no grants.
+/// `resolve` with no providers.
 fn resolve_local(
     pools: &[Arc<InferencePool>],
     policies: &[Arc<InferencePolicy>],
@@ -22,15 +21,7 @@ fn resolve_local(
     pools_by_key: &PoolIndex,
     rejections: &RejectionIndex,
 ) -> PolicyIndex {
-    resolve(
-        pools,
-        policies,
-        worker_sets,
-        &[],
-        &[],
-        pools_by_key,
-        rejections,
-    )
+    resolve(pools, policies, worker_sets, &[], pools_by_key, rejections)
 }
 
 fn meta(name: &str, ns: &str) -> ObjectMeta {
@@ -108,6 +99,7 @@ fn provider(
                     context_window: ctx,
                 })
                 .collect(),
+            allowed_namespaces: vec![],
         },
         status: None,
     })
@@ -122,30 +114,40 @@ fn dest_provider(name: &str, ns: Option<&str>) -> Destination {
     }
 }
 
-/// A grant in `to_ns` letting `from_kind` objects in `from_ns` reach the
-/// `to` group and kind there, by `name` or all of them.
-fn grant_from(
-    from_kind: &str,
-    from_ns: &str,
-    to_ns: &str,
-    to: (&str, &str),
-    name: Option<&str>,
-) -> Arc<ReferenceGrant> {
-    Arc::new(ReferenceGrant {
-        metadata: meta("g", to_ns),
-        spec: ReferenceGrantSpec {
-            from: vec![ReferenceGrantFrom {
-                group: Some("kinference.buoyant.io".into()),
-                kind: Some(from_kind.into()),
-                namespace: Some(from_ns.into()),
-            }],
-            to: vec![ReferenceGrantTo {
-                group: Some(to.0.into()),
-                kind: Some(to.1.into()),
-                name: name.map(str::to_string),
-            }],
-        },
-    })
+/// `obj` with `spec.allowedNamespaces` set to `namespaces`.
+fn allowing<K: Clone>(
+    obj: &Arc<K>,
+    namespaces: &[&str],
+    field: impl Fn(&mut K) -> &mut Vec<String>,
+) -> Arc<K> {
+    let mut o = (**obj).clone();
+    *field(&mut o) = namespaces.iter().map(|n| n.to_string()).collect();
+    Arc::new(o)
+}
+
+/// A worker set `name` in `ns`, labelled `tier: shared`, that lists
+/// `allowed` in `allowedNamespaces`.
+fn shared_set_in(name: &str, ns: &str, allowed: &[&str]) -> Arc<InferenceWorkerSet> {
+    let ws = worker_set(name, "vllm", &[("tier", "shared")]);
+    let mut ws = (*allowing(&ws, allowed, |w: &mut InferenceWorkerSet| {
+        &mut w.spec.allowed_namespaces
+    }))
+    .clone();
+    ws.metadata.namespace = Some(ns.into());
+    Arc::new(ws)
+}
+
+/// A pool index that holds a pool for each `(namespace, name)`.
+fn pools_in(keys: &[(&str, &str)]) -> PoolIndex {
+    keys.iter()
+        .enumerate()
+        .map(|(i, (ns, name))| {
+            (
+                crate::PoolKey::namespaced(*ns, *name),
+                PoolId::from_raw(i as u64),
+            )
+        })
+        .collect()
 }
 
 /// A one-rule InferencePolicy. `type: Local` on the tier because the CRD
@@ -741,7 +743,6 @@ fn a_provider_destination_resolves_to_a_backend() {
         &[],
         &[],
         &[prov],
-        &[],
         // Empty: a provider resolves without any pool.
         &PoolIndex::new(),
         &RejectionIndex::new(),
@@ -805,7 +806,6 @@ fn a_provider_missing_a_required_field_is_incomplete_not_dropped() {
         &[],
         &[],
         &[prov],
-        &[],
         &PoolIndex::new(),
         &RejectionIndex::new(),
     );
@@ -844,7 +844,6 @@ fn a_provider_with_no_usable_model_row_is_incomplete() {
         &[],
         &[],
         &[prov],
-        &[],
         &PoolIndex::new(),
         &RejectionIndex::new(),
     );
@@ -885,7 +884,6 @@ fn a_name_shared_across_kinds_is_ambiguous_and_neither_is_admitted() {
         &[],
         &[worker_set("a", "vllm-a", &[])],
         &[provider("a", "infra", "b", vec![("bar", "up", None)])],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -895,11 +893,10 @@ fn a_name_shared_across_kinds_is_ambiguous_and_neither_is_admitted() {
     assert_eq!(p.unresolved[0].reason, UnresolvedReason::AmbiguousName);
 }
 
-/// A pool's destination in another namespace needs a grant there from
-/// InferencePools: the pool holds that reference. One from InferenceProviders
-/// does not cover it.
+/// A provider in another namespace resolves only when its
+/// `allowedNamespaces` lists the pool's namespace.
 #[test]
-fn a_cross_namespace_destination_needs_a_grant_for_pools() {
+fn a_provider_in_another_namespace_needs_the_pools_namespace() {
     // The provider lives in `vendors`, and the pool in `infra`.
     let prov = provider(
         "together",
@@ -907,8 +904,11 @@ fn a_cross_namespace_destination_needs_a_grant_for_pools() {
         "shared-backend",
         vec![("bar", "up", None)],
     );
-    let call = |grants: &[Arc<ReferenceGrant>]| {
-        resolve(
+    let reason = |allowed: &[&str]| {
+        let prov = allowing(&prov, allowed, |p: &mut InferenceProvider| {
+            &mut p.spec.allowed_namespaces
+        });
+        let idx = resolve(
             &[pool(
                 "chat",
                 vec![dest_provider("together", Some("vendors"))],
@@ -916,20 +916,13 @@ fn a_cross_namespace_destination_needs_a_grant_for_pools() {
             )],
             &[],
             &[],
-            std::slice::from_ref(&prov),
-            grants,
+            &[prov],
             &PoolIndex::new(),
             &RejectionIndex::new(),
-        )
-    };
-    let to_providers = ("kinference.buoyant.io", "InferenceProvider");
-    let reason = |grants: &[Arc<ReferenceGrant>]| {
-        call(grants)
-            .lookup("infra", "chat")
-            .expect("pool")
-            .unresolved
-            .first()
-            .map(|u| u.reason.clone())
+        );
+        let p = idx.lookup("infra", "chat").expect("pool");
+        assert_eq!(p.destinations.len() + p.unresolved.len(), 1, "{p:?}");
+        p.unresolved.first().map(|u| u.reason.clone())
     };
 
     assert_eq!(
@@ -937,25 +930,133 @@ fn a_cross_namespace_destination_needs_a_grant_for_pools() {
         Some(UnresolvedReason::CrossNamespaceNotGranted)
     );
     assert_eq!(
-        reason(&[grant_from(
-            "InferenceProvider",
-            "infra",
-            "vendors",
-            to_providers,
-            None
-        )]),
-        Some(UnresolvedReason::CrossNamespaceNotGranted)
+        reason(&["team-b"]),
+        Some(UnresolvedReason::CrossNamespaceNotGranted),
+        "a third namespace does not count"
     );
+    assert_eq!(reason(&["team-b", "infra"]), None);
+}
+
+/// A named worker set in another namespace binds only when it lists the
+/// pool's namespace. A missing one reports the same reason, so the pool
+/// learns nothing about a namespace that gave no consent.
+#[test]
+fn a_worker_set_in_another_namespace_needs_the_pools_namespace() {
+    let by_name = Destination {
+        kind: Some("InferenceWorkerSet".into()),
+        name: Some("qwen".into()),
+        namespace: Some("team-a".into()),
+        ..Default::default()
+    };
+    let missing = Destination {
+        name: Some("gone".into()),
+        ..by_name.clone()
+    };
+    let run = |allowed: &[&str]| {
+        resolve(
+            &[pool("chat", vec![by_name.clone(), missing.clone()], None)],
+            &[],
+            &[shared_set_in("qwen", "team-a", allowed)],
+            &[],
+            &pools_in(&[("team-a", "qwen")]),
+            &RejectionIndex::new(),
+        )
+    };
+
+    let idx = run(&[]);
+    let p = idx.lookup("infra", "chat").unwrap();
+    assert!(p.destinations.is_empty());
+    let reasons: Vec<_> = p
+        .unresolved
+        .iter()
+        .map(|u| (u.name.as_str(), u.reason.clone()))
+        .collect();
     assert_eq!(
-        reason(&[grant_from(
-            "InferencePool",
-            "infra",
-            "vendors",
-            to_providers,
-            Some("together")
-        )]),
-        None
+        reasons,
+        [
+            ("qwen", UnresolvedReason::CrossNamespaceNotGranted),
+            ("gone", UnresolvedReason::CrossNamespaceNotGranted),
+        ]
     );
+
+    let idx = run(&["infra"]);
+    let p = idx.lookup("infra", "chat").unwrap();
+    assert_eq!(local(p, 0).name, "qwen");
+    assert_eq!(p.unresolved.len(), 1, "only `gone` stays unresolved");
+}
+
+/// A selector in another namespace binds only the matching worker sets that
+/// list the pool's namespace, and reports nothing about the others.
+#[test]
+fn a_selector_in_another_namespace_matches_only_consenting_sets() {
+    let shared = Destination {
+        kind: Some("InferenceWorkerSet".into()),
+        namespace: Some("team-a".into()),
+        selector: Some(LabelSelector {
+            match_labels: [("tier".to_string(), "shared".to_string())]
+                .into_iter()
+                .collect(),
+        }),
+        ..Default::default()
+    };
+    let by_key = pools_in(&[("team-a", "open"), ("team-a", "closed")]);
+    let run = |sets: &[Arc<InferenceWorkerSet>]| {
+        resolve(
+            &[pool("chat", vec![shared.clone()], None)],
+            &[],
+            sets,
+            &[],
+            &by_key,
+            &RejectionIndex::new(),
+        )
+    };
+
+    let idx = run(&[
+        shared_set_in("open", "team-a", &["infra"]),
+        shared_set_in("closed", "team-a", &[]),
+    ]);
+    let p = idx.lookup("infra", "chat").unwrap();
+    assert_eq!(p.destinations.len(), 1);
+    assert_eq!(local(p, 0).name, "open");
+    assert!(p.unresolved.is_empty(), "{:?}", p.unresolved);
+
+    let idx = run(&[shared_set_in("closed", "team-a", &[])]);
+    let p = idx.lookup("infra", "chat").unwrap();
+    assert!(p.destinations.is_empty());
+    assert_eq!(p.unresolved.len(), 1);
+    assert_eq!(p.unresolved[0].name, "<selector>");
+    assert_eq!(
+        p.unresolved[0].reason,
+        UnresolvedReason::CrossNamespaceNotGranted
+    );
+}
+
+/// A destination in the pool's own namespace needs no `allowedNamespaces`.
+#[test]
+fn a_destination_in_the_pools_namespace_needs_no_consent() {
+    let idx = resolve(
+        &[pool(
+            "chat",
+            vec![
+                dest_named("workers-h100"),
+                dest_provider("together", Some("infra")),
+            ],
+            None,
+        )],
+        &[],
+        &[worker_set("workers-h100", "vllm-h100", &[])],
+        &[provider(
+            "together",
+            "infra",
+            "t",
+            vec![("bar", "up", None)],
+        )],
+        &pools(),
+        &RejectionIndex::new(),
+    );
+    let p = idx.lookup("infra", "chat").unwrap();
+    assert_eq!(p.destinations.len(), 2);
+    assert!(p.unresolved.is_empty(), "{:?}", p.unresolved);
 }
 
 #[test]
@@ -972,7 +1073,6 @@ fn an_omitted_destinations_list_never_picks_up_a_provider() {
             "b",
             vec![("bar", "up", None)],
         )],
-        &[],
         &pools(),
         &RejectionIndex::new(),
     );
@@ -1057,21 +1157,6 @@ fn provider_served_names_report_what_is_declared() {
         vec![("up-2".to_string(), None)],
         "a request naming the vendor's own model must reach it"
     );
-}
-
-/// With no grants visible (including when the ReferenceGrant CRD is absent),
-/// no cross-namespace reference is permitted.
-#[test]
-fn an_absent_grant_store_permits_nothing() {
-    assert!(!grant_permits(
-        &[],
-        "vendors",
-        "kinference.buoyant.io",
-        "InferenceProvider",
-        Some("together"),
-        "infra",
-        "InferencePool",
-    ));
 }
 
 // --- every policy is published, referenced or not -----------------------
@@ -1184,7 +1269,6 @@ fn an_api_that_no_api_call_uses_is_refused() {
             &[],
             &[],
             std::slice::from_ref(&prov),
-            &[],
             &PoolIndex::new(),
             &RejectionIndex::new(),
         );
