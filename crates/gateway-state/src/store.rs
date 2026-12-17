@@ -2279,32 +2279,36 @@ mod tests {
         assert_eq!(bind.listeners[0].routes[0].filters.len(), 1);
     }
 
+    /// One HTTP bind with a listener that holds one route.
+    fn bind_with_route(name: &str, port: u16, listener: Listener) -> Bind {
+        let mut listener = listener;
+        let Listener::Http(http) = &mut listener else {
+            unreachable!("an HTTP listener");
+        };
+        http.routes.push(http_route("r", "/", &["be"]));
+        Bind {
+            listeners: vec![listener],
+            ..http_bind(name, port)
+        }
+    }
+
+    fn config(binds: Vec<Bind>) -> GatewayConfig {
+        GatewayConfig {
+            name: "g".into(),
+            binds,
+            backends: vec![static_backend("be", &[("e0", "10.0.0.1", 8080)])],
+            secrets: vec![],
+            extensions: vec![],
+        }
+    }
+
     #[test]
     fn apply_bootstrap_from_config() {
-        let cfg = gateway_config::parse_yaml(
-            r"
-gatewayConfig:
-  name: g
-  binds:
-    - name: b
-      port: 80
-      bindProtocol: HTTP
-      listeners:
-        - name: l
-          listenerProtocol: HTTP
-          hostname: example.com
-          routes:
-            - name: r
-              matches:
-                - path: { type: PathPrefix, value: / }
-              backendRefs: [{ name: be }]
-  backends:
-    - name: be
-      type: Static
-      endpoints: [{ name: e0, address: 10.0.0.1, port: 8080 }]
-",
-        )
-        .unwrap();
+        let cfg = config(vec![bind_with_route(
+            "b",
+            80,
+            http_listener_with_host("l", "example.com"),
+        )]);
         let store = Store::new();
         let report = store.apply(&cfg);
         assert!(report.skipped.is_empty(), "skipped: {:?}", report.skipped);
@@ -2315,42 +2319,17 @@ gatewayConfig:
 
     #[test]
     fn apply_skips_tcp_keeps_http_and_tls() {
-        let cfg = gateway_config::parse_yaml(
-            r"
-gatewayConfig:
-  name: g
-  binds:
-    - name: http-bind
-      port: 80
-      bindProtocol: HTTP
-      listeners:
-        - name: l
-          listenerProtocol: HTTP
-          routes:
-            - name: r
-              matches:
-                - path: { type: PathPrefix, value: / }
-              backendRefs: [{ name: be }]
-    - name: tcp-bind
-      port: 5432
-      bindProtocol: TCP
-    - name: tls-bind
-      port: 443
-      bindProtocol: TLS
-  backends:
-    - name: be
-      type: Static
-      endpoints: [{ name: e0, address: 10.0.0.1, port: 8080 }]
-",
-        )
-        .unwrap();
+        let cfg = config(vec![
+            bind_with_route("http-bind", 80, http_listener("l")),
+            tcp_bind("tcp-bind", 5432),
+            tls_bind("tls-bind", 443),
+        ]);
         let store = Store::new();
         let report = store.apply(&cfg);
         assert_eq!(report.skipped.len(), 1);
         assert!(report.skipped.iter().any(|s| s.contains("tcp-bind")));
         assert!(store.read().bind(&bkey("http-bind")).is_some());
         assert!(store.read().bind(&bkey("tcp-bind")).is_none());
-        // TLS binds are served now, so this one is kept.
         assert!(store.read().bind(&bkey("tls-bind")).is_some());
     }
 
