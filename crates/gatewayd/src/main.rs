@@ -1,5 +1,5 @@
+use std::error::Error as StdError;
 use std::net::SocketAddr;
-use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
 use tokio::sync::watch;
@@ -10,18 +10,14 @@ mod openmetrics;
 #[derive(Parser)]
 #[command(version, about = "HTTP gateway daemon")]
 struct Args {
-    /// YAML config file. Mutually exclusive with --control-plane.
-    #[arg(short, long, conflicts_with = "control_plane")]
-    config: Option<PathBuf>,
-
-    /// gRPC endpoint of the control plane. Requires --client-id.
-    #[arg(long, requires = "client_id", conflicts_with = "config")]
-    control_plane: Option<String>,
+    /// gRPC endpoint of the control plane that serves the config.
+    #[arg(long)]
+    control_plane: String,
 
     /// The name of this gatewayd in the control plane's log, such as
-    /// "{namespace}/{deployment}". Required with --control-plane.
+    /// "{namespace}/{deployment}".
     #[arg(long)]
-    client_id: Option<String>,
+    client_id: String,
 
     /// Admin HTTP listen address (readiness endpoint). No admin
     /// server when unset.
@@ -64,10 +60,6 @@ async fn main() -> anyhow::Result<()> {
             .init(),
     }
 
-    if args.config.is_none() && args.control_plane.is_none() {
-        anyhow::bail!("either --config or --control-plane must be set");
-    }
-
     let store = gateway_state::Store::new();
 
     // Metric families the proxy records into, registered under the
@@ -82,11 +74,6 @@ async fn main() -> anyhow::Result<()> {
     // Readiness latch for the admin endpoint: flipped once the
     // config bootstrap has been applied, never flipped back.
     let (ready_tx, ready_rx) = watch::channel(false);
-
-    if let Some(path) = &args.config {
-        load_yaml_into_store(path, &store)?;
-        ready_tx.send_replace(true);
-    }
 
     // One drain channel is the whole shutdown story: the Watch side
     // is the shutdown signal every component
@@ -119,26 +106,25 @@ async fn main() -> anyhow::Result<()> {
         None
     };
 
-    let cp_handle = if let Some(cp_url) = args.control_plane {
-        let client_id = args.client_id.expect("required by clap");
-        let endpoint = gateway_cp_client::endpoint(cp_url)
-            .map_err(|e| anyhow::anyhow!("invalid --control-plane URL: {e}"))?;
-        let store_clone = store.clone();
-        let w = drain_watch.clone();
-        tracing::info!(?endpoint, client_id, "connecting to control plane");
-        Some(tokio::spawn(async move {
-            if let Err(e) =
-                gateway_cp_client::run(endpoint, client_id, store_clone, ready_tx, async move {
-                    let _ = w.signaled().await;
-                })
-                .await
-            {
-                tracing::error!(error = %e, "control-plane client exited with error");
-            }
-        }))
-    } else {
-        None
-    };
+    let client_id = args.client_id;
+    let endpoint = gateway_cp_client::endpoint(args.control_plane)
+        .map_err(|e| anyhow::anyhow!("invalid --control-plane URL: {e}"))?;
+    let store_clone = store.clone();
+    let w = drain_watch.clone();
+    tracing::info!(?endpoint, client_id, "connecting to control plane");
+    let cp_handle = tokio::spawn(async move {
+        if let Err(err) =
+            gateway_cp_client::run(endpoint, client_id, store_clone, ready_tx, async move {
+                let _ = w.signaled().await;
+            })
+            .await
+        {
+            tracing::error!(
+                error = &err as &dyn StdError,
+                "control-plane client exited with error"
+            );
+        }
+    });
 
     let mut classes = gateway_runtime::extension::Registry::new();
     gateway_extension_impls::register_builtins(&mut classes);
@@ -161,9 +147,7 @@ async fn main() -> anyhow::Result<()> {
         driver.abort();
     }
 
-    if let Some(handle) = cp_handle {
-        let _ = handle.await;
-    }
+    let _ = cp_handle.await;
     if let Some(handle) = admin_handle {
         let _ = handle.await;
     }
@@ -229,27 +213,4 @@ fn spawn_probe_state(
         }
     });
     probe_rx
-}
-
-fn load_yaml_into_store(
-    path: &std::path::Path,
-    store: &gateway_state::Store,
-) -> anyhow::Result<()> {
-    let yaml = std::fs::read_to_string(path)?;
-    let cfg = gateway_config::parse_yaml(&yaml)?;
-    if let Err(rejections) = gateway_config::validate(&cfg) {
-        for r in &rejections {
-            tracing::error!(rejection = %r, "config validation failed");
-        }
-        anyhow::bail!(
-            "config rejected by validation ({} rejections)",
-            rejections.len()
-        );
-    }
-    let report = store.apply(&cfg);
-    for skipped in &report.skipped {
-        tracing::warn!(entry = %skipped, "config entry skipped");
-    }
-    tracing::info!(applied = report.applied, "config applied");
-    Ok(())
 }

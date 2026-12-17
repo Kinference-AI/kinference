@@ -1317,7 +1317,6 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "clap",
- "gateway-config",
  "gateway-cp-client",
  "gateway-extension-impls",
  "gateway-runtime",

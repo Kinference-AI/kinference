@@ -9,7 +9,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-gateway-config.workspace = true
 gateway-cp-client.workspace = true
 gateway-extension-impls.workspace = true
 gateway-runtime.workspace = true
