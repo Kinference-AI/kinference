@@ -2,24 +2,16 @@ use serde::{Deserialize, Serialize};
 
 /// One config carrier: every filter a route applies is a ref to an
 /// `Extension` object, built-in classes included.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HttpFilter {
     /// Runs the extension registered under `name`. `name` is also the
     /// filter's identity within the rule, so a rule references a
     /// given extension at most once.
-    #[serde(rename_all = "camelCase")]
-    ExtensionRef {
-        name: String,
-        /// Empty for a flat local config, which has no namespaces.
-        #[serde(default)]
-        namespace: String,
-    },
+    ExtensionRef { name: String, namespace: String },
 }
 
-/// A redirect's settings — the `request_redirect` class's config
-/// type, shared with the CP that serializes it so the two cannot
-/// drift.
+/// A redirect's settings: the config that the `request_redirect`
+/// class reads.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RedirectConfig {
@@ -58,8 +50,7 @@ impl Scheme {
 }
 
 /// HTTP status for a redirect. Gateway API restricts this to 301 or
-/// 302 and defaults it to 302, both encoded here rather than in the
-/// deserialization or conversion layers.
+/// 302 and defaults it to 302.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(try_from = "u16", into = "u16")]
 pub enum RedirectStatus {
@@ -112,21 +103,18 @@ pub enum RedirectPath {
     ReplacePrefixMatch(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TlsFilter {
     TlsClientHelloLog { name: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TcpFilter {
     TcpConnectionLog { name: String },
 }
 
-/// The `request_header_modifier` / `response_header_modifier`
-/// classes' config type, shared with the CP that serializes it so
-/// the two cannot drift.
+/// The config that the `request_header_modifier` and
+/// `response_header_modifier` classes read.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeaderOps {
     #[serde(default)]

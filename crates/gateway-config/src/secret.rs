@@ -17,7 +17,6 @@ use std::fmt;
 use std::sync::Arc;
 
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
-use serde::{Deserialize, Deserializer};
 
 /// Data key holding the certificate chain of a TLS secret, matching
 /// the `kubernetes.io/tls` layout the material comes from.
@@ -45,8 +44,7 @@ pub enum Secret {
 }
 
 impl Secret {
-    /// Namespace of the underlying Secret. Empty for a flat local
-    /// config, which has no namespaces.
+    /// Namespace of the underlying Secret.
     pub fn namespace(&self) -> &str {
         match self {
             Self::Tls(s) => &s.namespace,
@@ -98,24 +96,6 @@ impl From<OpaqueSecret> for Secret {
     }
 }
 
-// Deserialized through a derived shadow enum so each variant lands in
-// its `Arc` without the `serde` `rc` feature, and so the tag stays
-// declarative.
-impl<'de> Deserialize<'de> for Secret {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(tag = "type")]
-        enum Raw {
-            Tls(TlsSecret),
-            Opaque(OpaqueSecret),
-        }
-        Ok(match Raw::deserialize(deserializer)? {
-            Raw::Tls(s) => s.into(),
-            Raw::Opaque(s) => s.into(),
-        })
-    }
-}
-
 /// A TLS secret with its cert chain — and, when it carries one, its
 /// private key — already parsed to DER.
 ///
@@ -123,8 +103,7 @@ impl<'de> Deserialize<'de> for Secret {
 /// keypair a terminating listener serves, and a CA-only secret the
 /// gateway verifies an upstream against when it originates TLS.
 pub struct TlsSecret {
-    /// Kubernetes namespace of the Secret. Empty for a flat local
-    /// config, which has no namespaces.
+    /// Kubernetes namespace of the Secret.
     pub namespace: String,
     pub name: String,
     pub certs: Vec<CertificateDer<'static>>,
@@ -202,32 +181,6 @@ impl fmt::Debug for TlsSecret {
     }
 }
 
-// Parse on the way in: deserialize the PEM-bearing shape, then build a
-// `TlsSecret` (which parses). Malformed PEM becomes a deserialize error.
-impl<'de> Deserialize<'de> for TlsSecret {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Raw {
-            #[serde(default)]
-            namespace: String,
-            name: String,
-            cert_pem: String,
-            /// Absent (or empty) makes this a CA-only secret.
-            #[serde(default)]
-            key_pem: String,
-        }
-        let raw = Raw::deserialize(deserializer)?;
-        let name = raw.name.clone();
-        let parsed = if raw.key_pem.is_empty() {
-            Self::ca(raw.namespace, raw.name, &raw.cert_pem)
-        } else {
-            Self::new(raw.namespace, raw.name, &raw.cert_pem, &raw.key_pem)
-        };
-        parsed.map_err(|e| serde::de::Error::custom(format!("invalid secret `{name}`: {e}")))
-    }
-}
-
 /// Credentials the gateway carries but never interprets, held under
 /// the data keys of the Secret they came from.
 ///
@@ -237,8 +190,7 @@ impl<'de> Deserialize<'de> for TlsSecret {
 /// means.
 #[derive(Clone)]
 pub struct OpaqueSecret {
-    /// Kubernetes namespace of the Secret. Empty for a flat local
-    /// config, which has no namespaces.
+    /// Kubernetes namespace of the Secret.
     pub namespace: String,
     pub name: String,
     /// Ordered so `Debug` lists the data keys the same way twice.
@@ -280,22 +232,6 @@ impl fmt::Debug for OpaqueSecret {
             .field("name", &self.name)
             .field("keys", &self.data.keys())
             .finish()
-    }
-}
-
-impl<'de> Deserialize<'de> for OpaqueSecret {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Raw {
-            #[serde(default)]
-            namespace: String,
-            name: String,
-            #[serde(default)]
-            data: BTreeMap<String, SecretValue>,
-        }
-        let raw = Raw::deserialize(deserializer)?;
-        Ok(Self::new(raw.namespace, raw.name, raw.data))
     }
 }
 
@@ -351,24 +287,15 @@ impl fmt::Display for SecretValue {
     }
 }
 
-impl<'de> Deserialize<'de> for SecretValue {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Self::new(String::deserialize(deserializer)?))
-    }
-}
-
 /// A reference to one value inside a secret: the secret's identity,
 /// plus the data key the material lives under.
 ///
 /// TLS references carry no data key — a `kubernetes.io/tls` secret
 /// fixes [`TLS_CERT_KEY`] and [`TLS_KEY_KEY`] — so this is what
 /// credentials are named by.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecretRef {
-    /// Namespace of the referenced Secret. Empty for a flat local
-    /// config, which has no namespaces.
-    #[serde(default)]
+    /// Namespace of the referenced Secret.
     pub namespace: String,
     pub name: String,
     /// Data key inside that Secret.
@@ -502,30 +429,9 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
     }
 
     #[test]
-    fn deserialize_parses_pem_from_yaml() {
-        let yaml = format!(
-            "name: app-tls\ncertPem: |\n{}\nkeyPem: |\n{}",
-            indent(TEST_CERT_PEM),
-            indent(TEST_KEY_PEM),
-        );
-        let secret: TlsSecret = serde_yaml::from_str(&yaml).expect("parses");
-        assert_eq!(secret.name, "app-tls");
-    }
-
-    #[test]
-    fn deserialize_without_key_pem_yields_a_ca_secret() {
-        let yaml = format!("name: provider-ca\ncertPem: |\n{}", indent(TEST_CERT_PEM));
-        let secret: TlsSecret = serde_yaml::from_str(&yaml).expect("parses");
-        assert!(secret.key.is_none());
-        // Nothing to redact, and nothing claimed to be there.
+    fn a_ca_secret_debug_shows_no_key() {
+        let secret = TlsSecret::ca("", "provider-ca", TEST_CERT_PEM).expect("parses");
         assert!(format!("{secret:?}").contains("<none>"));
-    }
-
-    #[test]
-    fn deserialize_rejects_malformed_pem() {
-        let yaml = "name: bad\ncertPem: nope\nkeyPem: nope\n";
-        let err = serde_yaml::from_str::<TlsSecret>(yaml).unwrap_err();
-        assert!(err.to_string().contains("certificate") || err.to_string().contains("PEM"));
     }
 
     // ---- Secret, the shape-agnostic carrier ----
@@ -542,19 +448,14 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
     }
 
     #[test]
-    fn deserialize_dispatches_on_type() {
-        let yaml = format!(
-            "type: Tls\nname: app-tls\ncertPem: |\n{}\nkeyPem: |\n{}",
-            indent(TEST_CERT_PEM),
-            indent(TEST_KEY_PEM),
-        );
-        let secret: Secret = serde_yaml::from_str(&yaml).expect("parses");
+    fn secret_tells_the_two_shapes_apart() {
+        let tls = TlsSecret::new("", "app-tls", TEST_CERT_PEM, TEST_KEY_PEM).expect("parses");
+        let secret = Secret::from(tls);
         assert_eq!(secret.name(), "app-tls");
         assert!(secret.as_tls().is_some());
         assert!(secret.as_opaque().is_none());
 
-        let yaml = format!("type: Opaque\nname: provider-creds\ndata:\n  apiKey: {SENSITIVE}\n");
-        let secret: Secret = serde_yaml::from_str(&yaml).expect("parses");
+        let secret = Secret::from(opaque("apiKey", SENSITIVE));
         assert_eq!(secret.name(), "provider-creds");
         assert!(secret.as_tls().is_none());
         assert_eq!(
@@ -606,25 +507,8 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
     // ---- SecretRef ----
 
     #[test]
-    fn secret_ref_carries_the_data_key() {
-        let yaml = "namespace: apps\nname: provider-creds\nkey: apiKey\n";
-        let r: SecretRef = serde_yaml::from_str(yaml).expect("parses");
-        assert_eq!(r, SecretRef::new("apps", "provider-creds", "apiKey"));
+    fn secret_ref_prints_the_data_key() {
+        let r = SecretRef::new("apps", "provider-creds", "apiKey");
         assert_eq!(r.to_string(), "apps/provider-creds#apiKey");
-    }
-
-    #[test]
-    fn secret_ref_namespace_defaults_to_empty() {
-        let r: SecretRef =
-            serde_yaml::from_str("name: provider-creds\nkey: apiKey\n").expect("parses");
-        assert!(r.namespace.is_empty(), "{:?}", r.namespace);
-    }
-
-    // Indent each line of a PEM block by 8 spaces for a YAML literal scalar.
-    fn indent(pem: &str) -> String {
-        pem.lines()
-            .map(|l| format!("        {l}"))
-            .collect::<Vec<_>>()
-            .join("\n")
     }
 }

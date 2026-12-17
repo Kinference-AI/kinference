@@ -9,6 +9,5 @@ pub mod filter;
 pub mod listener;
 pub mod route;
 pub mod secret;
-pub(crate) mod serde_http;
 
 pub use config::GatewayConfig;

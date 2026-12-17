@@ -14,6 +14,5 @@ regex.workspace = true
 rustls-pemfile = "2"
 rustls-pki-types = "1"
 serde = { workspace = true, features = ["derive"] }
-serde_regex = "1"
 serde_yaml.workspace = true
 thiserror.workspace = true

@@ -89,9 +89,9 @@ struct Inner {
     /// Listeners whose preconditions are NOT currently met.
     pending_listeners: HashMap<ListenerKey, PendingListener>,
     /// HTTP routes whose preconditions are NOT currently met.
-    /// The route's matches are already typed and pre-compiled — the
-    /// values inside `HttpRoute` are parsed at YAML/proto
-    /// deserialization time, no per-apply or per-request compile.
+    /// The route's matches are already typed and pre-compiled when
+    /// the config stream's message is converted, so nothing compiles
+    /// them per apply or per request.
     pending_routes: HashMap<RouteKey, HttpRoute>,
 
     /// Resolved bind graph that readers walk.
