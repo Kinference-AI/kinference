@@ -1,29 +1,19 @@
-use std::net::{IpAddr, Ipv4Addr};
-
-use serde::Deserialize;
+use std::net::IpAddr;
 
 use crate::listener::Listener;
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct Bind {
     pub name: String,
-    #[serde(default = "default_bind_address")]
     pub address: IpAddr,
     pub port: u16,
     pub bind_protocol: BindProtocol,
-    #[serde(default)]
     pub listeners: Vec<Listener>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindProtocol {
     Tls,
     Http,
     Tcp,
-}
-
-fn default_bind_address() -> IpAddr {
-    IpAddr::V4(Ipv4Addr::UNSPECIFIED)
 }

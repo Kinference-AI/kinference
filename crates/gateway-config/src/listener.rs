@@ -1,9 +1,6 @@
-use serde::Deserialize;
-
 use crate::route::{HttpRoute, TcpRoute, TlsRoute};
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "listenerProtocol", rename_all = "UPPERCASE")]
+#[derive(Debug, Clone)]
 pub enum Listener {
     Tls(TlsListener),
     Https(HttpsListener),
@@ -11,64 +8,50 @@ pub enum Listener {
     Tcp(TcpListener),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TlsListener {
     pub name: String,
-    #[serde(default)]
     pub hostname: Option<String>,
     pub tls: TlsConfig,
-    #[serde(default)]
     pub routes: Vec<TlsRoute>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct HttpsListener {
     pub name: String,
-    #[serde(default)]
     pub hostname: Option<String>,
     pub tls: TlsConfig,
-    #[serde(default)]
     pub routes: Vec<HttpRoute>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct HttpListener {
     pub name: String,
-    #[serde(default)]
     pub hostname: Option<String>,
-    #[serde(default)]
     pub routes: Vec<HttpRoute>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TcpListener {
     pub name: String,
-    #[serde(default)]
     pub routes: Vec<TcpRoute>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TlsConfig {
     pub mode: TlsMode,
-    #[serde(default)]
     pub certificates: Vec<CertRef>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TlsMode {
     Terminate,
     Passthrough,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CertRef {
-    /// Namespace of the referenced Secret. Empty for a flat local
-    /// config, which has no namespaces.
-    #[serde(default)]
+    /// Namespace of the referenced Secret.
     pub namespace: String,
     pub name: String,
     pub kind: String,
