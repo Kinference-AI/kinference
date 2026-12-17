@@ -1,14 +1,6 @@
-# Chart values for `just up`: one gatewayd with a listener for the pool in
-# manifests/pool.yaml.
+# Chart values for `just up`. gatewayd serves the pool in
+# manifests/pool.yaml on the default dataPlane.inboundPort, 8080.
 config:
   gateway:
-    enabled: true
     # The provider `keyed` names a Secret in this namespace.
     secret_namespaces: [default]
-    gateways:
-      - name: default/smoke
-        listeners:
-          - {name: http, port: 8080, pool: default/smoke}
-gatewayd:
-  enabled: true
-  clientId: default/smoke

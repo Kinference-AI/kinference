@@ -18,8 +18,8 @@ struct Args {
     #[arg(long, requires = "client_id", conflicts_with = "config")]
     control_plane: Option<String>,
 
-    /// K8s Gateway this DP serves: "{namespace}/{gateway-name}".
-    /// Required with --control-plane.
+    /// The name of this gatewayd in the control plane's log, such as
+    /// "{namespace}/{deployment}". Required with --control-plane.
     #[arg(long)]
     client_id: Option<String>,
 

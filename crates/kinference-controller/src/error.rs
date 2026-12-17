@@ -18,6 +18,10 @@ pub enum Error {
         op: &'static str,
         source: kube::Error,
     },
+    /// No `policy.pool_namespace`, and no pod namespace to read.
+    NoReleaseNamespace,
+    /// `policy.namespace` names a namespace other than the release namespace.
+    WatchOutsideRelease { watched: String, release: String },
 }
 
 impl std::fmt::Display for Error {
@@ -34,6 +38,14 @@ impl std::fmt::Display for Error {
             ),
             Error::Client { what, .. } => write!(f, "building a Kubernetes client from {what}"),
             Error::Api { op, .. } => f.write_str(op),
+            Error::NoReleaseNamespace => f.write_str(
+                "no release namespace: set policy.pool_namespace when kinference runs \
+                 outside a pod",
+            ),
+            Error::WatchOutsideRelease { watched, release } => write!(
+                f,
+                "policy.namespace {watched:?} is not the release namespace {release:?}"
+            ),
         }
     }
 }
@@ -45,6 +57,7 @@ impl std::error::Error for Error {
             Error::Infer(source) => Some(source),
             Error::Client { source, .. } => Some(source),
             Error::Api { source, .. } => Some(source),
+            Error::NoReleaseNamespace | Error::WatchOutsideRelease { .. } => None,
         }
     }
 }

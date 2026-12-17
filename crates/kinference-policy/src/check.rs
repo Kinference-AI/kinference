@@ -30,7 +30,7 @@ use super::crd::{
     BackendType, InferencePolicy, InferencePolicySpec, InferencePool, InferenceProvider,
     InferenceWorkerSet,
 };
-use super::resolve::{PoolIndex, ResolvedPool};
+use super::resolve::{Acceptance, PoolIndex, ResolvedPool};
 use super::warning::{PolicyWarning, did_you_mean};
 
 /// One input: a file, or standard input.
@@ -47,6 +47,9 @@ pub struct Options {
     /// `NAMESPACE/NAME` of a pool to check every policy against, as if
     /// attached to it. For a draft no pool references yet.
     pub pool: Option<String>,
+    /// The namespace of the release. With it, every pool of that namespace
+    /// but the accepted one is reported as conflicted.
+    pub release_namespace: Option<String>,
 }
 
 /// Input that cannot be checked at all: exit status 2, not a finding.
@@ -94,6 +97,19 @@ pub struct Report {
     pub other_errors: Vec<DocumentError>,
     /// Documents of kinds `check` does not read, for the record.
     pub skipped_documents: Vec<SkippedDocument>,
+    /// The pools of the release namespace that the release would not serve.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicted_pools: Vec<ConflictedPool>,
+}
+
+/// A pool that loses to the accepted pool of the release namespace.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictedPool {
+    /// `NAMESPACE/NAME`.
+    pub pool: String,
+    /// The name of the accepted pool.
+    pub accepted: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -624,6 +640,7 @@ pub fn check(inputs: &[Input], opts: &Options) -> Result<Report, InputError> {
         &policy_objects,
         &worker_sets,
         &providers,
+        opts.release_namespace.as_deref(),
         &bound,
         &Default::default(),
     );
@@ -718,12 +735,27 @@ pub fn check(inputs: &[Input], opts: &Options) -> Result<Report, InputError> {
         }
     }
 
-    let ok = other_errors.is_empty() && reports.iter().all(PolicyReport::is_clean);
+    let mut conflicted_pools: Vec<ConflictedPool> = index
+        .pools()
+        .filter_map(|p| match &p.acceptance {
+            Acceptance::Conflicted(accepted) => Some(ConflictedPool {
+                pool: format!("{}/{}", p.namespace, p.name),
+                accepted: accepted.clone(),
+            }),
+            _ => None,
+        })
+        .collect();
+    conflicted_pools.sort_by(|a, b| a.pool.cmp(&b.pool));
+
+    let ok = other_errors.is_empty()
+        && conflicted_pools.is_empty()
+        && reports.iter().all(PolicyReport::is_clean);
     Ok(Report {
         ok,
         policies: reports,
         other_errors,
         skipped_documents,
+        conflicted_pools,
     })
 }
 

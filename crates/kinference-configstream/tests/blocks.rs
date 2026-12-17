@@ -1,7 +1,6 @@
 //! Block events from a pool's feed in Kinference to a pool's index in
 //! gatewayd, over a real connection with gatewayd's client.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -52,7 +51,7 @@ fn removed(n: u64) -> RouterEvent {
 }
 
 /// One gateway, `edge/llm`, with the worker set of `pool` and one worker.
-fn world(pool: &Pool) -> HashMap<(String, String), Snapshot> {
+fn world(pool: &Pool) -> Snapshot {
     let key = pb::WorkerSetKey {
         namespace: pool.key.namespace.clone(),
         name: pool.key.name.clone(),
@@ -79,7 +78,7 @@ fn world(pool: &Pool) -> HashMap<(String, String), Snapshot> {
             ..Default::default()
         },
     );
-    HashMap::from([(("edge".to_string(), "llm".to_string()), snapshot)])
+    snapshot
 }
 
 /// The hashes of the worker's blocks in the pool's index, sorted.

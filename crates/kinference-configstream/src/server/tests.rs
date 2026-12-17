@@ -1,5 +1,7 @@
 use super::*;
 
+use std::collections::HashMap;
+
 use gateway_state::{BackendKey, BindKey, ListenerKey, RouteKey, SecretKey};
 
 /// A stream whose first update held no worker.
@@ -82,9 +84,9 @@ fn slice_with_every_entity() -> Snapshot {
 }
 
 #[test]
-fn bootstrap_for_unknown_gateway_is_empty_sync_complete() {
+fn bootstrap_before_a_publish_is_empty_sync_complete() {
     let state = ServerState::new();
-    let update = state.bootstrap(&("ns".into(), "missing".into()));
+    let update = state.bootstrap();
     assert!(update.upserts.is_empty(), "{:?}", update.upserts);
     assert!(update.removes.is_empty(), "{:?}", update.removes);
     assert!(update.sync_complete);
@@ -93,14 +95,9 @@ fn bootstrap_for_unknown_gateway_is_empty_sync_complete() {
 #[test]
 fn bootstrap_carries_every_entity_in_the_slice() {
     let state = ServerState::new();
-    let mut next = HashMap::new();
-    next.insert(
-        ("demo".to_string(), "api".to_string()),
-        slice_with_every_entity(),
-    );
-    state.publish(&next);
+    state.publish(&slice_with_every_entity());
 
-    let update = state.bootstrap(&("demo".into(), "api".into()));
+    let update = state.bootstrap();
     assert!(update.removes.is_empty(), "{:?}", update.removes);
     assert!(update.sync_complete);
 
@@ -131,12 +128,9 @@ fn bootstrap_carries_every_entity_in_the_slice() {
 #[tokio::test]
 async fn publish_emits_diff_to_existing_subscriber() {
     let state = ServerState::new();
-    let gw_id = ("demo".to_string(), "api".to_string());
-    let mut rx = state.subscribe(&gw_id);
+    let mut rx = state.subscribe();
 
-    let mut next = HashMap::new();
-    next.insert(gw_id.clone(), slice_with_bind("b", 80));
-    state.publish(&next);
+    state.publish(&slice_with_bind("b", 80));
 
     let delta = rx.recv().await.expect("delta received");
     assert_eq!(delta.upserts.len(), 1);
@@ -146,26 +140,17 @@ async fn publish_emits_diff_to_existing_subscriber() {
 #[tokio::test]
 async fn publish_with_no_subscribers_does_not_fail() {
     let state = ServerState::new();
-    let mut next = HashMap::new();
-    next.insert(
-        ("demo".to_string(), "api".to_string()),
-        slice_with_bind("b", 80),
-    );
-    state.publish(&next);
+    state.publish(&slice_with_bind("b", 80));
 }
 
 #[tokio::test]
-async fn gateway_disappearance_emits_all_removes() {
+async fn an_empty_snapshot_emits_every_remove() {
     let state = ServerState::new();
-    let gw_id = ("demo".to_string(), "api".to_string());
+    state.publish(&slice_with_bind("b", 80));
 
-    let mut next = HashMap::new();
-    next.insert(gw_id.clone(), slice_with_bind("b", 80));
-    state.publish(&next);
+    let mut rx = state.subscribe();
 
-    let mut rx = state.subscribe(&gw_id);
-
-    state.publish(&HashMap::new());
+    state.publish(&Snapshot::default());
 
     let delta = rx.recv().await.expect("delta received");
     assert!(delta.upserts.is_empty(), "{:?}", delta.upserts);
@@ -175,17 +160,11 @@ async fn gateway_disappearance_emits_all_removes() {
 #[tokio::test]
 async fn changed_value_yields_upsert_delta() {
     let state = ServerState::new();
-    let gw_id = ("demo".to_string(), "api".to_string());
+    state.publish(&slice_with_bind("b", 80));
 
-    let mut first = HashMap::new();
-    first.insert(gw_id.clone(), slice_with_bind("b", 80));
-    state.publish(&first);
+    let mut rx = state.subscribe();
 
-    let mut rx = state.subscribe(&gw_id);
-
-    let mut second = HashMap::new();
-    second.insert(gw_id.clone(), slice_with_bind("b", 81));
-    state.publish(&second);
+    state.publish(&slice_with_bind("b", 81));
 
     let delta = rx.recv().await.expect("delta received");
     assert_eq!(delta.upserts.len(), 1);
@@ -234,14 +213,11 @@ async fn a_stream_closes_with_data_loss_on_lag() {
 #[tokio::test]
 async fn subscribe_before_publish_avoids_missing_delta() {
     let state = ServerState::new();
-    let gw_id = ("demo".to_string(), "api".to_string());
 
-    let mut rx = state.subscribe(&gw_id);
-    let mut next = HashMap::new();
-    next.insert(gw_id.clone(), slice_with_bind("b", 80));
-    state.publish(&next);
+    let mut rx = state.subscribe();
+    state.publish(&slice_with_bind("b", 80));
 
-    let bootstrap = state.bootstrap(&gw_id);
+    let bootstrap = state.bootstrap();
     assert_eq!(bootstrap.upserts.len(), 1);
     let delta = rx.recv().await.expect("delta received");
     assert_eq!(delta.upserts.len(), 1);

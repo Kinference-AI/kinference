@@ -281,6 +281,7 @@ fn index_with_policy(name: &str, spec: serde_json::Value) -> Arc<PolicyIndex> {
         &[p],
         &[],
         &[],
+        None,
         &std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
     ))
@@ -584,6 +585,7 @@ async fn a_local_worker_is_seeded_under_every_declared_alias() {
         &[],
         &[ws],
         &[],
+        None,
         &by_key,
         &std::collections::BTreeMap::new(),
     )));
@@ -705,6 +707,7 @@ async fn a_model_term_matches_any_sibling_alias_of_the_same_upstream_model() {
         &[pol],
         &[ws],
         &[],
+        None,
         &by_key,
         &std::collections::BTreeMap::new(),
     )));
@@ -872,6 +875,7 @@ async fn each_candidate_is_predicted_with_its_own_worker_sets_model() {
             ws("slow"),
         ],
         &[],
+        None,
         &by_key,
         &std::collections::BTreeMap::new(),
     )));
@@ -1189,6 +1193,7 @@ async fn simulate_drops_a_provider_that_does_not_speak_the_api_call() {
             provider("openai", "OpenAI"),
             provider("anthropic", "Anthropic"),
         ],
+        None,
         &std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
     )));
@@ -1602,6 +1607,7 @@ fn gemma_fleet_labelled(policy: serde_json::Value, labels: &[(&str, &str)]) -> a
         &[pol],
         &[ws],
         &[],
+        None,
         &by_key,
         &std::collections::BTreeMap::new(),
     )));

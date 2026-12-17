@@ -3,6 +3,7 @@
 # tests/e2e/manifests, with a real vLLM on CPU as the worker.
 set -euo pipefail
 
+POOL_MANIFEST="$(dirname "$0")/manifests/pool.yaml"
 CTX="${KIND_CONTEXT:-kind-kinference-smoke}"
 K="kubectl --context $CTX"
 
@@ -31,7 +32,17 @@ $K port-forward svc/dummy-vllm 18000:8000 >/dev/null 2>&1 &
 PF2=$!
 PF3=
 PF4=
-trap 'kill $PF1 $PF2 $PF3 $PF4 2>/dev/null || true' EXIT
+RESTORE_POOL=
+cleanup() {
+  kill $PF1 $PF2 $PF3 $PF4 2>/dev/null || true
+  # A rerun starts from the one pool `smoke`. `smoke-b` goes first, so that
+  # the re-created `smoke` is the oldest pool again.
+  if [[ -n "$RESTORE_POOL" ]]; then
+    $K delete inferencepools.kinference.buoyant.io smoke-b --ignore-not-found >/dev/null
+    $K apply -f "$POOL_MANIFEST" >/dev/null
+  fi
+}
+trap cleanup EXIT
 poll 30 "kinference port-forward up" curl -sf localhost:19001/readyz
 poll 60 "dummy-vllm serving" bash -c 'curl -sf localhost:18000/v1/models | grep -q SmolLM2'
 
@@ -162,5 +173,30 @@ PORTS=$($K get svc kinference -o jsonpath='{.spec.ports[*].name}')
 [[ "$PORTS" == "admin gateway" ]] \
   || { echo "✗ the kinference Service has the ports '$PORTS', expected 'admin gateway'" >&2; exit 1; }
 echo "✓ Kinference opens no port for requests"
+
+# The release serves the oldest pool of its namespace. `smoke-b` sorts after
+# `smoke`, so a tie on the one-second creation timestamp keeps `smoke`.
+pool_condition_is() { # pool_condition_is <name> <type> <field> <value>
+  local got
+  got=$($K get inferencepools.kinference.buoyant.io "$1" \
+    -o jsonpath="{.status.conditions[?(@.type==\"$2\")].$3}")
+  [[ "$got" == "$4" ]]
+}
+poll 10 "pool smoke has Accepted=True" pool_condition_is smoke Accepted status True
+RESTORE_POOL=1
+sed 's/^  name: smoke$/  name: smoke-b/' "$POOL_MANIFEST" | $K apply -f - >/dev/null
+poll 60 "pool smoke-b has Accepted=False" \
+  pool_condition_is smoke-b Accepted status False
+poll 10 "pool smoke-b has the reason Conflicted" \
+  pool_condition_is smoke-b Accepted reason Conflicted
+poll 10 "pool smoke-b names the accepted pool" \
+  bash -c "$K get inferencepools.kinference.buoyant.io smoke-b \
+    -o jsonpath='{.status.conditions[?(@.type==\"Accepted\")].message}' | grep -qF '\`smoke\`'"
+poll 10 "pool smoke keeps Accepted=True" pool_condition_is smoke Accepted status True
+
+$K delete inferencepools.kinference.buoyant.io smoke >/dev/null
+poll 60 "pool smoke-b has Accepted=True after the delete of smoke" \
+  pool_condition_is smoke-b Accepted status True
+poll 60 "chat completion served through gatewayd for smoke-b" via_gatewayd
 
 echo "smoke: all checks passed"

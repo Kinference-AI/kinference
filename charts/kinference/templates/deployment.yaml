@@ -65,11 +65,9 @@ spec:
             - name: admin
               containerPort: {{ .Values.service.adminPort }}
               protocol: TCP
-            {{- if include "kinference.gatewayEnabled" . }}
             - name: gateway
               containerPort: {{ .Values.service.gatewayPort }}
               protocol: TCP
-            {{- end }}
           volumeMounts:
             - name: config
               mountPath: /etc/kinference

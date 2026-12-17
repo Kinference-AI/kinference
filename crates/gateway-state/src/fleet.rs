@@ -21,7 +21,7 @@ use kinference_fleet_state::workers::{Membership, WorkerEntry};
 use kinference_policy::compile::CompiledPolicy;
 use kinference_policy::crd::{InferencePolicySpec, ModelAlias};
 use kinference_policy::resolve::{
-    PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
+    Acceptance, PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
 };
 use kinference_policy::store::PolicyStore;
 use kinference_policy::{PoolId, PoolKey};
@@ -327,6 +327,8 @@ impl Fleet {
         ResolvedPool {
             namespace: pool.key.namespace.clone(),
             name: pool.key.name.clone(),
+            // Kinference sends only the pool that it accepted.
+            acceptance: Acceptance::Accepted,
             uid: None,
             resource_version: pool.resource_version.clone(),
             generation: None,

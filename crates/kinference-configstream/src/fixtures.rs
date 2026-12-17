@@ -104,6 +104,9 @@ pub(crate) fn index(
     index_with(pools, worker_sets, &[])
 }
 
+/// The release namespace of every snapshot that the fixtures build.
+pub(crate) const RELEASE_NAMESPACE: &str = "prod";
+
 /// The listed snapshot of `pools` over `worker_sets` and `providers`.
 pub(crate) fn index_with(
     pools: &[Arc<InferencePool>],
@@ -127,6 +130,7 @@ pub(crate) fn index_with(
         &[],
         &sets,
         providers,
+        Some(RELEASE_NAMESPACE),
         &by_key,
         &RejectionIndex::new(),
     )

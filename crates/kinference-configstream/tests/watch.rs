@@ -9,7 +9,7 @@ use gateway_cp_proto::v1::config_stream_client::ConfigStreamClient;
 use k8s_openapi::ByteString;
 use k8s_openapi::api::core::v1::Secret;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use kinference_configstream::config::GatewayConfig;
+use kinference_configstream::config::DataPlaneConfig;
 use kinference_configstream::server::{BlockSource, Listener, LoadSource, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
 use kinference_configstream::translate::{Fleet, translate};
@@ -26,15 +26,12 @@ fn hello(client_id: &str) -> pb::ConfigRequest {
     }
 }
 
-/// A gateway with an empty snapshot gets one empty update with
-/// `sync_complete`, and cancelling ends the stream and the server task.
+/// An empty snapshot gives one empty update with `sync_complete`, and
+/// cancelling ends the stream and the server task.
 #[tokio::test]
 async fn hello_gets_an_empty_sync_and_cancel_ends_the_stream() {
     let state = Arc::new(ServerState::new());
-    state.publish(&HashMap::from([(
-        ("edge".to_string(), "llm".to_string()),
-        Snapshot::default(),
-    )]));
+    state.publish(&Snapshot::default());
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr = listener.local_addr().unwrap();
     let cancel = CancellationToken::new();
@@ -74,33 +71,19 @@ async fn hello_gets_an_empty_sync_and_cancel_ends_the_stream() {
         .expect("no panic");
 }
 
-/// The first sync holds the bind and the listener of a configured listener,
-/// and no extension.
+/// The first sync holds the bind and the listener on the inbound port, and
+/// no extension. Every client id gets the same snapshot.
 #[tokio::test]
-async fn hello_gets_the_bind_and_the_listener_of_the_config() {
-    let cfg: GatewayConfig = serde_json::from_value(serde_json::json!({
-        "gateways": [{
-            "name": "edge/llm",
-            "listeners": [{
-                "name": "http",
-                "port": 8080,
-                "hostname": "llm.example.com",
-                "pool": "prod/chat",
-            }],
-        }],
-    }))
-    .expect("parses");
-    cfg.validate().expect("valid");
+async fn every_client_gets_the_bind_and_the_listener_of_the_inbound_port() {
+    let data_plane: DataPlaneConfig =
+        serde_json::from_value(serde_json::json!({"inbound_port": 9090})).expect("parses");
     let state = Arc::new(ServerState::new());
-    state.publish(
-        &translate(
-            &cfg,
-            &PolicyIndex::listed_empty(),
-            &Fleet::default(),
-            &SecretIndex::listed_empty(),
-        )
-        .expect("translates"),
-    );
+    state.publish(&translate(
+        &data_plane,
+        &PolicyIndex::listed_empty(),
+        &Fleet::default(),
+        &SecretIndex::listed_empty(),
+    ));
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr = listener.local_addr().unwrap();
     let cancel = CancellationToken::new();
@@ -112,41 +95,40 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
         cancel.clone(),
     );
 
-    let mut client = ConfigStreamClient::connect(format!("http://{addr}"))
-        .await
-        .expect("connect");
-    let (req_tx, req_rx) = tokio::sync::mpsc::channel(1);
-    req_tx.send(hello("edge/llm")).await.unwrap();
-    let mut updates = client
-        .watch(tokio_stream::wrappers::ReceiverStream::new(req_rx))
-        .await
-        .expect("watch")
-        .into_inner();
+    for client_id in ["edge/llm", "inference/kinference-gatewayd"] {
+        let mut client = ConfigStreamClient::connect(format!("http://{addr}"))
+            .await
+            .expect("connect");
+        let (req_tx, req_rx) = tokio::sync::mpsc::channel(1);
+        req_tx.send(hello(client_id)).await.unwrap();
+        let mut updates = client
+            .watch(tokio_stream::wrappers::ReceiverStream::new(req_rx))
+            .await
+            .expect("watch")
+            .into_inner();
 
-    let first = updates.message().await.expect("status").expect("update");
-    assert!(first.sync_complete);
-    assert!(first.removes.is_empty(), "{:?}", first.removes);
-    let mut binds = Vec::new();
-    let mut listeners = Vec::new();
-    for upsert in first.upserts {
-        match upsert.body.expect("body") {
-            pb::upsert::Body::Bind(bind) => binds.push((bind.name, bind.port)),
-            pb::upsert::Body::Listener(l) => {
-                let key = l.key.expect("key");
-                listeners.push((key.bind, key.name, l.hostname));
+        let first = updates.message().await.expect("status").expect("update");
+        assert!(first.sync_complete);
+        assert!(first.removes.is_empty(), "{:?}", first.removes);
+        let mut binds = Vec::new();
+        let mut listeners = Vec::new();
+        for upsert in first.upserts {
+            match upsert.body.expect("body") {
+                pb::upsert::Body::Bind(bind) => binds.push((bind.name, bind.port)),
+                pb::upsert::Body::Listener(l) => {
+                    let key = l.key.expect("key");
+                    listeners.push((key.bind, key.name, l.has_hostname, l.tls.is_some()));
+                }
+                other => panic!("unexpected upsert: {other:?}"),
             }
-            other => panic!("unexpected upsert: {other:?}"),
         }
+        assert_eq!(binds, [("inbound:9090".to_string(), 9090)], "{client_id}");
+        assert_eq!(
+            listeners,
+            [("inbound:9090".to_string(), "http".to_string(), false, false)],
+            "{client_id}",
+        );
     }
-    assert_eq!(binds, [("edge/llm:8080".to_string(), 8080)]);
-    assert_eq!(
-        listeners,
-        [(
-            "edge/llm:8080".to_string(),
-            "http".to_string(),
-            "llm.example.com".to_string(),
-        )],
-    );
     cancel.cancel();
 }
 
@@ -154,15 +136,6 @@ async fn hello_gets_the_bind_and_the_listener_of_the_config() {
 /// key of its credential Secret, and a route that lists the backend.
 #[tokio::test]
 async fn hello_gets_the_dialable_backend_and_the_credential_of_a_provider() {
-    let cfg: GatewayConfig = serde_json::from_value(serde_json::json!({
-        "secret_namespaces": ["prod"],
-        "gateways": [{
-            "name": "edge/llm",
-            "listeners": [{"name": "http", "port": 8080, "pool": "prod/chat"}],
-        }],
-    }))
-    .expect("parses");
-    cfg.validate().expect("valid");
     let object = |kind: &str, name: &str, spec: serde_json::Value| {
         serde_json::json!({
             "apiVersion": "kinference.buoyant.io/v1alpha1",
@@ -209,20 +182,18 @@ async fn hello_gets_the_dialable_backend_and_the_credential_of_a_provider() {
         &[],
         &[],
         &[provider],
+        Some("prod"),
         &PoolIndex::default(),
         &RejectionIndex::new(),
     );
 
     let state = Arc::new(ServerState::new());
-    state.publish(
-        &translate(
-            &cfg,
-            &policy,
-            &Fleet::default(),
-            &SecretIndex::build(&[secret]),
-        )
-        .expect("translates"),
-    );
+    state.publish(&translate(
+        &DataPlaneConfig::default(),
+        &policy,
+        &Fleet::default(),
+        &SecretIndex::build(&[secret]),
+    ));
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr = listener.local_addr().unwrap();
     let cancel = CancellationToken::new();
@@ -311,10 +282,7 @@ async fn hello_gets_nothing_before_the_first_publish() {
         "no answer before the first publish"
     );
 
-    state.publish(&HashMap::from([(
-        ("edge".to_string(), "llm".to_string()),
-        Snapshot::default(),
-    )]));
+    state.publish(&Snapshot::default());
     let mut updates = tokio::time::timeout(Duration::from_secs(5), watch)
         .await
         .expect("an answer after the first publish")
@@ -322,30 +290,5 @@ async fn hello_gets_nothing_before_the_first_publish() {
         .into_inner();
     let first = updates.message().await.expect("status").expect("update");
     assert!(first.sync_complete);
-    cancel.cancel();
-}
-
-/// A `Hello` whose `client_id` is not `namespace/name` fails the call.
-#[tokio::test]
-async fn malformed_client_id_is_invalid_argument() {
-    let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let addr = listener.local_addr().unwrap();
-    let cancel = CancellationToken::new();
-    let _server = spawn(
-        listener,
-        Arc::new(ServerState::new()),
-        BlockSource::default(),
-        LoadSource::default(),
-        cancel.clone(),
-    );
-
-    let mut client = ConfigStreamClient::connect(format!("http://{addr}"))
-        .await
-        .expect("connect");
-    let status = client
-        .watch(tokio_stream::once(hello("nope")))
-        .await
-        .expect_err("rejected");
-    assert_eq!(status.code(), tonic::Code::InvalidArgument);
     cancel.cancel();
 }

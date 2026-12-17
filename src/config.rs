@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use kinference_policy::PoolKey;
 use serde::Deserialize;
 
-use kinference_configstream::config::GatewayConfig;
+use kinference_configstream::config::{DataPlaneConfig, GatewayConfig};
 use kinference_configstream::translate::{PickSettings, TenantLabels as StreamTenantLabels};
 use kinference_controller::ControllerConfig;
 use kinference_controller::leader::{self, LeaderElectionConfig};
@@ -195,6 +195,8 @@ pub struct Config {
     pub leader_election: LeaderElectionConfig,
     #[serde(default)]
     pub gateway: GatewayConfig,
+    #[serde(default)]
+    pub data_plane: DataPlaneConfig,
     /// The ingest switches from the environment, plus the resolved
     /// `replay_timeout_ms`. Filled by [`Self::read_env`]; not a file key.
     #[serde(skip)]

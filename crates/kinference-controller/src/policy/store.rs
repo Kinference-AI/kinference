@@ -30,6 +30,7 @@ pub fn pool_index(pools: &kinference_fleet_state::pool::PoolMap) -> PoolIndex {
 pub struct PolicyWatcher<A: ApiServer> {
     api: A,
     namespace: Option<String>,
+    release_namespace: String,
     /// Why worker sets were refused, read on every resolve so an unresolved
     /// destination reports the actual cause rather than a guess.
     rejections: Arc<super::worker_sets::RejectionStore>,
@@ -42,6 +43,7 @@ impl<A: ApiServer> PolicyWatcher<A> {
     pub fn new(
         api: A,
         namespace: Option<String>,
+        release_namespace: String,
         pools: Arc<kinference_fleet_state::pool::PoolRegistry>,
         rejections: Arc<super::worker_sets::RejectionStore>,
         store: Arc<PolicyStore>,
@@ -49,6 +51,7 @@ impl<A: ApiServer> PolicyWatcher<A> {
         Self {
             api,
             namespace,
+            release_namespace,
             pools,
             rejections,
             store,
@@ -153,6 +156,7 @@ impl<A: ApiServer> PolicyWatcher<A> {
                 &policy_store.state(),
                 &ws_store.state(),
                 &prov_store.state(),
+                Some(&self.release_namespace),
                 &pool_index(&self.pools.snapshot()),
                 &rejection_index(&self.rejections.snapshot()),
             );

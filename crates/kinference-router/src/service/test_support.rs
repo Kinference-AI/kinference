@@ -226,6 +226,7 @@ impl ServiceBuilder {
                     &[policy],
                     &worker_sets,
                     &provs,
+                    None,
                     &bound,
                     &Default::default(),
                 )));

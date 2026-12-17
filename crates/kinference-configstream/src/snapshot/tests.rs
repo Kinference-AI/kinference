@@ -167,22 +167,6 @@ fn secret_value_change_yields_upsert() {
     assert!(batch.removes.is_empty(), "{:?}", batch.removes);
 }
 
-#[test]
-fn parse_gateway_id_accepts_namespace_and_name() {
-    let id = parse_gateway_id("demo/api").unwrap();
-    assert_eq!(id, ("demo".to_string(), "api".to_string()));
-}
-
-#[test]
-fn parse_gateway_id_rejects_a_missing_or_empty_part() {
-    for bad in ["nope", "/api", "demo/"] {
-        assert_eq!(
-            parse_gateway_id(bad),
-            Err(Error::GatewayName(bad.to_string())),
-        );
-    }
-}
-
 fn worker(id: u64, block_size: Option<u32>) -> pb::WorkerUpsert {
     pb::WorkerUpsert {
         worker_id: id,

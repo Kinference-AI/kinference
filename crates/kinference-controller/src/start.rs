@@ -153,9 +153,24 @@ pub async fn start(
             "policy.enabled needs kubernetes.enabled; every destination reports NoMatchingPool"
         );
     }
+    let release_namespace = cfg
+        .policy
+        .pool_namespace
+        .clone()
+        .or_else(leader::pod_namespace)
+        .ok_or(Error::NoReleaseNamespace)?;
+    if let Some(watched) = &cfg.policy.namespace
+        && *watched != release_namespace
+    {
+        return Err(Error::WatchOutsideRelease {
+            watched: watched.clone(),
+            release: release_namespace,
+        });
+    }
     let watcher = PolicyWatcher::new(
         api.clone(),
         cfg.policy.namespace.clone(),
+        release_namespace,
         pools.clone(),
         rejections.clone(),
         store.clone(),

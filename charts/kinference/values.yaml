@@ -47,7 +47,7 @@ tokenizers:
 service:
   type: ClusterIP
   adminPort: 9001
-  # The config stream. Exposed only when `config.gateway.enabled`.
+  # The config stream, which gatewayd reads.
   gatewayPort: 8443
 
 rbac:
@@ -61,14 +61,12 @@ podMonitor:
 grafanaDashboard:
   enabled: false
 
-# One gatewayd next to kinference, from the same image. Needs
-# `config.gateway.enabled`.
-gatewayd:
-  enabled: false
-  # The `config.gateway.gateways` entry to serve, as <namespace>/<name>.
-  # The Service exposes that entry's listener ports. gatewayd runs as a
-  # non-root user, so keep each port above 1023.
-  clientId: ""
+# One gatewayd next to kinference, from the same image. It serves the
+# oldest InferencePool of the release namespace.
+dataPlane:
+  # The cleartext HTTP port for client requests, on the container and the
+  # Service. gatewayd runs as a non-root user, so keep it above 1023.
+  inboundPort: 8080
   adminPort: 9002
   # RUST_LOG.
   logLevel: info
@@ -85,7 +83,7 @@ gatewayd:
       memory: 512Mi
 
 # The kinference config (src/config.rs), rendered to JSON. The chart sets
-# admin_listen.
+# admin_listen, gateway.enabled, gateway.listen and data_plane.
 # When absent it sets policy.namespace and kubernetes.namespace to the
 # release namespace ("" means all) and tokenize.local.mount_dir when
 # `tokenizers` mounts something.
@@ -161,17 +159,10 @@ config:
       zmq_port: 5557
       replay_port: 5558
 
-  # Serve the config stream to gatewayd, on `service.gatewayPort`. Needs
-  # `policy` and `kubernetes` enabled.
+  # The config stream to gatewayd, on `service.gatewayPort`. The chart
+  # turns it on, which needs `policy` and `kubernetes` enabled.
   gateway:
-    enabled: false
     # The namespaces whose Secrets kinference watches. The chart renders
     # one Role per namespace, so each namespace must exist. List the
     # namespace of each provider that names a Secret.
     secret_namespaces: []
-    # One entry per gatewayd, as `- name: <namespace>/<name>`, with its
-    # `listeners`: `name`, `port`, optional `hostname`, and `pool` as
-    # `<namespace>/<name>`. A gatewayd names its entry with `--client-id`.
-    # A listener with `tls: {certificate_refs: [<namespace>/<name>]}`
-    # terminates TLS with those `kubernetes.io/tls` Secrets.
-    gateways: []

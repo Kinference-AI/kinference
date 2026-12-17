@@ -1,15 +1,14 @@
-//! The `gateway` section of the config.
+//! The `gateway` and `data_plane` sections of the config.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::num::NonZeroU16;
 
 use serde::Deserialize;
 
-use crate::error::{Error, ListenerRef};
-use crate::snapshot::{parse_gateway_id, split_namespaced};
+use crate::error::Error;
 
-/// `gateway`: serve the config stream to the listed gateways.
+/// `gateway`: serve the config stream to every gatewayd of the release.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GatewayConfig {
@@ -22,45 +21,15 @@ pub struct GatewayConfig {
     /// The namespaces whose Secrets Kinference watches.
     #[serde(default)]
     pub secret_namespaces: Vec<String>,
-    #[serde(default)]
-    pub gateways: Vec<GatewayEntry>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+/// `data_plane`: what every gatewayd of the release serves.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct GatewayEntry {
-    /// `{namespace}/{name}`. A gatewayd names its gateway with
-    /// `--client-id`.
-    pub name: String,
-    #[serde(default)]
-    pub listeners: Vec<ListenerEntry>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ListenerEntry {
-    /// Unique within the gateway.
-    pub name: String,
-    /// Listeners of one gateway that share a port share one bind.
-    pub port: NonZeroU16,
-    /// Absent: the listener matches every hostname on its port.
-    #[serde(default)]
-    pub hostname: Option<String>,
-    /// Present: gatewayd terminates TLS on the listener. Listeners of one
-    /// gateway that share a port agree on it.
-    #[serde(default)]
-    pub tls: Option<ListenerTlsEntry>,
-    /// `{namespace}/{name}` of the `InferencePool` that the listener serves.
-    pub pool: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ListenerTlsEntry {
-    /// Each `{namespace}/{name}` of a `kubernetes.io/tls` Secret, in a
-    /// namespace under `secret_namespaces`. At least one.
-    #[serde(default)]
-    pub certificate_refs: Vec<String>,
+pub struct DataPlaneConfig {
+    /// The port that gatewayd binds for client requests.
+    #[serde(default = "default_inbound_port")]
+    pub inbound_port: NonZeroU16,
 }
 
 impl Default for GatewayConfig {
@@ -69,13 +38,21 @@ impl Default for GatewayConfig {
             enabled: false,
             listen: default_listen(),
             secret_namespaces: Vec::new(),
-            gateways: Vec::new(),
+        }
+    }
+}
+
+impl Default for DataPlaneConfig {
+    fn default() -> Self {
+        Self {
+            inbound_port: default_inbound_port(),
         }
     }
 }
 
 impl GatewayConfig {
-    /// Checks the Secret namespaces, the gateways and their listeners. The caller runs it only for an enabled section.
+    /// Checks the Secret namespaces. The caller runs it only for an enabled
+    /// section.
     pub fn validate(&self) -> Result<(), Error> {
         let mut namespaces = HashSet::new();
         for ns in &self.secret_namespaces {
@@ -83,92 +60,16 @@ impl GatewayConfig {
                 return Err(Error::SecretNamespace(ns.clone()));
             }
         }
-        let mut gateways = HashSet::new();
-        for gw in &self.gateways {
-            let id = parse_gateway_id(&gw.name)?;
-            if !gateways.insert(id) {
-                return Err(Error::DuplicateGateway(gw.name.clone()));
-            }
-            gw.validate(&namespaces)?;
-        }
         Ok(())
     }
-}
-
-impl GatewayEntry {
-    fn validate(&self, secret_namespaces: &HashSet<&str>) -> Result<(), Error> {
-        let mut names = HashSet::new();
-        // Whether the listeners of each port terminate TLS. One port is one
-        // bind, and gatewayd gives a bind one protocol.
-        let mut tls_ports: HashMap<NonZeroU16, bool> = HashMap::new();
-        // `None` is the listener without a hostname. Lowercase, because
-        // gatewayd compares hostnames without regard to case.
-        let mut hostnames: HashSet<(NonZeroU16, Option<String>)> = HashSet::new();
-        for l in &self.listeners {
-            let at = || ListenerRef {
-                gateway: self.name.clone(),
-                listener: l.name.clone(),
-            };
-            if l.name.is_empty() || !names.insert(l.name.as_str()) {
-                return Err(Error::ListenerName(at()));
-            }
-            if l.hostname.as_deref().is_some_and(|h| !is_hostname(h)) {
-                return Err(Error::Hostname(at()));
-            }
-            let hostname = l.hostname.as_deref().map(str::to_ascii_lowercase);
-            if !hostnames.insert((l.port, hostname)) {
-                return Err(Error::HostnameConflict(at()));
-            }
-            if let Some(tls) = &l.tls {
-                if tls.certificate_refs.is_empty() {
-                    return Err(Error::CertificateRefs(at()));
-                }
-                for reference in &tls.certificate_refs {
-                    let Some((namespace, _)) = split_namespaced(reference) else {
-                        return Err(Error::CertificateRef {
-                            at: at(),
-                            reference: reference.clone(),
-                        });
-                    };
-                    if !secret_namespaces.contains(namespace) {
-                        return Err(Error::UnlistedSecretNamespace {
-                            at: at(),
-                            namespace: namespace.to_string(),
-                        });
-                    }
-                }
-            }
-            if *tls_ports.entry(l.port).or_insert(l.tls.is_some()) != l.tls.is_some() {
-                return Err(Error::ProtocolConflict(at()));
-            }
-            if split_namespaced(&l.pool).is_none() {
-                return Err(Error::PoolName {
-                    at: at(),
-                    pool: l.pool.clone(),
-                });
-            }
-        }
-        Ok(())
-    }
-}
-
-/// A DNS name, with an optional leading `*.`. gatewayd compares the
-/// hostname with a `Host` that has no port, so no other form can match.
-fn is_hostname(s: &str) -> bool {
-    let name = s.strip_prefix("*.").unwrap_or(s);
-    name.len() <= 253
-        && name.split('.').all(|label| {
-            (1..=63).contains(&label.len())
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-        })
 }
 
 fn default_listen() -> SocketAddr {
     SocketAddr::from((Ipv4Addr::UNSPECIFIED, 8443))
+}
+
+fn default_inbound_port() -> NonZeroU16 {
+    NonZeroU16::new(8080).expect("not zero")
 }
 
 #[cfg(test)]

@@ -60,6 +60,7 @@ fn seeding_a_reflector_store_feeds_resolve() {
         &[],
         &sets,
         &[],
+        None,
         &PoolIndex::from([(key, id)]),
         &RejectionIndex::new(),
     );
@@ -155,6 +156,7 @@ async fn run_once_over(api: Recorded) -> Arc<kinference_policy::resolve::PolicyI
     let watcher = PolicyWatcher::new(
         api,
         Some("infra".into()),
+        "infra".into(),
         kinference_fleet_state::pool::PoolRegistry::new(),
         crate::policy::worker_sets::RejectionStore::new(),
         store.clone(),

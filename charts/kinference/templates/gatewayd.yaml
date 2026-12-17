@@ -1,5 +1,3 @@
-{{- if .Values.gatewayd.enabled }}
-{{- $ports := include "kinference.gatewayd.ports" . | fromJsonArray }}
 # One replica: each gatewayd counts only its own requests in flight.
 apiVersion: apps/v1
 kind: Deployment
@@ -36,12 +34,12 @@ spec:
           args:
             # The config stream is plaintext.
             - --control-plane=http://{{ include "kinference.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.gatewayPort }}
-            - --client-id={{ .Values.gatewayd.clientId }}
-            - --admin-addr=0.0.0.0:{{ .Values.gatewayd.adminPort }}
-            - --log-format={{ .Values.gatewayd.logFormat }}
+            - --client-id={{ .Release.Namespace }}/{{ include "kinference.gatewayd.fullname" . }}
+            - --admin-addr=0.0.0.0:{{ .Values.dataPlane.adminPort }}
+            - --log-format={{ .Values.dataPlane.logFormat }}
           env:
             - name: RUST_LOG
-              value: {{ .Values.gatewayd.logLevel | quote }}
+              value: {{ .Values.dataPlane.logLevel | quote }}
             {{- if .Values.hfTokenSecret }}
             - name: HUGGING_FACE_HUB_TOKEN
               valueFrom:
@@ -51,13 +49,11 @@ spec:
             {{- end }}
           ports:
             - name: admin
-              containerPort: {{ .Values.gatewayd.adminPort }}
+              containerPort: {{ .Values.dataPlane.adminPort }}
               protocol: TCP
-            {{- range $port := $ports }}
-            - name: http-{{ $port }}
-              containerPort: {{ $port }}
+            - name: http
+              containerPort: {{ .Values.dataPlane.inboundPort }}
               protocol: TCP
-            {{- end }}
           {{- if or .Values.tokenizers.existingClaim .Values.tokenizers.configMap }}
           volumeMounts:
             - name: tokenizers
@@ -80,7 +76,7 @@ spec:
             periodSeconds: 30
             failureThreshold: 3
           resources:
-            {{- toYaml .Values.gatewayd.resources | nindent 12 }}
+            {{- toYaml .Values.dataPlane.resources | nindent 12 }}
       {{- if .Values.tokenizers.existingClaim }}
       volumes:
         - name: tokenizers
@@ -101,18 +97,15 @@ metadata:
   labels:
     {{- include "kinference.gatewayd.labels" . | nindent 4 }}
 spec:
-  type: {{ .Values.gatewayd.service.type }}
+  type: {{ .Values.dataPlane.service.type }}
   selector:
     {{- include "kinference.gatewayd.selectorLabels" . | nindent 4 }}
   ports:
-    {{- range $port := $ports }}
-    - name: http-{{ $port }}
-      port: {{ $port }}
-      targetPort: http-{{ $port }}
+    - name: http
+      port: {{ .Values.dataPlane.inboundPort }}
+      targetPort: http
       protocol: TCP
-    {{- end }}
     - name: admin
-      port: {{ .Values.gatewayd.adminPort }}
+      port: {{ .Values.dataPlane.adminPort }}
       targetPort: admin
       protocol: TCP
-{{- end }}

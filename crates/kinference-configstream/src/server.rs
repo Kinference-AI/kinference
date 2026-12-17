@@ -1,10 +1,11 @@
 //! The `Watch` handler, the state that it serves from, and the publisher
 //! that fills the state.
 //!
-//! [`ServerState`] holds the last published snapshot of each gateway and one
-//! broadcast channel for each gateway. A handler subscribes to the gateway's
-//! channel before it reads the snapshot, so a concurrent `publish` arrives as
-//! a later update instead of being lost.
+//! [`ServerState`] holds the last published snapshot and one broadcast
+//! channel. Every gatewayd gets the same snapshot, and its `client_id`
+//! only names it in the log. A handler subscribes to the channel before it
+//! reads the snapshot, so a concurrent `publish` arrives as a later update
+//! instead of being lost.
 //!
 //! After its first update, a stream also sends the cached blocks of each
 //! worker that it has sent, and those workers' load. `blocks` holds the
@@ -14,7 +15,6 @@
 //! removes every resource that its first sync omits, so the first sync must
 //! wait until the publisher has seen every source.
 
-use std::collections::{HashMap, HashSet};
 use std::error::Error as StdError;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -32,7 +32,7 @@ use tonic::transport::Server;
 use tonic::transport::server::TcpIncoming;
 use tonic::{Request, Response, Status, Streaming};
 
-use crate::snapshot::{GatewayId, Snapshot, diff, parse_gateway_id};
+use crate::snapshot::{Snapshot, diff};
 
 mod blocks;
 mod load;
@@ -48,10 +48,10 @@ const CLIENT_QUEUE_CAPACITY: usize = 16;
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The snapshots that `publish` writes and the `Watch` handlers read.
+/// The snapshot that `publish` writes and the `Watch` handlers read.
 pub struct ServerState {
-    world: RwLock<HashMap<GatewayId, Snapshot>>,
-    channels: RwLock<HashMap<GatewayId, broadcast::Sender<pb::ConfigUpdate>>>,
+    world: RwLock<Snapshot>,
+    channel: broadcast::Sender<pb::ConfigUpdate>,
     /// True from the first `publish` on.
     synced: watch::Sender<bool>,
 }
@@ -60,7 +60,7 @@ impl Default for ServerState {
     fn default() -> Self {
         Self {
             world: RwLock::default(),
-            channels: RwLock::default(),
+            channel: broadcast::channel(BROADCAST_CAPACITY).0,
             synced: watch::channel(false).0,
         }
     }
@@ -78,61 +78,26 @@ impl ServerState {
         let _ = synced.wait_for(|synced| *synced).await;
     }
 
-    /// Replaces every snapshot with `next`, and sends each gateway's
-    /// difference from its previous snapshot to the gateway's streams.
-    pub fn publish(&self, next: &HashMap<GatewayId, Snapshot>) {
-        let prev = {
-            let mut world = self.world.write();
-            std::mem::replace(&mut *world, next.clone())
-        };
-
-        let mut ids: HashSet<&GatewayId> = HashSet::new();
-        ids.extend(prev.keys());
-        ids.extend(next.keys());
-
-        let empty = Snapshot::default();
-        for id in ids {
-            let prev_slice = prev.get(id).unwrap_or(&empty);
-            let next_slice = next.get(id).unwrap_or(&empty);
-            let Some(batch) = diff(prev_slice, next_slice) else {
-                continue;
-            };
+    /// Replaces the snapshot with `next`, and sends the difference from the
+    /// previous snapshot to every stream.
+    pub fn publish(&self, next: &Snapshot) {
+        let prev = std::mem::replace(&mut *self.world.write(), next.clone());
+        if let Some(batch) = diff(&prev, next) {
             // A send fails only without receivers. The next stream starts
             // from `world`.
-            let _ = self.channel_for(id).send(batch);
+            let _ = self.channel.send(batch);
         }
         self.synced.send_replace(true);
     }
 
     /// Call before `bootstrap`, so that no update between the two is lost.
-    fn subscribe(&self, gw_id: &GatewayId) -> broadcast::Receiver<pb::ConfigUpdate> {
-        self.channel_for(gw_id).subscribe()
+    fn subscribe(&self) -> broadcast::Receiver<pb::ConfigUpdate> {
+        self.channel.subscribe()
     }
 
-    /// The first update of a stream. A gateway without a snapshot gets an
-    /// empty update, so that the data plane stops waiting for its first sync.
-    fn bootstrap(&self, gw_id: &GatewayId) -> pb::ConfigUpdate {
-        let world = self.world.read();
-        match world.get(gw_id) {
-            Some(snap) => snapshot_to_bootstrap(snap),
-            None => pb::ConfigUpdate {
-                upserts: Vec::new(),
-                removes: Vec::new(),
-                sync_complete: true,
-                block_batches: Vec::new(),
-            },
-        }
-    }
-
-    fn channel_for(&self, gw_id: &GatewayId) -> broadcast::Sender<pb::ConfigUpdate> {
-        if let Some(s) = self.channels.read().get(gw_id) {
-            return s.clone();
-        }
-        let mut channels = self.channels.write();
-        channels
-            .entry(gw_id.clone())
-            .or_insert_with(|| broadcast::channel(BROADCAST_CAPACITY).0)
-            .clone()
+    /// The first update of a stream: every resource of the snapshot.
+    fn bootstrap(&self) -> pb::ConfigUpdate {
+        snapshot_to_bootstrap(&self.world.read())
     }
 }
 
@@ -195,19 +160,18 @@ impl ConfigStream for ConfigStreamService {
     ) -> Result<Response<Self::WatchStream>, Status> {
         let mut req_stream = request.into_inner();
 
-        let gw_id = tokio::select! {
+        let gateway = tokio::select! {
             hello = read_hello(&mut req_stream) => hello?,
             () = self.cancel.cancelled() => return Err(Status::unavailable("shutting down")),
         };
-        let gateway = format!("{}/{}", gw_id.0, gw_id.1);
         tracing::info!(%gateway, "data plane connected");
 
         tokio::select! {
             () = self.state.wait_synced() => {}
             () = self.cancel.cancelled() => return Err(Status::unavailable("shutting down")),
         }
-        let rx = self.state.subscribe(&gw_id);
-        let bootstrap = self.state.bootstrap(&gw_id);
+        let rx = self.state.subscribe();
+        let bootstrap = self.state.bootstrap();
 
         let stream = BlockStream::new(self.blocks.clone(), self.load.clone(), &bootstrap);
 
@@ -219,7 +183,8 @@ impl ConfigStream for ConfigStreamService {
     }
 }
 
-async fn read_hello(stream: &mut Streaming<pb::ConfigRequest>) -> Result<GatewayId, Status> {
+/// The `client_id` of the stream's `Hello`.
+async fn read_hello(stream: &mut Streaming<pb::ConfigRequest>) -> Result<String, Status> {
     let first = stream
         .message()
         .await?
@@ -227,7 +192,7 @@ async fn read_hello(stream: &mut Streaming<pb::ConfigRequest>) -> Result<Gateway
     let Some(pb::config_request::Kind::Hello(hello)) = first.kind else {
         return Err(Status::invalid_argument("expected Hello as first message"));
     };
-    parse_gateway_id(&hello.client_id).map_err(|err| Status::invalid_argument(err.to_string()))
+    Ok(hello.client_id)
 }
 
 /// One update with every resource of `snap`, in the order of `diff`.

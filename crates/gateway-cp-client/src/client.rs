@@ -67,8 +67,8 @@ pub fn endpoint(url: String) -> Result<Endpoint, Error> {
 /// stream and reconnect; only a non-recoverable startup error escapes
 /// as `Err`.
 ///
-/// `client_id` is `"{namespace}/{gateway-name}"`; the CP filters
-/// every `ConfigUpdate` on this stream to that one Gateway.
+/// `client_id` names this gatewayd in the control plane's log. The
+/// control plane sends every gatewayd the same config.
 ///
 /// `ready` latches to `true` once the first `sync_complete` batch
 /// has been applied. It is never set back to `false`: on reconnect
