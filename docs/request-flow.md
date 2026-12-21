@@ -108,9 +108,10 @@ steps. Each step is a method whose typed result the next step consumes.
    usage, so a Messages body and a token-count body get only the
    resolved model. For a chat completion, the service takes the
    chat-template inputs from the serialized body.
-3. Score the groups. When the request names a pool that the policy
-   snapshot holds, this step scores nothing, and the policy scores in
-   step 4. Otherwise, for a pool that serves the model,
+3. Score the groups. gatewayd names the pool of its store in every
+   pick. When the policy snapshot holds that pool, this step scores
+   nothing, and the policy scores in step 4. Otherwise, for a pool that
+   serves the model,
    `service::scoring::score_workers` takes the ready workers and tokenizes
    the prompt through the pool's tokenize mode: in process, through vLLM's
    `/render`, or both, compared. A Messages request always goes to
@@ -131,9 +132,9 @@ steps. Each step is a method whose typed result the next step consumes.
    tokens, or on load alone when no render succeeded.
    A token-count request never reaches the model, so
    scoring tokenizes nothing for it and scores each worker on load alone.
-4. Select. With no `InferencePool` named, or with policy disabled,
-   `best_group` ranks the scored pools, and the winner's group goes on to
-   the commit. With a pool named, `service::policy_driver::policy_select`
+4. Select. When the policy snapshot doesn't hold the pool that gatewayd
+   named, `best_group` ranks the scored pools, and the winner's group
+   goes on to the commit. Otherwise `service::policy_driver::policy_select`
    runs the compiled `InferencePolicy` over a snapshot of pools, worker
    sets and providers. It first starts one render call for each upstream
    model that a reachable route could use, all at once, with the body
@@ -306,10 +307,9 @@ That claim is what makes a model routable.
   With election disabled, the channel is simply true.
 - The status writer. It computes status for the policy resources from the
   snapshot and the live state of the pools. It patches only what differs
-  from its last write; otherwise its own watch would wake it forever. A
-  conforming gateway programs no route until the pool reports
-  `Accepted=True`, so nothing routes until the status writer has run
-  once.
+  from its last write; otherwise its own watch would wake it forever.
+  The config stream sends the pool that `resolve` accepted, so no pick
+  waits for the status writer.
 
 Leadership gates only the status writer. The watches and the elector run
 on every replica, and routing never waits on any of them.

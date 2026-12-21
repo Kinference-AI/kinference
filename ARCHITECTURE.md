@@ -98,7 +98,7 @@ compute without a cluster: the predicate grammar, the compile step that
 runs once per `InferencePolicy` revision, the resolution of the resources
 into the snapshot, candidate generation and selection, the explain trace,
 the lint, the manifest checks behind `kinfctl check` and the checks of a
-backend's URL, TLS settings and credential settings. `resolve` also
+provider's URL, TLS settings and credential settings. `resolve` also
 chooses the pool that the release serves: the oldest pool of the release
 namespace, which the controller passes in. The crate also
 holds the snapshot store that the controller fills and the router reads,
@@ -385,7 +385,9 @@ provider.
   commit.
 - No constructor takes more than six arguments. Group the handles in a
   struct that `server` builds once.
-- Add a trait only where two implementations exist.
+- Add a trait only where two implementations exist. `Extension` in
+  `gateway-extension` is the one exception: the pick is its only
+  implementation outside the tests.
 - A module's `//!` header says what the module owns and the one rule that
   a caller must respect. The crate's `lib.rs` lists its modules, one line
   each.
