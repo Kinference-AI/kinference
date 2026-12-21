@@ -1,12 +1,8 @@
 //! Data-plane metric schema.
 //!
-//! Every series follows the same label policy: identity labels are
-//! config-derived names (`bind`, `listener`, `route`) whose
-//! cardinality is bounded by the applied config, never by traffic;
 //! `status` and `reason` live on the request counter only, so the
-//! histogram stays cheap; `reason` is a closed enum and absent
-//! identities encode as `"unknown"`. Raw request attributes (path,
-//! host, client address) are never labels.
+//! histogram has one series. `reason` is a closed enum. Raw request
+//! attributes (path, host, client address) are never labels.
 
 use std::fmt;
 use std::sync::Arc;
@@ -22,17 +18,13 @@ use prometheus_client::registry::{Registry, Unit};
 /// bucket is a full time series per label combination.
 const DURATION_BUCKETS: [f64; 7] = [0.005, 0.025, 0.1, 0.5, 1.0, 5.0, 10.0];
 
-/// Label value for an identity the request never acquired (no
-/// listener matched, no route matched).
-const UNKNOWN: &str = "unknown";
-
 /// Handles to every data-plane metric family. Cheap to clone via
 /// `Arc`; construction does not require a registry so tests and
 /// registry-less callers can record into detached families.
 #[derive(Debug)]
 pub struct Metrics {
     requests: Family<RequestLabels, Counter>,
-    duration: Family<DurationLabels, Histogram>,
+    duration: Histogram,
 }
 
 impl Metrics {
@@ -40,9 +32,7 @@ impl Metrics {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             requests: Family::default(),
-            duration: Family::new_with_constructor(|| {
-                Histogram::new(DURATION_BUCKETS.iter().copied())
-            }),
+            duration: Histogram::new(DURATION_BUCKETS.iter().copied()),
         })
     }
 
@@ -52,64 +42,34 @@ impl Metrics {
     pub fn register(&self, registry: &mut Registry) {
         registry.register(
             "requests",
-            "HTTP requests served, by matched route, response status, and reason",
+            "HTTP requests served, by response status and reason",
             self.requests.clone(),
         );
         registry.register_with_unit(
             "request_duration",
-            "End-to-end request duration, by matched route",
+            "End-to-end request duration",
             Unit::Seconds,
             self.duration.clone(),
         );
     }
 
-    /// Record one completed request. `listener`/`route` are `None`
-    /// when the request never matched one. Called by the proxy; public
-    /// so out-of-crate tests can seed families.
-    pub fn record_request(
-        &self,
-        bind: &str,
-        listener: Option<&str>,
-        route: Option<&str>,
-        status: u16,
-        reason: Reason,
-        elapsed: Duration,
-    ) {
-        let listener = listener.unwrap_or(UNKNOWN);
-        let route = route.unwrap_or(UNKNOWN);
+    /// Record one completed request. Called by the proxy; public so
+    /// out-of-crate tests can seed families.
+    pub fn record_request(&self, status: u16, reason: Reason, elapsed: Duration) {
         self.requests
             .get_or_create(&RequestLabels {
-                bind: bind.to_string(),
-                listener: listener.to_string(),
-                route: route.to_string(),
                 status: u32::from(status),
                 reason,
             })
             .inc();
-        self.duration
-            .get_or_create(&DurationLabels {
-                bind: bind.to_string(),
-                listener: listener.to_string(),
-                route: route.to_string(),
-            })
-            .observe(elapsed.as_secs_f64());
+        self.duration.observe(elapsed.as_secs_f64());
     }
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct RequestLabels {
-    bind: String,
-    listener: String,
-    route: String,
     status: u32,
     reason: Reason,
-}
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
-struct DurationLabels {
-    bind: String,
-    listener: String,
-    route: String,
 }
 
 /// Why a request ended the way it did — disambiguates what a status
@@ -182,75 +142,22 @@ mod tests {
     #[test]
     fn recorded_request_renders_counter_and_histogram() {
         let metrics = Metrics::new();
-        metrics.record_request(
-            "b1",
-            Some("web"),
-            Some("route-a"),
-            200,
-            Reason::Ok,
-            Duration::from_millis(30),
-        );
-        metrics.record_request(
-            "b1",
-            Some("web"),
-            Some("route-a"),
-            200,
-            Reason::Ok,
-            Duration::from_millis(700),
-        );
+        metrics.record_request(200, Reason::Ok, Duration::from_millis(30));
+        metrics.record_request(200, Reason::Ok, Duration::from_millis(700));
+        metrics.record_request(404, Reason::NoRoute, Duration::from_millis(1));
 
         let out = render(&metrics);
-        let counter = out
-            .lines()
-            .find(|l| l.starts_with("gateway_requests_total") && l.contains("route=\"route-a\""))
-            .expect("counter line");
-        for part in [
-            "bind=\"b1\"",
-            "listener=\"web\"",
-            "status=\"200\"",
-            "reason=\"ok\"",
-        ] {
-            assert!(counter.contains(part), "{part} missing in {counter}");
-        }
-        assert!(counter.ends_with(" 2"), "count of 2 in {counter}");
-
-        let hist_count = out
-            .lines()
-            .find(|l| {
-                l.starts_with("gateway_request_duration_seconds_count")
-                    && l.contains("route=\"route-a\"")
-            })
-            .expect("histogram count line");
-        assert!(hist_count.ends_with(" 2"), "observed twice: {hist_count}");
-        // No status/reason on the histogram — that's the policy.
-        assert!(!hist_count.contains("status="));
-        assert!(!hist_count.contains("reason="));
-    }
-
-    #[test]
-    fn unmatched_identities_encode_as_unknown() {
-        let metrics = Metrics::new();
-        metrics.record_request(
-            "b1",
-            None,
-            None,
-            404,
-            Reason::NoRoute,
-            Duration::from_millis(1),
+        assert!(
+            out.contains("gateway_requests_total{status=\"200\",reason=\"ok\"} 2"),
+            "{out}"
         );
-
-        let out = render(&metrics);
-        let line = out
-            .lines()
-            .find(|l| l.starts_with("gateway_requests_total"))
-            .expect("counter line");
-        for part in [
-            "listener=\"unknown\"",
-            "route=\"unknown\"",
-            "status=\"404\"",
-            "reason=\"no_route\"",
-        ] {
-            assert!(line.contains(part), "{part} missing in {line}");
-        }
+        assert!(
+            out.contains("gateway_requests_total{status=\"404\",reason=\"no_route\"} 1"),
+            "{out}"
+        );
+        assert!(
+            out.contains("gateway_request_duration_seconds_count 3"),
+            "{out}"
+        );
     }
 }

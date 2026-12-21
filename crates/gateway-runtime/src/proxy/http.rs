@@ -317,7 +317,7 @@ async fn serve_request(
     peer: SocketAddr,
     req: Request<Incoming>,
 ) -> Response<ResponseBody> {
-    let access = Access::begin(Arc::clone(&ctx.metrics), &ctx.bind_key.0, peer, &req);
+    let access = Access::begin(Arc::clone(&ctx.metrics), peer, &req);
     let (resp, outcome) = serve_request_inner(&ctx, req).await;
     access.finish(outcome, resp)
 }
@@ -350,12 +350,10 @@ async fn serve_request_inner(
         Err(e) => {
             return (
                 synthesize_error(e),
-                RequestOutcome::short_circuit(None, None, Reason::from(e)),
+                RequestOutcome::short_circuit(Reason::from(e)),
             );
         }
     };
-    let listener = Some(resolved.listener_name.as_str());
-    let route = Some(resolved.route_name.as_str());
 
     let mut cx = Cx::new();
     cx.set_matched_path_prefix(resolved.matched_path_prefix.as_deref());
@@ -364,7 +362,7 @@ async fn serve_request_inner(
     let Some(mut extensions) = instantiate_extensions(ctx, &resolved.route) else {
         return (
             synthesize_status(StatusCode::INTERNAL_SERVER_ERROR),
-            RequestOutcome::short_circuit(listener, route, Reason::Internal),
+            RequestOutcome::short_circuit(Reason::Internal),
         );
     };
 
@@ -385,7 +383,7 @@ async fn serve_request_inner(
                 };
                 return (
                     synthesize_status(status),
-                    RequestOutcome::short_circuit(listener, route, reason),
+                    RequestOutcome::short_circuit(reason),
                 );
             }
         }
@@ -393,7 +391,7 @@ async fn serve_request_inner(
 
     let (mut parts, body) = req.into_parts();
     let phase = run_request_hooks(&mut extensions, &mut parts, &mut cx).await;
-    if let Some(early) = phase_response(phase, &mut extensions, &mut cx, listener, route) {
+    if let Some(early) = phase_response(phase, &mut extensions, &mut cx) {
         return early;
     }
 
@@ -411,23 +409,14 @@ async fn serve_request_inner(
             &mut extensions,
             &mut cx,
             synthesize_status(StatusCode::INTERNAL_SERVER_ERROR),
-            RequestOutcome::short_circuit(listener, route, Reason::Internal),
+            RequestOutcome::short_circuit(Reason::Internal),
         );
     }
 
     // Selector rules route by the selector's decision: the weighted
     // pick above is not consulted.
     if extensions.iter().any(|m| m.decl.selects_targets) {
-        return serve_selected(
-            ctx,
-            parts,
-            body,
-            extensions,
-            cx,
-            &resolved.route,
-            (listener, route),
-        )
-        .await;
+        return serve_selected(ctx, parts, body, extensions, cx, &resolved.route).await;
     }
 
     // No filter short-circuited, so this route must proxy — it needs
@@ -441,7 +430,7 @@ async fn serve_request_inner(
                 &mut extensions,
                 &mut cx,
                 synthesize_error(RouteResolveError::NoBackend),
-                RequestOutcome::short_circuit(listener, route, Reason::NoBackend),
+                RequestOutcome::short_circuit(Reason::NoBackend),
             );
         }
         BackendChoice::Unresolved => {
@@ -449,20 +438,11 @@ async fn serve_request_inner(
                 &mut extensions,
                 &mut cx,
                 synthesize_error(RouteResolveError::BackendUnresolved),
-                RequestOutcome::short_circuit(listener, route, Reason::BackendUnresolved),
+                RequestOutcome::short_circuit(Reason::BackendUnresolved),
             );
         }
     };
-    dispatch(
-        ctx,
-        parts,
-        body,
-        extensions,
-        cx,
-        &backend,
-        (listener, route),
-    )
-    .await
+    dispatch(ctx, parts, body, extensions, cx, &backend).await
 }
 
 /// The request hooks' verdict as an early response, `None` when the
@@ -472,8 +452,6 @@ fn phase_response(
     phase: RequestPhase,
     instances: &mut [Instance],
     cx: &mut Cx,
-    listener: Option<&str>,
-    route: Option<&str>,
 ) -> Option<(Response<ResponseBody>, RequestOutcome)> {
     let (resp, reason) = match phase {
         RequestPhase::Continue => return None,
@@ -487,7 +465,7 @@ fn phase_response(
         instances,
         cx,
         resp,
-        RequestOutcome::short_circuit(listener, route, reason),
+        RequestOutcome::short_circuit(reason),
     ))
 }
 
@@ -515,7 +493,6 @@ async fn dispatch(
     mut instances: Vec<Instance>,
     mut cx: Cx,
     backend: &Arc<ActiveBackend>,
-    (listener, route): (Option<&str>, Option<&str>),
 ) -> (Response<ResponseBody>, RequestOutcome) {
     let mode = instances
         .iter()
@@ -523,7 +500,7 @@ async fn dispatch(
         .max()
         .unwrap_or_default();
     if mode == BodyMode::Stream {
-        return serve_streamed(ctx, parts, body, instances, cx, backend, (listener, route)).await;
+        return serve_streamed(ctx, parts, body, instances, cx, backend).await;
     }
     let upstream_body = if mode == BodyMode::Buffer {
         match gate::run(
@@ -539,7 +516,7 @@ async fn dispatch(
             // Not produced by `ForwardBuffered`.
             gate::GateOutcome::Drained => unreachable!("buffered drain always forwards"),
             gate::GateOutcome::Halt(halt) => {
-                let (resp, outcome) = halt_response(halt, listener, route);
+                let (resp, outcome) = halt_response(halt);
                 return short_circuit(&mut instances, &mut cx, resp, outcome);
             }
         }
@@ -553,14 +530,12 @@ async fn dispatch(
             &mut instances,
             &mut cx,
             synthesize_status(StatusCode::SERVICE_UNAVAILABLE),
-            RequestOutcome::short_circuit(listener, route, Reason::NoEndpoint),
+            RequestOutcome::short_circuit(Reason::NoEndpoint),
         );
     };
 
     let (upstream, reason, dial_ms) = forward(&ctx.http_client, req, &dest).await;
     let outcome = RequestOutcome {
-        listener: listener.map(str::to_owned),
-        route: route.map(str::to_owned),
         reason,
         endpoint: Some(dest.authority),
         dial_ms,
@@ -579,14 +554,13 @@ async fn serve_streamed(
     mut instances: Vec<Instance>,
     mut cx: Cx,
     backend: &Arc<ActiveBackend>,
-    (listener, route): (Option<&str>, Option<&str>),
 ) -> (Response<ResponseBody>, RequestOutcome) {
     let Some(dest) = Destination::for_backend(backend) else {
         return short_circuit(
             &mut instances,
             &mut cx,
             synthesize_status(StatusCode::SERVICE_UNAVAILABLE),
-            RequestOutcome::short_circuit(listener, route, Reason::NoEndpoint),
+            RequestOutcome::short_circuit(Reason::NoEndpoint),
         );
     };
 
@@ -603,12 +577,10 @@ async fn serve_streamed(
     // a mid-body respond or limit still goes out as a clean status,
     // and the upstream send was already reset through the pipe.
     if let gate::PumpOutcome::Halt(halt) = pump {
-        let (resp, outcome) = halt_response(halt, listener, route);
+        let (resp, outcome) = halt_response(halt);
         return short_circuit(&mut instances, &mut cx, resp, outcome);
     }
     let outcome = RequestOutcome {
-        listener: listener.map(str::to_owned),
-        route: route.map(str::to_owned),
         reason,
         endpoint: Some(dest.authority),
         dial_ms,
@@ -626,13 +598,12 @@ async fn serve_selected(
     mut instances: Vec<Instance>,
     mut cx: Cx,
     route: &Arc<ActiveHttpRoute>,
-    (listener, route_name): (Option<&str>, Option<&str>),
 ) -> (Response<ResponseBody>, RequestOutcome) {
     let cap = pick::body_cap(ctx, route);
     let held_body = match settle_body(&mut instances, &parts, body, &mut cx, cap).await {
         Ok(held) => held,
         Err(halt) => {
-            let (resp, outcome) = halt_response(halt, listener, route_name);
+            let (resp, outcome) = halt_response(halt);
             return short_circuit(&mut instances, &mut cx, resp, outcome);
         }
     };
@@ -655,7 +626,7 @@ async fn serve_selected(
                 &mut instances,
                 &mut cx,
                 local_response(resp),
-                RequestOutcome::short_circuit(listener, route_name, Reason::Ok),
+                RequestOutcome::short_circuit(Reason::Ok),
             );
         }
         // No fallback to the weighted pick: a selector that cannot
@@ -666,7 +637,7 @@ async fn serve_selected(
                 &mut instances,
                 &mut cx,
                 synthesize_status(StatusCode::INTERNAL_SERVER_ERROR),
-                RequestOutcome::short_circuit(listener, route_name, Reason::Internal),
+                RequestOutcome::short_circuit(Reason::Internal),
             );
         }
     };
@@ -676,7 +647,7 @@ async fn serve_selected(
             &mut instances,
             &mut cx,
             synthesize_status(StatusCode::INTERNAL_SERVER_ERROR),
-            RequestOutcome::short_circuit(listener, route_name, Reason::BackendUnresolved),
+            RequestOutcome::short_circuit(Reason::BackendUnresolved),
         );
     };
 
@@ -688,7 +659,7 @@ async fn serve_selected(
                 &mut instances,
                 &mut cx,
                 synthesize_status(StatusCode::INTERNAL_SERVER_ERROR),
-                RequestOutcome::short_circuit(listener, route_name, Reason::Internal),
+                RequestOutcome::short_circuit(Reason::Internal),
             );
         }
     };
@@ -696,8 +667,6 @@ async fn serve_selected(
 
     let (upstream, reason, dial_ms) = forward(&ctx.http_client, req, &dest).await;
     let outcome = RequestOutcome {
-        listener: listener.map(str::to_owned),
-        route: route_name.map(str::to_owned),
         reason,
         endpoint: Some(dest.authority),
         dial_ms,
@@ -785,11 +754,7 @@ fn finish_response(
 }
 
 /// Status + metrics reason for a body phase that ended the request.
-fn halt_response(
-    halt: gate::Halt,
-    listener: Option<&str>,
-    route: Option<&str>,
-) -> (Response<ResponseBody>, RequestOutcome) {
+fn halt_response(halt: gate::Halt) -> (Response<ResponseBody>, RequestOutcome) {
     let (resp, reason) = match halt {
         // An extension answering mid-body is the route working as
         // configured.
@@ -807,7 +772,7 @@ fn halt_response(
             Reason::BodyTimeout,
         ),
     };
-    (resp, RequestOutcome::short_circuit(listener, route, reason))
+    (resp, RequestOutcome::short_circuit(reason))
 }
 
 /// Per-request instances from the route's cached instances. Members
@@ -879,10 +844,6 @@ struct ResolvedRoute {
     /// backendRef set is the selection allowlist, and the weighted
     /// pick above only kept its winner.
     route: Arc<ActiveHttpRoute>,
-    route_name: String,
-    /// Name of the listener the route hangs off — the `listener`
-    /// metric label.
-    listener_name: String,
     /// The route's `PathPrefix` value that matched this request
     matched_path_prefix: Option<String>,
 }
@@ -980,8 +941,6 @@ fn resolve_http_route(
     Ok(ResolvedRoute {
         backend,
         route: Arc::clone(chosen),
-        route_name: chosen.key.name.clone(),
-        listener_name: chosen.key.listener.name.clone(),
         matched_path_prefix: matched_prefix(&chosen.matches, ctx.path).map(str::to_owned),
     })
 }
