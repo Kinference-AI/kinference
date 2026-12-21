@@ -1,13 +1,7 @@
-//! The types of gatewayd's routing config: binds, listeners, routes,
-//! backends, secrets and extensions.
+//! The types of gatewayd's config: the dial settings of a provider,
+//! secrets and extensions.
 
 pub mod backend;
-pub mod bind;
-pub mod config;
 pub mod extension;
 pub mod filter;
-pub mod listener;
-pub mod route;
 pub mod secret;
-
-pub use config::GatewayConfig;

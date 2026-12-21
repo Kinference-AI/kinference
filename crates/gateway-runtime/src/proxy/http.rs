@@ -18,7 +18,6 @@ use std::task::Poll;
 use std::time::Instant;
 
 use bytes::Bytes;
-use gateway_config::backend::BackendProtocol;
 use gateway_config::extension::FailureMode;
 use gateway_state::{ActiveBackendAuth, ActiveBackendTls, ActiveProvider, ProviderKey, Store};
 use http::{Request, Response, StatusCode, Uri};
@@ -50,55 +49,30 @@ pub(super) type ResponseBody = UnsyncBoxBody<Bytes, BoxError>;
 /// `hyper_util::client::legacy::Client` — internally it owns a
 /// connection pool that is shared across every cloned handle.
 ///
-/// Process-wide upstream HTTP client. Holds one HTTP/1.1 client and
-/// one HTTP/2-only client for everything dialed in the clear;
-/// `forward()` selects between them by the backend's
-/// `BackendProtocol`. The H2 client over a plaintext connector
-/// speaks h2c (prior-knowledge) — that's how we reach a plaintext
-/// gRPC backend.
+/// Process-wide upstream HTTP client. Holds one HTTP/1.1 client for
+/// everything dialed in the clear.
 ///
 /// A provider that originates TLS is dialed by a client of its own
 /// instead (`originate`), because the client config is that
 /// provider's and so is the pool of connections made with it. There
-/// the wire version is not selected at all: ALPN decides it.
+/// ALPN decides the wire version.
 ///
-/// TODO: replace these two hyper legacy clients
+/// TODO: replace the hyper legacy client
 #[derive(Clone)]
 pub struct HttpClient {
     h1: hyper_util::client::legacy::Client<HttpConnector, UpstreamBody>,
-    h2: hyper_util::client::legacy::Client<HttpConnector, UpstreamBody>,
     tls: Arc<TlsClients>,
     /// The access token each provider authenticating with `OAuth2` is
     /// currently sending, and what it takes to fetch the next one.
     tokens: Arc<TokenCaches>,
 }
 
-impl HttpClient {
-    /// Pick the client + outgoing wire version for a backend protocol.
-    fn select(
-        &self,
-        protocol: BackendProtocol,
-    ) -> (
-        &hyper_util::client::legacy::Client<HttpConnector, UpstreamBody>,
-        http::Version,
-    ) {
-        match protocol {
-            BackendProtocol::Http1 => (&self.h1, http::Version::HTTP_11),
-            BackendProtocol::Http2 => (&self.h2, http::Version::HTTP_2),
-        }
-    }
-}
-
 impl Default for HttpClient {
     fn default() -> Self {
         let h1 = hyper_util::client::legacy::Client::builder(TokioExecutor::new())
             .build_http::<UpstreamBody>();
-        let h2 = hyper_util::client::legacy::Client::builder(TokioExecutor::new())
-            .http2_only(true)
-            .build_http::<UpstreamBody>();
         Self {
             h1,
-            h2,
             tls: Arc::new(TlsClients::default()),
             tokens: Arc::new(TokenCaches::default()),
         }
@@ -122,7 +96,6 @@ struct Destination {
     /// its own path prefix and, when configured, its own TLS. `None`
     /// for a worker.
     dialable: Option<Dialable>,
-    protocol: BackendProtocol,
 }
 
 impl Destination {
@@ -131,7 +104,6 @@ impl Destination {
         Self {
             authority: addr.to_string(),
             dialable: None,
-            protocol: BackendProtocol::Http1,
         }
     }
 
@@ -145,7 +117,6 @@ impl Destination {
                 tls: provider.tls.clone(),
                 auth: provider.auth.clone(),
             }),
-            protocol: BackendProtocol::Http1,
         }
     }
 
@@ -618,12 +589,8 @@ fn upstream_path<'a>(prefix: Option<&str>, path_and_query: &'a str) -> Cow<'a, s
 /// The client one destination is reached through, and what that
 /// choice settles about the request.
 enum Upstream<'a> {
-    /// A process-wide plaintext client, with the wire version the
-    /// backend's protocol names.
-    Plaintext(
-        &'a hyper_util::client::legacy::Client<HttpConnector, UpstreamBody>,
-        http::Version,
-    ),
+    /// The process-wide plaintext client.
+    Plaintext(&'a hyper_util::client::legacy::Client<HttpConnector, UpstreamBody>),
     /// One provider's TLS client. Boxed only because it is
     /// far bigger than a borrowed one; the pool it dials through is
     /// shared with every clone.
@@ -638,24 +605,12 @@ impl Upstream<'_> {
         }
     }
 
-    /// The version the request is handed to the client with — which
-    /// is not always the one that goes on the wire. Over TLS it is
-    /// HTTP/1.1 whatever ALPN settles on: hyper will send an
-    /// HTTP/1.1 request over an h2 connection it negotiated, but
-    /// refuses an HTTP/2 request over an H1 one.
-    fn version(&self) -> http::Version {
-        match self {
-            Self::Plaintext(_, version) => *version,
-            Self::Tls(_) => http::Version::HTTP_11,
-        }
-    }
-
     async fn send(
         self,
         req: Request<UpstreamBody>,
     ) -> Result<Response<Incoming>, hyper_util::client::legacy::Error> {
         match self {
-            Self::Plaintext(client, _) => client.request(req).await,
+            Self::Plaintext(client) => client.request(req).await,
             Self::Tls(client) => client.request(req).await,
         }
     }
@@ -760,8 +715,7 @@ async fn forward(
             }
         }
     } else {
-        let (plaintext, version) = client.select(dest.protocol);
-        Upstream::Plaintext(plaintext, version)
+        Upstream::Plaintext(&client.h1)
     };
 
     let pq = req
@@ -786,7 +740,10 @@ async fn forward(
         }
     };
     *req.uri_mut() = upstream_uri;
-    *req.version_mut() = upstream.version();
+    // Over TLS the version is HTTP/1.1 whatever ALPN settles on: hyper
+    // sends an HTTP/1.1 request over an h2 connection that it
+    // negotiated, but refuses an HTTP/2 request over an H1 one.
+    *req.version_mut() = http::Version::HTTP_11;
     tracing::debug!(uri = %req.uri(), version = ?req.version(), "forwarding upstream");
 
     // Strip hop-by-hop headers before crossing the proxy hop. This is
@@ -1001,7 +958,6 @@ mod tests {
         };
         let dest = destination_of(&target, &Store::new()).unwrap();
         assert_eq!(dest.authority, "127.0.0.1:8080");
-        assert_eq!(dest.protocol, BackendProtocol::Http1);
         assert!(dest.dialable.is_none());
     }
 

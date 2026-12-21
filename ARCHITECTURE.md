@@ -52,7 +52,7 @@ any move. To follow one request step by step, read
 - Observation: what a pick leaves behind until gatewayd reports.
   Finishing an observation releases the in-flight state and logs an event
   of predicted versus observed latency.
-- `InferencePool`: the resource that names the destinations that a route
+- `InferencePool`: the resource that names the destinations that a request
   may reach, and the policy that chooses among them. Not a pool.
 - Provider: a destination outside the cluster, which an
   `InferenceProvider` declares with its URL, TLS settings and credential
@@ -215,7 +215,7 @@ The CLI. It imports `kinference-policy` and nothing else of ours.
 
 The proxy that sits in front of the workers: `gatewayd` is its binary,
 `gateway-runtime` serves the traffic, `gateway-state` and `gateway-config`
-hold the routing state and its types, `gateway-extension` and
+hold the secrets, the extensions and the providers with their types, `gateway-extension` and
 `gateway-extension-impls` hold the extension types, of which the pick
 is the one instance that a request runs,
 `gateway-cp-client` and `gateway-cp-proto` receive the config stream, and

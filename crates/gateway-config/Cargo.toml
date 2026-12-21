@@ -10,7 +10,6 @@ workspace = true
 
 [dependencies]
 http.workspace = true
-regex.workspace = true
 rustls-pemfile = "2"
 rustls-pki-types = "1"
 serde = { workspace = true, features = ["derive"] }

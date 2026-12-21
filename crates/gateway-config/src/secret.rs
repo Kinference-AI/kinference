@@ -32,8 +32,8 @@ const REDACTED: &str = "<redacted>";
 /// One registered secret, whatever its material.
 ///
 /// Both variants are behind an `Arc`: a secret is registered once and
-/// handed to every listener and backend that names it, and cloning
-/// this is how they take their share.
+/// handed to every provider that names it, and cloning this is how
+/// they take their share.
 #[derive(Debug, Clone)]
 pub enum Secret {
     /// A certificate chain
@@ -62,11 +62,9 @@ impl Secret {
     /// The TLS material, or `None` when this secret carries
     /// credentials instead.
     ///
-    /// Terminating listeners and a dialable backend's trust roots go
-    /// through here, which is what makes TLS material a requirement
-    /// they state rather than something they hope to find: an opaque
-    /// secret named where a certificate belongs reads exactly like a
-    /// secret that has not arrived.
+    /// A provider's trust roots go through here. An opaque secret
+    /// named where a certificate belongs reads exactly like a secret
+    /// that has not arrived.
     pub fn as_tls(&self) -> Option<&Arc<TlsSecret>> {
         match self {
             Self::Tls(s) => Some(s),
@@ -100,16 +98,14 @@ impl From<OpaqueSecret> for Secret {
 /// private key — already parsed to DER.
 ///
 /// Two shapes travel in this one type, told apart by `key`: a
-/// keypair a terminating listener serves, and a CA-only secret the
-/// gateway verifies an upstream against when it originates TLS.
+/// keypair, and a CA-only secret the gateway verifies an upstream
+/// against when it originates TLS.
 pub struct TlsSecret {
     /// Kubernetes namespace of the Secret.
     pub namespace: String,
     pub name: String,
     pub certs: Vec<CertificateDer<'static>>,
-    /// `None` for a CA-only secret. A terminating listener needs a
-    /// key and is not promoted by a secret without one; trust roots
-    /// never look at it.
+    /// `None` for a CA-only secret. Trust roots never look at it.
     pub key: Option<PrivateKeyDer<'static>>,
 }
 
@@ -150,7 +146,7 @@ impl TlsSecret {
     }
 
     /// Parse a PEM bundle of certificates with no private key: the
-    /// trust roots a dialable backend verifies its upstream against.
+    /// trust roots a provider verifies its upstream against.
     ///
     /// # Errors
     /// Returns [`TlsSecretError`] if the PEM is malformed or has no
