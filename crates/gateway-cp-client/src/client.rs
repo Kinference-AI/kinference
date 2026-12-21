@@ -222,9 +222,6 @@ fn accumulate(seen: &mut RegisteredKeys, upserted: &Affected) {
     for k in &upserted.secrets {
         seen.secrets.insert(k.clone());
     }
-    for k in &upserted.extensions {
-        seen.extensions.insert(k.clone());
-    }
     for k in &upserted.inference_pools {
         seen.inference_pools.insert(k.clone());
     }
@@ -265,10 +262,9 @@ mod tests {
 
     #[test]
     fn accumulate_records_every_kind() {
-        use gateway_state::{ExtensionKey, SecretKey};
+        use gateway_state::SecretKey;
         let upserted = Affected {
             secrets: vec![SecretKey::local("s")],
-            extensions: vec![ExtensionKey::local("e")],
             inference_pools: vec![gateway_state::InferencePoolKey::new("ns", "p")],
             worker_sets: vec![kinference_policy::PoolKey::namespaced("ns", "ws")],
             workers: vec![7],
@@ -279,10 +275,5 @@ mod tests {
         assert_eq!(seen.worker_sets.len(), 1);
         assert!(seen.workers.contains(&7));
         assert_eq!(seen.secrets.len(), 1);
-        assert_eq!(
-            seen.extensions.len(),
-            1,
-            "extensions must survive the bootstrap purge"
-        );
     }
 }

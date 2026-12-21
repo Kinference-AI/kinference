@@ -229,7 +229,7 @@ mod tests {
                 response: mode,
                 ..Default::default()
             },
-            failure_mode: gateway_config::extension::FailureMode::Closed,
+            failure_mode: crate::extension::FailureMode::Closed,
             ext: Box::new(Probe {
                 label,
                 seen: Arc::clone(&seen),

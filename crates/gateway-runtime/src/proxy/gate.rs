@@ -7,7 +7,7 @@ use bytes::Bytes;
 use http_body::Body;
 use http_body_util::BodyExt;
 
-use gateway_config::extension::FailureMode;
+use crate::extension::FailureMode;
 
 use crate::extension::{Action, BodyMode, Cx, Instance, LocalResponse};
 use crate::proxy::body::BoxError;
@@ -237,7 +237,7 @@ mod tests {
                 request_body: mode,
                 ..Default::default()
             },
-            failure_mode: gateway_config::extension::FailureMode::Closed,
+            failure_mode: crate::extension::FailureMode::Closed,
             ext: Box::new(Handle(std::sync::Arc::clone(&rec))),
         };
         (instance, rec)

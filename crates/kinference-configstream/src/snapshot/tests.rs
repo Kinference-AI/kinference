@@ -74,45 +74,6 @@ fn mixed_diff_has_both_upserts_and_removes() {
     assert_eq!(batch.removes.len(), 1);
 }
 
-fn upsert_extension(ns: &str, name: &str, class: &str) -> pb::ExtensionUpsert {
-    pb::ExtensionUpsert {
-        namespace: ns.into(),
-        name: name.into(),
-        class: class.into(),
-        failure_mode: pb::FailureMode::Closed as i32,
-        limits: None,
-        config_yaml: String::new(),
-    }
-}
-
-#[test]
-fn extension_change_yields_upsert_and_delete_yields_namespaced_remove() {
-    let mut prev = Snapshot::default();
-    prev.extensions.insert(
-        ExtensionKey::new("apps", "picker"),
-        upsert_extension("apps", "picker", "a"),
-    );
-    let mut next = Snapshot::default();
-    next.extensions.insert(
-        ExtensionKey::new("apps", "picker"),
-        upsert_extension("apps", "picker", "b"),
-    );
-    let batch = diff(&prev, &next).expect("diff");
-    assert!(matches!(
-        batch.upserts[0].body,
-        Some(pb::upsert::Body::Extension(_))
-    ));
-
-    let batch = diff(&next, &Snapshot::default()).expect("diff");
-    match &batch.removes[0].key {
-        Some(pb::remove::Key::Extension(k)) => {
-            assert_eq!(k.namespace, "apps");
-            assert_eq!(k.name, "picker");
-        }
-        other => panic!("expected extension remove, got {other:?}"),
-    }
-}
-
 #[test]
 fn secret_add_yields_secret_upsert() {
     let prev = Snapshot::default();

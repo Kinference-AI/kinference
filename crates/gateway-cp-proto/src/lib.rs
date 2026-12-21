@@ -35,45 +35,21 @@ mod tests {
 
     #[test]
     fn config_update_with_upserts_and_removes_constructs() {
-        let extension_upsert = v1::ExtensionUpsert {
-            namespace: "inference".into(),
-            name: "picker".into(),
-            class: "example_selector".into(),
-            failure_mode: v1::FailureMode::Closed as i32,
-            limits: Some(v1::ExtensionLimits {
-                request_body: v1::RequestBodyLimit::Stream as i32,
-                max_buffer_bytes: 1_048_576,
-            }),
-            config_yaml: "service: kinference.svc:50051".into(),
-        };
         let secret_upsert = v1::SecretUpsert {
             namespace: "demo".into(),
             name: "vendor-key".into(),
             r#type: v1::SecretType::Opaque as i32,
             data: std::collections::HashMap::from([("token".to_string(), b"sk".to_vec())]),
         };
-        let upserts = vec![
-            v1::Upsert {
-                body: Some(v1::upsert::Body::Extension(extension_upsert)),
-            },
-            v1::Upsert {
-                body: Some(v1::upsert::Body::Secret(secret_upsert)),
-            },
-        ];
-        let removes = vec![
-            v1::Remove {
-                key: Some(v1::remove::Key::Extension(v1::ExtensionKey {
-                    namespace: "inference".into(),
-                    name: "picker".into(),
-                })),
-            },
-            v1::Remove {
-                key: Some(v1::remove::Key::Secret(v1::SecretKey {
-                    namespace: "demo".into(),
-                    name: "vendor-key".into(),
-                })),
-            },
-        ];
+        let upserts = vec![v1::Upsert {
+            body: Some(v1::upsert::Body::Secret(secret_upsert)),
+        }];
+        let removes = vec![v1::Remove {
+            key: Some(v1::remove::Key::Secret(v1::SecretKey {
+                namespace: "demo".into(),
+                name: "vendor-key".into(),
+            })),
+        }];
 
         let update = v1::ConfigUpdate {
             upserts,
@@ -82,9 +58,44 @@ mod tests {
             block_batches: Vec::new(),
         };
 
-        assert_eq!(update.upserts.len(), 2);
-        assert_eq!(update.removes.len(), 2);
+        assert_eq!(update.upserts.len(), 1);
+        assert_eq!(update.removes.len(), 1);
         assert!(update.sync_complete);
+    }
+
+    /// The field number of a message's first tag.
+    fn first_field(msg: &impl prost::Message) -> u8 {
+        msg.encode_to_vec()[0] >> 3
+    }
+
+    /// Each kind of `Upsert` and `Remove` has its number on the wire.
+    #[test]
+    fn upsert_and_remove_kinds_have_their_field_numbers() {
+        use v1::remove::Key;
+        use v1::upsert::Body;
+
+        let upserts = [
+            (Body::Secret(v1::SecretUpsert::default()), 1),
+            (Body::InferencePool(v1::InferencePoolUpsert::default()), 2),
+            (Body::WorkerSet(v1::WorkerSetUpsert::default()), 3),
+            (Body::Worker(v1::WorkerUpsert::default()), 4),
+            (Body::WorkerLoad(v1::WorkerLoadUpsert::default()), 5),
+        ];
+        for (body, number) in upserts {
+            let upsert = v1::Upsert { body: Some(body) };
+            assert_eq!(first_field(&upsert), number, "{upsert:?}");
+        }
+
+        let removes = [
+            (Key::Secret(v1::SecretKey::default()), 1),
+            (Key::InferencePool(v1::InferencePoolKey::default()), 2),
+            (Key::WorkerSet(v1::WorkerSetKey::default()), 3),
+            (Key::Worker(v1::WorkerKey::default()), 4),
+        ];
+        for (key, number) in removes {
+            let remove = v1::Remove { key: Some(key) };
+            assert_eq!(first_field(&remove), number, "{remove:?}");
+        }
     }
 
     #[test]

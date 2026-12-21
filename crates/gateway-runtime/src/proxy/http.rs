@@ -17,8 +17,8 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::Instant;
 
+use crate::extension::FailureMode;
 use bytes::Bytes;
-use gateway_config::extension::FailureMode;
 use gateway_state::{ActiveBackendAuth, ActiveBackendTls, ActiveProvider, ProviderKey, Store};
 use http::{Request, Response, StatusCode, Uri};
 use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};

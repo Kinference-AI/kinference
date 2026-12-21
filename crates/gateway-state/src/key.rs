@@ -4,36 +4,6 @@ use std::fmt;
 use kinference_policy::PoolKey;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ExtensionKey {
-    pub namespace: String,
-    pub name: String,
-}
-
-impl ExtensionKey {
-    pub fn new(namespace: impl Into<String>, name: impl Into<String>) -> Self {
-        Self {
-            namespace: namespace.into(),
-            name: name.into(),
-        }
-    }
-
-    /// A key with no namespace — a flat local config.
-    pub fn local(name: impl Into<String>) -> Self {
-        Self::new("", name)
-    }
-}
-
-impl fmt::Display for ExtensionKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.namespace.is_empty() {
-            f.write_str(&self.name)
-        } else {
-            write!(f, "{}/{}", self.namespace, self.name)
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProviderKey {
     pub namespace: String,
     pub name: String,
@@ -111,7 +81,6 @@ impl fmt::Display for InferencePoolKey {
 #[derive(Debug, Default, Clone)]
 pub struct RegisteredKeys {
     pub secrets: HashSet<SecretKey>,
-    pub extensions: HashSet<ExtensionKey>,
     pub inference_pools: HashSet<InferencePoolKey>,
     /// Worker sets, by the key of their pool.
     pub worker_sets: HashSet<PoolKey>,

@@ -12,8 +12,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::extension::FailureMode;
 use bytes::Bytes;
-use gateway_config::extension::FailureMode;
 use http::uri::PathAndQuery;
 use http::{HeaderMap, StatusCode, Uri};
 use kinference_policy::{ApiCall, PoolRef};
