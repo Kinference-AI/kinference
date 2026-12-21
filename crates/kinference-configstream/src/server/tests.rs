@@ -32,7 +32,7 @@ fn slice_with_secret(name: &str, cert: &str) -> Snapshot {
     snap
 }
 
-/// One resource of every kind except an extension.
+/// One resource of every kind.
 fn slice_with_every_entity() -> Snapshot {
     let mut snap = slice_with_secret("tls", "cert");
     snap.worker_sets.insert(

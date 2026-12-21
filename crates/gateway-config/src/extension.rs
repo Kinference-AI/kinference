@@ -1,45 +1,4 @@
-//! Extension objects: named instantiations of extension classes.
-
-/// The opaque config type handed to an extension class.
-pub type ConfigValue = serde_yaml::Value;
-
-/// Serialize a class's config type into the opaque value — how an
-/// inline filter's typed config is handled.
-///
-/// # Errors
-/// A value the format cannot represent.
-pub fn to_value<T: serde::Serialize>(config: &T) -> Result<ConfigValue, serde_yaml::Error> {
-    serde_yaml::to_value(config)
-}
-
-/// Deserialize the opaque value into a class's config type.
-///
-/// # Errors
-/// A value the config type does not accept.
-pub fn from_value<T: serde::de::DeserializeOwned>(
-    value: &ConfigValue,
-) -> Result<T, serde_yaml::Error> {
-    serde_yaml::from_value(value.clone())
-}
-
-/// A named instantiation of an extension class: which class, the
-/// operator's policy, and an opaque config only the class reads.
-#[derive(Debug, Clone)]
-pub struct Extension {
-    pub namespace: String,
-    /// Identity routes reference.
-    pub name: String,
-    /// The registered class that interprets `config` — e.g. the
-    /// built-in `request_header_modifier`.
-    /// Several objects may name one class, each with its own config.
-    pub class: String,
-    pub failure_mode: FailureMode,
-    pub limits: Limits,
-    /// Handed to the class verbatim; the gateway never reads a key
-    /// inside it. The schema is the class's contract, and the class
-    /// rejects what it does not understand.
-    pub config: serde_yaml::Value,
-}
+//! The failure mode of an extension instance.
 
 /// What a hook error does to the request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -49,24 +8,4 @@ pub enum FailureMode {
     Closed,
     /// A hook error is logged and the request continues.
     Open,
-}
-
-/// Operator ceilings clamping what the class's builder may declare.
-/// A `None` field is no ceiling.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Limits {
-    /// Ceiling on the declared request-body mode. `None` (the
-    /// variant) is a valid ceiling: the class may not read the body.
-    pub request_body: Option<RequestBodyLimit>,
-    /// Max buffer size in bytes; only meaningful with
-    /// `requestBody: Buffer`.
-    pub max_buffer_bytes: Option<u64>,
-}
-
-/// The request-body modes an operator may grant, ordered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum RequestBodyLimit {
-    None,
-    Stream,
-    Buffer,
 }

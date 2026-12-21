@@ -1,5 +1,5 @@
-//! In-memory runtime state of the gateway: the secrets, the extensions
-//! and the providers with their Secrets resolved. Also holds the fleet
+//! In-memory runtime state of the gateway: the secrets and the
+//! providers with their Secrets resolved. Also holds the fleet
 //! state that the control plane sends, in [`fleet`].
 
 pub mod active;
@@ -12,5 +12,5 @@ pub use active::{
     ActiveTrustRoots, ClientSecret,
 };
 pub use fleet::{Destination, FleetView, InferencePool, ProviderDial, Worker, WorkerSet};
-pub use key::{ExtensionKey, InferencePoolKey, ProviderKey, RegisteredKeys, SecretKey};
+pub use key::{InferencePoolKey, ProviderKey, RegisteredKeys, SecretKey};
 pub use store::{Store, StoreRead};

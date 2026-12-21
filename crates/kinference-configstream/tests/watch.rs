@@ -75,7 +75,6 @@ async fn hello_gets_an_empty_sync_and_cancel_ends_the_stream() {
 fn kind(body: &pb::upsert::Body) -> &'static str {
     match body {
         pb::upsert::Body::Secret(_) => "secret",
-        pb::upsert::Body::Extension(_) => "extension",
         pb::upsert::Body::InferencePool(_) => "inference pool",
         pb::upsert::Body::WorkerSet(_) => "worker set",
         pb::upsert::Body::Worker(_) => "worker",

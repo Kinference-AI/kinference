@@ -4,13 +4,12 @@ use std::sync::Arc;
 use parking_lot::{RwLock, RwLockReadGuard};
 
 use gateway_config::backend::{BackendAuth, BackendTls, TrustRoots};
-use gateway_config::extension::Extension;
 use gateway_config::secret::{OpaqueSecret, Secret, TlsSecret};
 use kinference_policy::PoolKey;
 
 use crate::active::{ActiveBackendAuth, ActiveBackendTls, ActiveProvider, ActiveTrustRoots};
 use crate::fleet::{Destination, Fleet, FleetView, InferencePool, ProviderDial, Worker, WorkerSet};
-use crate::key::{ExtensionKey, InferencePoolKey, ProviderKey, RegisteredKeys, SecretKey};
+use crate::key::{InferencePoolKey, ProviderKey, RegisteredKeys, SecretKey};
 
 #[derive(Clone)]
 pub struct Store {
@@ -29,7 +28,6 @@ impl Default for Store {
 struct Inner {
     /// TLS material and credentials alike.
     secrets: HashMap<SecretKey, Secret>,
-    extensions: HashMap<ExtensionKey, Arc<Extension>>,
 
     /// The providers of the inference pools that the fleet holds, with
     /// their Secrets resolved.
@@ -90,15 +88,6 @@ impl Store {
         }
     }
 
-    pub fn upsert_extension(&self, ext: Extension) {
-        let key = ExtensionKey::new(ext.namespace.clone(), ext.name.clone());
-        self.inner.write().extensions.insert(key, Arc::new(ext));
-    }
-
-    pub fn remove_extension(&self, key: &ExtensionKey) {
-        self.inner.write().extensions.remove(key);
-    }
-
     pub fn upsert_secret(&self, secret: Secret) {
         self.inner.write().upsert_secret(secret);
     }
@@ -109,12 +98,9 @@ impl Store {
 
     /// Drop every registered key not in `keep`.
     pub fn retain(&self, keep: &RegisteredKeys) {
-        let (stale_extensions, stale_secrets, stale_pools, stale_workers, stale_sets) = {
+        let (stale_secrets, stale_pools, stale_workers, stale_sets) = {
             let read = self.read();
             (
-                read.registered_extension_keys()
-                    .filter(|k| !keep.extensions.contains(k))
-                    .collect::<Vec<_>>(),
                 read.registered_secret_keys()
                     .filter(|k| !keep.secrets.contains(k))
                     .collect::<Vec<_>>(),
@@ -129,9 +115,6 @@ impl Store {
                     .collect::<Vec<_>>(),
             )
         };
-        for k in &stale_extensions {
-            self.remove_extension(k);
-        }
         for k in &stale_secrets {
             self.remove_secret(k);
         }
@@ -156,20 +139,12 @@ impl StoreRead<'_> {
         self.guard.providers.get(key).cloned()
     }
 
-    pub fn extension(&self, key: &ExtensionKey) -> Option<Arc<Extension>> {
-        self.guard.extensions.get(key).cloned()
-    }
-
     pub fn secret(&self, key: &SecretKey) -> Option<Secret> {
         self.guard.secrets.get(key).cloned()
     }
 
     pub fn registered_secret_keys(&self) -> impl Iterator<Item = SecretKey> + '_ {
         self.guard.secrets.keys().cloned()
-    }
-
-    pub fn registered_extension_keys(&self) -> impl Iterator<Item = ExtensionKey> + '_ {
-        self.guard.extensions.keys().cloned()
     }
 
     pub fn registered_inference_pool_keys(&self) -> impl Iterator<Item = InferencePoolKey> + '_ {
@@ -343,7 +318,6 @@ mod tests {
     use std::collections::BTreeMap;
 
     use gateway_config::backend::{ApiKeyAuth, ClientAuthMethod, OAuth2Auth};
-    use gateway_config::extension::{FailureMode, Limits};
     use gateway_config::secret::{SecretRef, SecretValue};
 
     #[test]
@@ -431,57 +405,6 @@ abIF6YlJNVR6UhS8sg==\n\
             BTreeMap::from([(key.to_string(), SecretValue::new(value))]),
         )
         .into()
-    }
-
-    fn extension_object(name: &str) -> Extension {
-        Extension {
-            namespace: String::new(),
-            name: name.into(),
-            class: "some_class".into(),
-            failure_mode: FailureMode::default(),
-            limits: Limits::default(),
-            config: gateway_config::extension::ConfigValue::Null,
-        }
-    }
-
-    #[test]
-    fn an_extension_is_readable_until_its_remove() {
-        let store = Store::new();
-        store.upsert_extension(extension_object("picker"));
-        let key = ExtensionKey::local("picker");
-        assert_eq!(
-            store.read().extension(&key).expect("present").class,
-            "some_class"
-        );
-
-        store.remove_extension(&key);
-        assert!(store.read().extension(&key).is_none());
-    }
-
-    #[test]
-    fn retain_keeps_listed_extension_drops_unlisted() {
-        let store = Store::new();
-        store.upsert_extension(extension_object("keep"));
-        store.upsert_extension(extension_object("drop"));
-
-        let keep = RegisteredKeys {
-            extensions: [ExtensionKey::local("keep")].into_iter().collect(),
-            ..Default::default()
-        };
-        store.retain(&keep);
-
-        assert!(
-            store
-                .read()
-                .extension(&ExtensionKey::local("keep"))
-                .is_some()
-        );
-        assert!(
-            store
-                .read()
-                .extension(&ExtensionKey::local("drop"))
-                .is_none()
-        );
     }
 
     #[test]

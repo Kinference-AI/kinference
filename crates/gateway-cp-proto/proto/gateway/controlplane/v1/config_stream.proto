@@ -97,7 +97,6 @@ message BlocksCleared {}
 message Upsert {
   oneof body {
     SecretUpsert    secret     = 14;
-    ExtensionUpsert extension  = 15;
     InferencePoolUpsert inference_pool = 16;
     WorkerSetUpsert     worker_set     = 17;
     WorkerUpsert        worker         = 18;
@@ -108,7 +107,6 @@ message Upsert {
 message Remove {
   oneof key {
     SecretKey   secret     = 14;
-    ExtensionKey extension  = 15;
     InferencePoolKey inference_pool = 16;
     WorkerSetKey     worker_set     = 17;
     WorkerKey        worker         = 18;
@@ -118,7 +116,6 @@ message Remove {
 // -------- Identity keys --------
 
 message SecretKey   { string namespace = 1; string name = 2; }
-message ExtensionKey { string namespace = 1; string name = 2; }
 message InferencePoolKey { string namespace = 1; string name = 2; }
 // namespace is unset for a worker set that the control plane's config
 // declares.
@@ -143,38 +140,6 @@ message SecretUpsert {
   string             name      = 2;
   SecretType         type      = 3;
   map<string, bytes> data      = 4;
-}
-
-// -------- Extension --------
-
-enum FailureMode {
-  FAILURE_MODE_UNSPECIFIED = 0;  // Closed (the default)
-  FAILURE_MODE_CLOSED      = 1;
-  FAILURE_MODE_OPEN        = 2;
-}
-
-enum RequestBodyLimit {
-  REQUEST_BODY_LIMIT_UNSPECIFIED = 0;  // no ceiling
-  REQUEST_BODY_LIMIT_NONE        = 1;
-  REQUEST_BODY_LIMIT_STREAM      = 2;
-  REQUEST_BODY_LIMIT_BUFFER      = 3;
-}
-
-message ExtensionLimits {
-  RequestBodyLimit request_body     = 1;
-  uint64           max_buffer_bytes = 2;  // 0 = no cap
-}
-
-message ExtensionUpsert {
-  string          namespace    = 1;
-  string          name         = 2;
-  string          class        = 3;
-  FailureMode     failure_mode = 4;
-  ExtensionLimits limits       = 5;
-  // The class's opaque config, as YAML. A string rather than a
-  // structured value: the gateway never reads a key inside it, and
-  // YAML keeps integers exact where a JSON-model Struct cannot.
-  string          config_yaml  = 6;
 }
 
 // -------- Provider dial --------

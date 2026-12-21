@@ -12,12 +12,11 @@ use std::collections::HashMap;
 use gateway_config::backend::{
     AlpnProtocol, ApiKeyAuth, BackendAuth, BackendTls, ClientAuthMethod, OAuth2Auth, TrustRoots,
 };
-use gateway_config::extension::{ConfigValue, Extension, FailureMode, Limits, RequestBodyLimit};
 use gateway_config::secret::{
     OpaqueSecret, Secret, SecretError, SecretRef, SecretValue, TLS_CERT_KEY, TLS_KEY_KEY, TlsSecret,
 };
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{ExtensionKey, ProviderDial, SecretKey};
+use gateway_state::{ProviderDial, SecretKey};
 use http::HeaderName;
 
 use crate::error::Error;
@@ -159,58 +158,10 @@ fn required_utf8<'a>(
     std::str::from_utf8(bytes).map_err(|_| SecretError::NotUtf8(key))
 }
 
-/// # Errors
-/// Returns [`Error::InvalidExtension`] if `config_yaml` is not valid
-/// YAML (parsed up front so a bad object is rejected here rather than
-/// at resolution time) or an enum value is unknown.
-pub fn extension(msg: pb::ExtensionUpsert) -> Result<Extension, Error> {
-    let failure_mode = match pb::FailureMode::try_from(msg.failure_mode) {
-        Ok(pb::FailureMode::Open) => FailureMode::Open,
-        // Closed, Unspecified (unset) both default to Closed.
-        Ok(_) => FailureMode::Closed,
-        Err(_) => {
-            return Err(Error::UnsupportedEnum {
-                kind: "FailureMode",
-                value: msg.failure_mode,
-            });
-        }
-    };
-    let limits = msg.limits.map_or_else(Limits::default, |l| Limits {
-        request_body: match pb::RequestBodyLimit::try_from(l.request_body) {
-            Ok(pb::RequestBodyLimit::None) => Some(RequestBodyLimit::None),
-            Ok(pb::RequestBodyLimit::Stream) => Some(RequestBodyLimit::Stream),
-            Ok(pb::RequestBodyLimit::Buffer) => Some(RequestBodyLimit::Buffer),
-            // Unspecified or unknown: no ceiling.
-            _ => None,
-        },
-        max_buffer_bytes: (l.max_buffer_bytes != 0).then_some(l.max_buffer_bytes),
-    });
-    let config = if msg.config_yaml.is_empty() {
-        ConfigValue::Null
-    } else {
-        serde_yaml::from_str(&msg.config_yaml).map_err(|source| Error::InvalidExtension {
-            name: ExtensionKey::new(msg.namespace.clone(), msg.name.clone()).to_string(),
-            source,
-        })?
-    };
-    Ok(Extension {
-        namespace: msg.namespace,
-        name: msg.name,
-        class: msg.class,
-        failure_mode,
-        limits,
-        config,
-    })
-}
-
 // ==================== Remove keys ====================
 
 pub fn secret_key(msg: pb::SecretKey) -> SecretKey {
     SecretKey::new(msg.namespace, msg.name)
-}
-
-pub fn extension_key(msg: pb::ExtensionKey) -> ExtensionKey {
-    ExtensionKey::new(msg.namespace, msg.name)
 }
 
 // ==================== Pieces ====================

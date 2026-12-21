@@ -1181,8 +1181,6 @@ dependencies = [
  "http",
  "rustls-pemfile",
  "rustls-pki-types",
- "serde",
- "serde_yaml",
  "thiserror",
 ]
 
@@ -1199,7 +1197,6 @@ dependencies = [
  "kinference-policy",
  "rand 0.10.4",
  "serde_json",
- "serde_yaml",
  "thiserror",
  "tokio",
  "tokio-stream",

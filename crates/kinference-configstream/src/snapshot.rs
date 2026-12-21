@@ -1,21 +1,20 @@
 //! The resources that every gatewayd of the release receives, grouped by
 //! kind, and the difference between two snapshots.
 //!
-//! `diff` orders its passes secret, extension, worker set, worker,
-//! inference pool. The order is a convention: the data plane's store
+//! `diff` orders its passes secret, worker set, worker, inference
+//! pool. The order is a convention: the data plane's store
 //! accepts the kinds in any order.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{ExtensionKey, InferencePoolKey, SecretKey};
+use gateway_state::{InferencePoolKey, SecretKey};
 use kinference_policy::PoolKey;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Snapshot {
     pub secrets: HashMap<SecretKey, pb::SecretUpsert>,
-    pub extensions: HashMap<ExtensionKey, pb::ExtensionUpsert>,
     pub inference_pools: HashMap<InferencePoolKey, pb::InferencePoolUpsert>,
     pub worker_sets: HashMap<PoolKey, pb::WorkerSetUpsert>,
     pub workers: HashMap<u64, pb::WorkerUpsert>,
@@ -60,7 +59,6 @@ fn diff_into(
     use pb::upsert::Body;
 
     diff_secrets(prev, next, upserts, removes);
-    diff_extensions(prev, next, upserts, removes);
 
     let (ups, rms) = diff_map(&prev.worker_sets, &next.worker_sets);
     upserts.extend(ups.map(|s| upsert(Body::WorkerSet(s.clone()))));
@@ -124,34 +122,6 @@ fn diff_secrets(
             }),
             (Some(_), None) => removes.push(pb::Remove {
                 key: Some(pb::remove::Key::Secret(pb::SecretKey {
-                    namespace: k.namespace.clone(),
-                    name: k.name.clone(),
-                })),
-            }),
-            (None, None) => unreachable!(),
-        }
-    }
-}
-
-fn diff_extensions(
-    prev: &Snapshot,
-    next: &Snapshot,
-    upserts: &mut Vec<pb::Upsert>,
-    removes: &mut Vec<pb::Remove>,
-) {
-    let keys: HashSet<&ExtensionKey> = prev
-        .extensions
-        .keys()
-        .chain(next.extensions.keys())
-        .collect();
-    for k in keys {
-        match (prev.extensions.get(k), next.extensions.get(k)) {
-            (Some(p), Some(n)) if p == n => {}
-            (_, Some(n)) => upserts.push(pb::Upsert {
-                body: Some(pb::upsert::Body::Extension(n.clone())),
-            }),
-            (Some(_), None) => removes.push(pb::Remove {
-                key: Some(pb::remove::Key::Extension(pb::ExtensionKey {
                     namespace: k.namespace.clone(),
                     name: k.name.clone(),
                 })),
