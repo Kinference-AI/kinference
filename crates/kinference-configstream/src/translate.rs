@@ -344,8 +344,8 @@ mod tests {
     };
     use kinference_policy::crd::InferenceProvider;
 
-    /// `translate` without Secrets.
-    fn translate_without_secrets(policy: &PolicyIndex, fleet: &Fleet) -> Snapshot {
+    /// The snapshot of `policy` and `fleet` over an empty index.
+    fn snapshot_of(policy: &PolicyIndex, fleet: &Fleet) -> Snapshot {
         translate(policy, fleet, &SecretIndex::listed_empty())
     }
 
@@ -400,7 +400,7 @@ mod tests {
             (a, "a", vec![worker(1, "pod-a", "10.0.0.1:8000")]),
             (b, "b", vec![worker(2, "pod-b", "10.0.0.2:8000")]),
         ]);
-        let snapshot = translate_without_secrets(&policy, &fleet);
+        let snapshot = snapshot_of(&policy, &fleet);
 
         let key = PoolKey::namespaced("prod", "a");
         assert_eq!(snapshot.worker_sets.keys().collect::<Vec<_>>(), [&key]);
@@ -435,7 +435,7 @@ mod tests {
             &[pool("prod", "chat", &["a"])],
             &[worker_set("prod", "a", PoolId::from_raw(1))],
         );
-        let snapshot = translate_without_secrets(&policy, &Fleet::default());
+        let snapshot = snapshot_of(&policy, &Fleet::default());
 
         let pool = &snapshot.inference_pools[&InferencePoolKey::new("prod", "chat")];
         assert!(pool.destinations.is_empty());
@@ -452,7 +452,7 @@ mod tests {
                 &[worker_set("other", "a", PoolId::from_raw(1))],
             ),
         ] {
-            let snapshot = translate_without_secrets(&policy, &Fleet::default());
+            let snapshot = snapshot_of(&policy, &Fleet::default());
             assert_eq!(snapshot, Snapshot::default());
         }
     }
@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn a_pool_without_a_destination_travels() {
         let policy = index(&[pool("prod", "chat", &["gone"])], &[]);
-        let snapshot = translate_without_secrets(&policy, &Fleet::default());
+        let snapshot = snapshot_of(&policy, &Fleet::default());
 
         let pool = &snapshot.inference_pools[&InferencePoolKey::new("prod", "chat")];
         assert!(pool.destinations.is_empty());
@@ -649,7 +649,7 @@ mod tests {
             &[],
             &[keyed_provider("openai", "openai-key", "token")],
         );
-        let snapshot = translate_without_secrets(&policy, &Fleet::default());
+        let snapshot = snapshot_of(&policy, &Fleet::default());
         assert_eq!(provider_names(&snapshot), ["openai"]);
     }
 
