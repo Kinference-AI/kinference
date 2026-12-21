@@ -208,7 +208,7 @@ pub(crate) async fn handle_connection<I>(
 ) where
     I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    tracing::debug!(bind = %ctx.bind_key, %peer, "connection accepted");
+    tracing::debug!(%peer, "connection accepted");
 
     let io = TokioIo::new(stream);
     let svc = service_fn(move |req: Request<Incoming>| {
@@ -223,8 +223,8 @@ pub(crate) async fn handle_connection<I>(
     let conn = builder.serve_connection_with_upgrades(io, svc);
     let mut conn = std::pin::pin!(conn);
 
-    // Serve until the client closes — or the drain fires (process
-    // shutdown merged with this bind's teardown), in which case tell
+    // Serve until the client closes, or until the drain fires, in
+    // which case tell
     // the peer to go away (`Connection: close` on HTTP/1, GOAWAY on
     // HTTP/2), keep driving in-flight work to completion, and only
     // then release the drain barrier (the handle held below).

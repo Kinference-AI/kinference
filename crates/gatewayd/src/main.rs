@@ -23,13 +23,17 @@ struct Args {
     #[arg(long)]
     client_id: String,
 
+    /// Address that gatewayd serves requests on.
+    #[arg(long, default_value = "0.0.0.0:8080")]
+    listen_addr: SocketAddr,
+
     /// Admin HTTP listen address (readiness endpoint). No admin
     /// server when unset.
     #[arg(long)]
     admin_addr: Option<SocketAddr>,
 
-    /// Seconds in-flight connections get to finish after shutdown or
-    /// a bind teardown starts. Sized under the default Kubernetes
+    /// Seconds in-flight connections get to finish after shutdown
+    /// starts. Sized under the default Kubernetes
     /// termination grace period (30s) so draining beats the SIGKILL.
     #[arg(long, default_value_t = 25)]
     drain_grace: u64,
@@ -158,6 +162,13 @@ async fn main() -> anyhow::Result<()> {
     let (shutting_down_tx, shutting_down_rx) = watch::channel(false);
     let driver = spawn_drain_driver(drain_signal, admin_signal, shutting_down_tx, grace)?;
 
+    // Before the stream connects, so that a taken port ends the
+    // process at startup.
+    let listener = tokio::net::TcpListener::bind(args.listen_addr)
+        .await
+        .with_context(|| format!("binding --listen-addr {}", args.listen_addr))?;
+    tracing::info!(addr = %args.listen_addr, "listening");
+
     let admin_handle = if let Some(addr) = args.admin_addr {
         let listener = tokio::net::TcpListener::bind(addr).await?;
         tracing::info!(%addr, "admin server listening");
@@ -204,16 +215,11 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    gateway.run(drain_watch).await?;
+    gateway.run(listener, drain_watch).await;
 
-    // The run loop exited: on a signal the driver is already waiting
-    // out in-flight work under the grace deadline; without one (event
-    // channel closed) there is nothing to drain against.
-    if *shutting_down_rx.borrow() {
-        let _ = driver.await;
-    } else {
-        driver.abort();
-    }
+    // A signal ended the accept loop, and the driver waits out the
+    // in-flight work under the grace deadline.
+    let _ = driver.await;
 
     let _ = cp_handle.await;
     if let Some(handle) = admin_handle {

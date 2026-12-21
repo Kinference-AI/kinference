@@ -6,14 +6,10 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
-use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use gateway_config::bind::{Bind, BindProtocol};
-use gateway_config::listener::{HttpListener, Listener};
-use gateway_config::route::{HttpMatch, HttpRoute, InferencePoolRef, PathMatch};
 use gateway_runtime::{Gateway, Metrics, PickRuntime, PickSettings, TenantLabels, drain};
 use gateway_state::{Destination, InferencePool, InferencePoolKey, ProviderDial, Store};
 use http::Request;
@@ -25,7 +21,7 @@ use hyper_util::rt::TokioExecutor;
 use kinference_policy::compile::CompiledPolicy;
 use kinference_policy::crd::{ApiFormat, InferencePolicySpec, ProviderModel};
 use kinference_policy::resolve::ResolvedProvider;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 pub const NS: &str = "infra";
@@ -115,49 +111,9 @@ pub fn client() -> TestClient {
     Client::builder(TokioExecutor::new()).build_http()
 }
 
-/// A cleartext bind on `port`.
-pub fn bind(name: &str, port: u16) -> Bind {
-    Bind {
-        name: name.into(),
-        address: IpAddr::V4(Ipv4Addr::LOCALHOST),
-        port,
-        bind_protocol: BindProtocol::Http,
-        listeners: vec![Listener::Http(HttpListener {
-            name: "l".into(),
-            hostname: None,
-            routes: vec![HttpRoute {
-                name: "r".into(),
-                matches: vec![HttpMatch {
-                    host: None,
-                    path: PathMatch::Exact { value: CHAT.into() },
-                    method: None,
-                    headers: vec![],
-                    query_params: vec![],
-                }],
-                backend_refs: vec![],
-                filters: vec![],
-                inference_pool: Some(InferencePoolRef {
-                    namespace: NS.into(),
-                    name: POOL.into(),
-                }),
-            }],
-        })],
-    }
-}
-
 pub async fn free_port() -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     l.local_addr().unwrap().port()
-}
-
-pub async fn wait_for_listening(port: u16) {
-    for _ in 0..100 {
-        if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the gateway never listened on {port}");
 }
 
 /// A gateway that listens on `port` until `stop` drains.
@@ -174,8 +130,8 @@ pub async fn serve(
     registry: prometheus::Registry,
     settings: PickSettings,
 ) -> Serving {
-    let port = free_port().await;
-    store.upsert_bind(bind("b", port)).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
 
     let picks = PickRuntime {
         registry,
@@ -184,8 +140,7 @@ pub async fn serve(
     };
     let gateway = Gateway::new(store.clone(), metrics, picks).expect("the router starts");
     let (stop, watch) = drain::channel();
-    let task = tokio::spawn(async move { gateway.run(watch).await.unwrap() });
-    wait_for_listening(port).await;
+    let task = tokio::spawn(gateway.run(listener, watch));
     Serving { port, stop, task }
 }
 

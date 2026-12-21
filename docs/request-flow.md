@@ -48,10 +48,11 @@ expire.
 
 ## One pick
 
-gatewayd picks in its own process. Kinference sends each route with a
-reference to an inference pool, and `gateway-runtime` adds the pick as
-the last instance of such a route. The pick reads the fleet state and the
-policy that the config stream delivers to gatewayd's store. The code of
+gatewayd picks in its own process. gatewayd listens on `--listen-addr`
+from startup, and `gateway-runtime` runs the pick for each request to
+`/v1/chat/completions`, `/v1/messages` and `/v1/messages/count_tokens`.
+A request to any other path gets a 404. The pick reads the fleet state
+and the policy that the config stream delivers to gatewayd's store. The code of
 the pick is in `kinference-router`, and gatewayd calls it through
 `proxy::pick` in `gateway-runtime`.
 
@@ -82,8 +83,8 @@ sequenceDiagram
 
 ### Buffer
 
-gatewayd answers 500 when its store holds no pool under the route's
-reference. Otherwise gatewayd buffers the request body. A body over
+gatewayd answers 503 while its store holds no pool. Otherwise gatewayd
+buffers the request body. A body over
 `--body-max-request-kb` gets a 413. When the buffered bodies of all
 requests together pass `--body-max-total-kb`, the request gets a 503.
 

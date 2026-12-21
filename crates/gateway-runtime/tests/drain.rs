@@ -1,5 +1,5 @@
 //! Graceful drain integration tests. A slow upstream keeps requests
-//! in flight while shutdown (or a bind teardown) starts; the gateway
+//! in flight while shutdown starts; the gateway
 //! must finish that work — `Connection: close` on HTTP/1, GOAWAY on
 //! HTTP/2 — instead of cutting it, and must stop accepting afterward.
 
@@ -9,9 +9,9 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use bytes::Bytes;
-use gateway_state::{BindKey, Store};
+use gateway_state::Store;
 use http::{Request, StatusCode};
-use http_body_util::{BodyExt, Full};
+use http_body_util::Full;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -61,20 +61,6 @@ async fn gateway(upstream: u16) -> TestGateway {
         support::dial("localhost", upstream),
     )]));
     TestGateway::start(store).await
-}
-
-/// One chat completion for the provider `slow` through `port`.
-async fn chat(port: u16) -> Result<StatusCode, String> {
-    let req = Request::post(format!("http://127.0.0.1:{port}{CHAT}"))
-        .body(Full::new(support::chat_body("slow")))
-        .unwrap();
-    let resp = support::client()
-        .request(req)
-        .await
-        .map_err(|e| e.to_string())?;
-    let status = resp.status();
-    let _ = resp.into_body().collect().await;
-    Ok(status)
 }
 
 #[tokio::test]
@@ -174,35 +160,4 @@ async fn h2_drain_sends_goaway_after_in_flight_stream() {
 
     gw.task.await.unwrap();
     drained.await.unwrap().expect("drain should complete");
-}
-
-#[tokio::test]
-async fn bind_removal_drains_its_connections_only() {
-    let upstream = spawn_slow_echo().await;
-    let gw = gateway(upstream).await;
-    let port_a = support::free_port().await;
-    gw.store.upsert_bind(support::bind("a", port_a)).unwrap();
-    support::wait_for_listening(port_a).await;
-
-    let in_flight = tokio::spawn(chat(port_a));
-
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    gw.store.remove_bind(&BindKey::new("a"));
-
-    // The in-flight request on the removed bind still completes...
-    let status = in_flight
-        .await
-        .unwrap()
-        .expect("in-flight request must complete");
-    assert_eq!(status, StatusCode::OK);
-
-    // ...new connections to it are refused once the accept task stops...
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(TcpStream::connect(("127.0.0.1", port_a)).await.is_err());
-
-    // ...and the untouched bind keeps serving.
-    let status = chat(gw.port).await.expect("bind b still serves");
-    assert_eq!(status, StatusCode::OK);
-
-    gw.shutdown().await;
 }

@@ -235,8 +235,11 @@ worker load into the fleet's store of load samples. `gateway-cp-client`
 stamps each sample with its arrival time minus the age that the stream
 names.
 
+`gatewayd` binds `--listen-addr` at startup, before the config stream
+connects, and `gateway-runtime` accepts on that one listener until the
+drain fires. A bind that fails ends the process.
 `gateway-runtime` starts the router of `kinference-router` in gatewayd's
-process at startup, before the config stream connects. The router gets
+process at startup, also before the config stream connects. The router gets
 the pick settings from gatewayd's flags, and the store's fleet handles
 and policy store. `gateway-runtime` holds the router, and with it
 the pending observations, the health of each provider and the tokenizers.
@@ -298,7 +301,8 @@ The server crate's `config` module loads one `Config` at startup and
 validates it. Each subsystem declares its settings as a struct next to the
 code that reads them; `config` assembles and checks them. Nothing reads an
 environment variable after startup. gatewayd has no config file. It takes
-the settings of the pick from its flags, which the chart passes.
+its listen address and the settings of the pick from its flags, which the
+chart passes.
 
 ### Errors
 

@@ -1,6 +1,6 @@
-//! The gateway's data-plane runtime. Subscribes to `BindEvent`s from a
-//! `gateway_state::Store`, manages one accept task per active bind, and
-//! dispatches accepted connections to the appropriate protocol handler.
+//! The gateway's data-plane runtime. It accepts connections on the
+//! caller's listener, picks a destination for each request from the
+//! state of a `gateway_state::Store`, and forwards the request.
 
 mod accept;
 mod error;
