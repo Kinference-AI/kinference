@@ -358,7 +358,7 @@ pub struct PolicyHandles {
     pub provider_health: Arc<ProviderHealthStore>,
 }
 
-/// The router's settings, which the caller builds from the pick settings.
+/// The router's settings, which the caller builds from gatewayd's flags.
 pub struct RouterConfig {
     pub tokenize: TokenizeConfig,
     pub metrics: MetricsConfig,

@@ -15,5 +15,5 @@ pub use gateway::Gateway;
 pub use gateway_drain as drain;
 pub use gateway_extension as extension;
 pub use metrics::Metrics;
-pub use pick::PickRuntime;
+pub use pick::{PickRuntime, PickSettings, TenantLabels};
 pub use proxy::http::HttpClient;

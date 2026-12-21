@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use gateway_config::extension::FailureMode;
-use gateway_state::{ActiveHttpRoute, ActiveInferencePoolRef, PickSettings};
+use gateway_state::{ActiveHttpRoute, ActiveInferencePoolRef};
 use http::uri::PathAndQuery;
 use http::{HeaderMap, StatusCode, Uri};
 use kinference_policy::{ApiCall, PoolRef};
@@ -35,12 +35,8 @@ use crate::pick::Picks;
 pub(super) enum Unavailable {
     /// The store holds no pool under the key that the route names.
     PoolUnresolved,
-    /// The pick settings have not arrived, or the router did not start.
+    /// The gateway runs without picks.
     RouterNotStarted,
-}
-
-fn settings(ctx: &ProxyCtx) -> Option<Arc<PickSettings>> {
-    ctx.store.fleet().pick_settings.borrow().clone()
 }
 
 /// The selecting instance of one request on a route that references `pool`.
@@ -49,7 +45,6 @@ pub(super) fn instance(
     pool: &ActiveInferencePoolRef,
 ) -> Result<Instance, Unavailable> {
     let resolved = pool.pool.as_ref().ok_or(Unavailable::PoolUnresolved)?;
-    let settings = settings(ctx).ok_or(Unavailable::RouterNotStarted)?;
     let router = ctx.picks.router().ok_or(Unavailable::RouterNotStarted)?;
     Ok(Instance {
         decl: Declarations {
@@ -65,13 +60,11 @@ pub(super) fn instance(
                 name: pool.key.name.clone(),
                 resource_version: resolved.resource_version.clone(),
             },
-            tenant_header: settings.tenant_header.clone(),
             hold: Hold {
                 picks: Arc::clone(&ctx.picks),
                 bytes: 0,
-                max_total: settings.body_max_total_bytes,
+                max_total: ctx.picks.body_max_total_bytes,
             },
-            tenant: String::new(),
             client_request_id: None,
             api_call: ApiCall::ChatCompletions,
             response_id: 0,
@@ -87,10 +80,11 @@ pub(super) fn instance(
 }
 
 /// The largest request body that `route` buffers, when the route has a
-/// pool reference and the pick settings have arrived.
+/// pool reference and the gateway runs with picks.
 pub(super) fn body_cap(ctx: &ProxyCtx, route: &ActiveHttpRoute) -> Option<u64> {
     route.inference_pool.as_ref()?;
-    Some(settings(ctx)?.body_max_request_bytes)
+    ctx.picks.router()?;
+    Some(ctx.picks.body_max_request_bytes)
 }
 
 /// One request's share of the bytes that [`Picks`] counts.
@@ -122,9 +116,7 @@ impl Drop for Hold {
 struct PoolSelector {
     router: Arc<KinferenceService>,
     pool: PoolRef,
-    tenant_header: Option<String>,
     hold: Hold,
-    tenant: String,
     client_request_id: Option<String>,
     api_call: ApiCall,
     /// 0 until a pick chose a destination, and again once the pick ended.
@@ -171,12 +163,6 @@ impl Extension for PoolSelector {
         _cx: &mut Cx,
     ) -> Result<Action, Error> {
         let header = |name: &str| head.headers.get(name).and_then(|v| v.to_str().ok());
-        self.tenant = self
-            .tenant_header
-            .as_deref()
-            .and_then(header)
-            .unwrap_or_default()
-            .to_owned();
         self.client_request_id = header("x-request-id").map(str::to_owned);
         self.api_call = api_call_of(head.uri.path());
         Ok(Action::Continue)
@@ -214,7 +200,8 @@ impl Extension for PoolSelector {
                 qos: Qos::Interactive,
                 api_call: self.api_call,
                 pool: Some(&self.pool),
-                tenant: &self.tenant,
+                // gatewayd has no setting that names a tenant header.
+                tenant: "",
             })
             .await;
 

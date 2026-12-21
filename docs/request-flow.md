@@ -38,7 +38,7 @@ each module owns; this page says only when each module runs.
 11. Log that kinference is ready and wait until SIGTERM or SIGINT arrives.
 
 Kinference starts no router. gatewayd calls `KinferenceService::start` in
-its own process, when the first pick settings arrive.
+its own process at startup, with the pick settings from its flags.
 
 Shutdown runs in reverse. The server cancels the token that it gave every
 task, and waits for the tasks of the config stream. Then
@@ -83,10 +83,9 @@ sequenceDiagram
 ### Buffer
 
 gatewayd answers 500 when its store holds no pool under the route's
-reference, and 503 until the first pick settings have arrived and the
-router has started. Otherwise gatewayd buffers the request body. A body
-over `body_max_request_bytes` gets a 413. When the buffered bodies of all
-requests together pass `body_max_total_bytes`, the request gets a 503.
+reference. Otherwise gatewayd buffers the request body. A body over
+`--body-max-request-kb` gets a 413. When the buffered bodies of all
+requests together pass `--body-max-total-kb`, the request gets a 503.
 
 ### Pick
 
@@ -234,7 +233,7 @@ against the provider.
 
 The observation sweep expires pending observations past their TTL and
 releases their in-flight state. `KinferenceService::start` runs the sweep
-on a fixed interval, in gatewayd from the first pick settings on.
+on a fixed interval, in gatewayd from its startup on.
 
 ## The loops underneath
 

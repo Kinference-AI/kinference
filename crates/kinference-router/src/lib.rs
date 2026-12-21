@@ -1,6 +1,6 @@
 //! The router: the request path from a request body to a chosen endpoint.
 //!
-//! [`service::KinferenceService`] is built once from the pick settings and
+//! [`service::KinferenceService`] is built once from gatewayd's flags and
 //! the fleet's handles. `service::calls` holds the calls of one request. A
 //! pick is five typed steps in `service::lifecycle`, and only its commit
 //! writes state. The picker is pure.

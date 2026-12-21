@@ -19,11 +19,8 @@ use gateway_config::filter::HttpFilter;
 use gateway_config::listener::{HttpListener, Listener};
 use gateway_config::route::{HttpMatch, HttpRoute, InferencePoolRef, PathMatch};
 use gateway_runtime::extension::{Declarations, Extension, ExtensionBuilder, Registry};
-use gateway_runtime::{Gateway, PickRuntime, drain};
-use gateway_state::{
-    Destination, InferencePool, InferencePoolKey, PickSettings, Store, TenantLabels, Worker,
-    WorkerSet,
-};
+use gateway_runtime::{Gateway, PickRuntime, PickSettings, TenantLabels, drain};
+use gateway_state::{Destination, InferencePool, InferencePoolKey, Store, Worker, WorkerSet};
 use http::{Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
@@ -128,9 +125,8 @@ fn settings() -> PickSettings {
         render_pool_max_idle_per_host: None,
         body_max_request_bytes: 1024,
         body_max_total_bytes: 1 << 20,
-        tenant_header: None,
         tenant_labels: TenantLabels::None,
-        observation_ttl_secs: 600,
+        observation_ttl: Duration::from_secs(600),
     }
 }
 
@@ -295,16 +291,15 @@ struct Harness {
 impl Harness {
     /// A gateway with the fleet state in its store and a started router.
     async fn start(worker: Upstream, settings: PickSettings) -> Self {
-        let h = Self::without_settings(worker, |_| {}, Registry::new()).await;
-        h.store.set_pick_settings(Some(settings));
-        h.wait_for("kinference_picks_total").await;
-        h
+        Self::build(worker, |_| {}, Registry::new(), Some(settings)).await
     }
 
-    async fn without_settings(
+    /// `None` builds a gateway without picks.
+    async fn build(
         worker_mode: Upstream,
         edit: impl FnOnce(&mut GatewayConfig),
         classes: Registry,
+        settings: Option<PickSettings>,
     ) -> Self {
         let (worker_port, worker_seen) = spawn_upstream(worker_mode).await;
         let (provider_port, provider_seen) = spawn_upstream(Upstream::Answer).await;
@@ -320,12 +315,16 @@ impl Harness {
 
         let registry = prometheus::Registry::new();
         let (stop, watch) = drain::channel();
-        let gw = Gateway::new(store.clone())
-            .with_classes(classes)
-            .with_picks(PickRuntime {
-                registry: registry.clone(),
-                hub_token: None,
-            });
+        let mut gw = Gateway::new(store.clone()).with_classes(classes);
+        if let Some(settings) = settings {
+            gw = gw
+                .with_picks(PickRuntime {
+                    registry: registry.clone(),
+                    hub_token: None,
+                    settings,
+                })
+                .expect("the router starts");
+        }
         tokio::spawn(async move { gw.run(watch).await.unwrap() });
         for _ in 0..80 {
             if TcpStream::connect(("127.0.0.1", bind_port)).await.is_ok() {
@@ -448,11 +447,11 @@ async fn a_model_without_a_ready_worker_gets_a_503() {
     assert!(String::from_utf8_lossy(&body).contains("nobody-serves-this"));
 }
 
-/// Before the pick settings arrive, a route with a pool reference
-/// answers 503 and does not fall back to its backends.
+/// On a gateway without picks, a route with a pool reference answers 503
+/// and does not fall back to its backends.
 #[tokio::test]
-async fn a_pool_route_gets_a_503_before_the_pick_settings() {
-    let h = Harness::without_settings(Upstream::Answer, |_| {}, Registry::new()).await;
+async fn a_pool_route_gets_a_503_without_picks() {
+    let h = Harness::build(Upstream::Answer, |_| {}, Registry::new(), None).await;
 
     let (status, _) = h.post(chat(ALIAS)).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
@@ -513,9 +512,7 @@ async fn a_pool_route_with_a_selecting_extension_gets_a_500() {
             namespace: String::new(),
         });
     };
-    let h = Harness::without_settings(Upstream::Answer, with_selector, classes).await;
-    h.store.set_pick_settings(Some(settings()));
-    h.wait_for("kinference_picks_total").await;
+    let h = Harness::build(Upstream::Answer, with_selector, classes, Some(settings())).await;
 
     let (status, _) = h.post(chat(ALIAS)).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
