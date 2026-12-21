@@ -63,6 +63,41 @@ mod tests {
         assert!(update.sync_complete);
     }
 
+    /// The field number of a message's first tag.
+    fn first_field(msg: &impl prost::Message) -> u8 {
+        msg.encode_to_vec()[0] >> 3
+    }
+
+    /// Each kind of `Upsert` and `Remove` has its number on the wire.
+    #[test]
+    fn upsert_and_remove_kinds_have_their_field_numbers() {
+        use v1::remove::Key;
+        use v1::upsert::Body;
+
+        let upserts = [
+            (Body::Secret(v1::SecretUpsert::default()), 1),
+            (Body::InferencePool(v1::InferencePoolUpsert::default()), 2),
+            (Body::WorkerSet(v1::WorkerSetUpsert::default()), 3),
+            (Body::Worker(v1::WorkerUpsert::default()), 4),
+            (Body::WorkerLoad(v1::WorkerLoadUpsert::default()), 5),
+        ];
+        for (body, number) in upserts {
+            let upsert = v1::Upsert { body: Some(body) };
+            assert_eq!(first_field(&upsert), number, "{upsert:?}");
+        }
+
+        let removes = [
+            (Key::Secret(v1::SecretKey::default()), 1),
+            (Key::InferencePool(v1::InferencePoolKey::default()), 2),
+            (Key::WorkerSet(v1::WorkerSetKey::default()), 3),
+            (Key::Worker(v1::WorkerKey::default()), 4),
+        ];
+        for (key, number) in removes {
+            let remove = v1::Remove { key: Some(key) };
+            assert_eq!(first_field(&remove), number, "{remove:?}");
+        }
+    }
+
     #[test]
     fn fleet_kinds_construct() {
         let set = v1::WorkerSetKey {

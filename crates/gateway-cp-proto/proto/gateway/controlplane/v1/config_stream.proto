@@ -96,20 +96,20 @@ message BlocksCleared {}
 
 message Upsert {
   oneof body {
-    SecretUpsert    secret     = 14;
-    InferencePoolUpsert inference_pool = 16;
-    WorkerSetUpsert     worker_set     = 17;
-    WorkerUpsert        worker         = 18;
-    WorkerLoadUpsert    worker_load    = 20;
+    SecretUpsert        secret         = 1;
+    InferencePoolUpsert inference_pool = 2;
+    WorkerSetUpsert     worker_set     = 3;
+    WorkerUpsert        worker         = 4;
+    WorkerLoadUpsert    worker_load    = 5;
   }
 }
 
 message Remove {
   oneof key {
-    SecretKey   secret     = 14;
-    InferencePoolKey inference_pool = 16;
-    WorkerSetKey     worker_set     = 17;
-    WorkerKey        worker         = 18;
+    SecretKey        secret         = 1;
+    InferencePoolKey inference_pool = 2;
+    WorkerSetKey     worker_set     = 3;
+    WorkerKey        worker         = 4;
   }
 }
 
