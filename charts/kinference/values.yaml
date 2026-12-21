@@ -72,6 +72,18 @@ dataPlane:
   logLevel: info
   # text or json.
   logFormat: text
+  # Caps on the request bodies that gatewayd buffers for the pick, in KB
+  # of 1024 bytes. Keep the total under gatewayd's memory limit.
+  bodyMaxRequestKb: 8192          # 8 MiB per request
+  bodyMaxTotalKb: 262144          # 256 MiB per gatewayd
+  # all is unbounded (about 91 series per model, qos and tenant). Bound
+  # it with a list such as [acme, globex]; others go under
+  # tenant="default". none drops the label.
+  tenantLabels: all
+  # Load a new model's tokenizer in the background.
+  tokenizerWarmup: true
+  # Idle connections per render host. gatewayd keeps 16 when unset.
+  # renderPoolMaxIdlePerHost: 16
   service:
     type: ClusterIP
   resources:
@@ -85,29 +97,13 @@ dataPlane:
 # The kinference config (src/config.rs), rendered to JSON. The chart sets
 # admin_listen, gateway.enabled, gateway.listen and data_plane.
 # When absent it sets policy.namespace and kubernetes.namespace to the
-# release namespace ("" means all) and tokenize.local.mount_dir when
-# `tokenizers` mounts something.
+# release namespace ("" means all).
 config:
   metrics_poll_ms: 1000
   models_refresh_secs: 30
-  # Raise above the worst-case non-streaming response time.
+  # Raise above the worst-case non-streaming response time. gatewayd
+  # gets the same value.
   # observation_ttl_secs: 600
-
-  # Caps on the request bodies that gatewayd buffers for the pick. Keep
-  # the total under gatewayd's memory limit.
-  # body_max_total_kb: 262144         # 256 MiB per gatewayd (KB = 1024 bytes)
-  # body_max_request_kb: 8192         # 8 MiB per request
-
-  # tenant_labels: all is unbounded (about 91 series per model, qos and
-  # tenant). Bound it with a list such as [acme, globex]; others go under
-  # tenant="default". "none" or omitting the section drops the label.
-  metrics:
-    tenant_labels: all
-
-  # The tokenization mode is per profile (profiles.<name>.tokenize).
-  tokenize:
-    local:
-      warmup: true
 
   # Named bundles of routing tuning that worker sets reference by name.
   profiles:

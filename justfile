@@ -34,9 +34,30 @@ lint-chart:
     for set in gatewayd.enabled=true config.gateway.enabled=true \
         'config.gateway.gateways[0].name=x' config.data_plane.inbound_port=8080 \
         config.policy.enabled=false config.kubernetes.enabled=false \
-        dataPlane.inboundPort=80 dataPlane.inboundPort=9002; do \
+        dataPlane.inboundPort=80 dataPlane.inboundPort=9002 \
+        config.body_max_request_kb=64 config.body_max_total_kb=1024 \
+        config.metrics.tenant_labels=all config.tokenize.local.warmup=false \
+        'dataPlane.tenantLabels={acme,all}' 'dataPlane.tenantLabels={a\,b}' \
+        dataPlane.tenantLabels=some; do \
         if helm template charts/kinference --set "$set" > /dev/null 2>&1; then \
             echo "the render accepted $set" >&2; exit 1; \
+        fi; \
+    done
+    # gatewayd gets each pick setting as a flag.
+    args=$(helm template charts/kinference \
+        --set 'dataPlane.tenantLabels={acme,globex}' \
+        --set dataPlane.tokenizerWarmup=false \
+        --set dataPlane.bodyMaxRequestKb=64 \
+        --set dataPlane.bodyMaxTotalKb=1048576 \
+        --set dataPlane.renderPoolMaxIdlePerHost=0 \
+        --set config.observation_ttl_secs=900 \
+        --set tokenizers.configMap=tokenizers); \
+    for flag in --body-max-request-kb=64 --body-max-total-kb=1048576 \
+        --tokenizer-warmup=false --tenant-labels=acme,globex \
+        --observation-ttl-secs=900 --render-pool-max-idle-per-host=0 \
+        --tokenizer-mount-dir=/etc/tokenizers; do \
+        if ! grep -qxF -- "            - $flag" <<< "$args"; then \
+            echo "the render lacks $flag" >&2; exit 1; \
         fi; \
     done
 
