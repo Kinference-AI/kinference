@@ -74,6 +74,17 @@ what it is and where its design decisions are written down.
   policy controllers that stream endpoints and policy to the Linkerd
   proxy, in `controller/api/destination/` and `policy-controller/`.
   Bears on the config stream.
+- Istio ztunnel, `istio/ztunnel`. The node proxy of Istio's ambient
+  mode, with fixed listen ports and a stream of workloads and
+  authorizations. `ARCHITECTURE.md` and `src/xds/` describe the
+  stream. Bears on what the config stream sends.
+- Consul, `hashicorp/consul`. A service mesh control plane that
+  refuses a proxy whose version is too old, in
+  `envoyextensions/xdscommon/`. Bears on version skew on the config
+  stream.
+- Protocol Buffers, `protobuf.dev/best-practices/dos-donts/`. The rules
+  for a deleted field and for an unknown member of a oneof. Bears on
+  changes to `config_stream.proto`.
 - Kubernetes API, `kubernetes.io/docs/reference/using-api/api-concepts/`.
   The list and watch protocol, with resource versions, bookmarks and
   lists in chunks. Bears on how a stream sends a large initial state
