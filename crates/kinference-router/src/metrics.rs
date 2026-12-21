@@ -1,5 +1,5 @@
 //! The router's own Prometheus families: the request path, labeled by
-//! `model` and `qos`, plus a `tenant` resolved per `metrics.tenant_labels`.
+//! `model` and `qos`, plus a `tenant` resolved per [`MetricsConfig::tenant_labels`].
 //! Registered in the registry the server lends.
 
 use std::collections::HashSet;
@@ -122,7 +122,7 @@ impl PickOutcome {
 /// resolved through [`Self::tenant_label`].
 pub struct RouterMetrics {
     /// How to label the `tenant` dimension. Resolved once at construction from
-    /// `metrics.tenant_labels`.
+    /// [`MetricsConfig::tenant_labels`].
     tenants: TenantPolicy,
     /// Whether an ITL report with the wrong bucket count has been logged.
     itl_length_warned: AtomicBool,
@@ -236,7 +236,7 @@ fn length_histogram(registry: &Registry, name: &str, help: &str) -> HistogramVec
     )
 }
 
-/// The resolved form of `metrics.tenant_labels`.
+/// The resolved form of [`MetricsConfig::tenant_labels`].
 ///
 /// Like [`TenantLabels`], but with a `HashSet` allowlist, since
 /// `tenant_label` is on the hot path.
@@ -264,9 +264,7 @@ impl RouterMetrics {
     /// unbounded.
     pub fn new(registry: &Registry, cfg: &MetricsConfig) -> Self {
         if matches!(cfg.tenant_labels, TenantLabels::All) {
-            tracing::warn!(
-                "tenant label values are unbounded; set metrics.tenant_labels to an allowlist"
-            );
+            tracing::warn!("tenant label values are unbounded, set --tenant-labels to a list");
         }
         let tenants = TenantPolicy::from(&cfg.tenant_labels);
         let prompt_tokens = int_counter_vec(
@@ -906,7 +904,7 @@ impl RouterMetrics {
             .inc_by(cum);
     }
 
-    /// The label value for `tenant`, per `metrics.tenant_labels`.
+    /// The label value for `tenant`, per [`MetricsConfig::tenant_labels`].
     ///
     /// An empty tenant always resolves to [`DEFAULT_TENANT_LABEL`], unlike in
     /// policy, where `tenant: ""` is a distinct matchable value.

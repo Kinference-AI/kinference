@@ -60,34 +60,11 @@ pub struct WorkerSet {
     pub workers: Vec<Worker>,
 }
 
-/// Which tenants get their own metric label.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum TenantLabels {
-    #[default]
-    None,
-    All,
-    Allow(Vec<String>),
-}
-
-/// The settings of a pick that hold for every worker set.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct PickSettings {
-    pub tokenizer_mount_dir: Option<String>,
-    pub tokenizer_warmup: bool,
-    pub render_pool_max_idle_per_host: Option<u32>,
-    pub body_max_request_bytes: u64,
-    pub body_max_total_bytes: u64,
-    pub tenant_labels: TenantLabels,
-    pub observation_ttl_secs: u64,
-}
-
 /// What a gatewayd needs to pick, beside the policy snapshot.
 #[derive(Debug, Clone, Default)]
 pub struct Fleet {
     /// By the worker set's pool id in this process.
     pub worker_sets: HashMap<PoolId, WorkerSet>,
-    /// `None` sends no settings.
-    pub pick_settings: Option<PickSettings>,
 }
 
 /// The name of the one listener on the inbound port.
@@ -104,10 +81,7 @@ pub fn translate(
     fleet: &Fleet,
     secrets: &SecretIndex,
 ) -> Snapshot {
-    let mut snapshot = Snapshot {
-        pick_settings: fleet.pick_settings.as_ref().map(pick_settings),
-        ..Snapshot::default()
-    };
+    let mut snapshot = Snapshot::default();
     let port = data_plane.inbound_port.get();
     let bind = bind_name(port);
     snapshot.binds.insert(
@@ -447,26 +421,6 @@ fn worker(w: &Worker, set: &PoolKey) -> pb::WorkerUpsert {
     }
 }
 
-fn pick_settings(s: &PickSettings) -> pb::PickSettingsUpsert {
-    let (mode, allow) = match &s.tenant_labels {
-        TenantLabels::None => (pb::TenantLabelMode::None, Vec::new()),
-        TenantLabels::All => (pb::TenantLabelMode::All, Vec::new()),
-        TenantLabels::Allow(tenants) => (pb::TenantLabelMode::Allow, tenants.clone()),
-    };
-    pb::PickSettingsUpsert {
-        tokenizer_mount_dir: s.tokenizer_mount_dir.clone(),
-        tokenizer_warmup: s.tokenizer_warmup,
-        render_pool_max_idle_per_host: s.render_pool_max_idle_per_host,
-        body_max_request_bytes: s.body_max_request_bytes,
-        body_max_total_bytes: s.body_max_total_bytes,
-        // Kinference's config names no tenant header.
-        tenant_header: None,
-        tenant_label_mode: mode as i32,
-        tenant_label_allow: allow,
-        observation_ttl_secs: s.observation_ttl_secs,
-    }
-}
-
 /// A worker set without a registered worker gets a backend with no
 /// endpoints.
 fn backend(ws: &ResolvedWorkerSet, fleet: &Fleet) -> pb::BackendUpsert {
@@ -595,7 +549,6 @@ mod tests {
                     (id, set)
                 })
                 .collect(),
-            pick_settings: Some(PickSettings::default()),
         }
     }
 
@@ -772,7 +725,6 @@ mod tests {
             snapshot.routes.keys().collect::<Vec<_>>(),
             [&RouteKey::new(listener_key(), "prod/chat")],
         );
-        assert!(snapshot.pick_settings.is_some());
         let set = &snapshot.worker_sets[&key];
         assert_eq!(set.service_name, "a");
         assert_eq!(set.tokenize_mode, pb::TokenizeMode::Render as i32);
@@ -808,7 +760,6 @@ mod tests {
         let pool = &snapshot.inference_pools[&InferencePoolKey::new("prod", "chat")];
         assert!(pool.destinations.is_empty());
         assert!(snapshot.worker_sets.is_empty());
-        assert!(snapshot.pick_settings.is_none());
     }
 
     #[test]

@@ -115,7 +115,6 @@ pub async fn run() -> Result<()> {
                     membership: handles.membership.clone(),
                     secrets,
                     scrape: handles.scrape.clone(),
-                    pick_settings: cfg.pick_settings(),
                 },
                 state.clone(),
                 cancel.clone(),

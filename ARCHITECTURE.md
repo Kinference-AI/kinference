@@ -76,7 +76,7 @@ any move. To follow one request step by step, read
   subsystems of the server. The server builds each one once, from its
   settings and a struct of shared handles.
 - `KinferenceService::start`. The router. `gateway-runtime` builds it once
-  in gatewayd's process, when the first pick settings arrive.
+  in gatewayd's process at startup, from the settings in gatewayd's flags.
 - `KinferenceService::pick`, `first_token`, `final_token` and `abort`, in
   the router's `service::calls`. The calls of one request, which
   `gateway-runtime` makes. `lifecycle::pick_and_record` is the pick itself,
@@ -178,7 +178,7 @@ cleartext bind on `data_plane.inbound_port`, one listener without a
 hostname, and a route for the pool that the release accepted. Each
 provider of the accepted pool gives one dialable backend. The snapshot
 also holds the fleet state of the accepted pool: the inference pool, its
-worker sets, the workers of those worker sets, and the settings of a pick.
+worker sets and the workers of those worker sets.
 The server sends the one snapshot to every gatewayd, and the `client_id`
 of a gatewayd only names it in the log. The publisher runs `translate`
 again on each change of the policy snapshot, of the set of worker sets, of
@@ -223,7 +223,7 @@ hold the routing state and its types, `gateway-extension` and
 `gateway-drain` coordinates shutdown.
 
 `gateway-state` also holds the fleet state that the config stream sends:
-inference pools, worker sets, workers and the settings of a pick. The
+inference pools, worker sets and workers. The
 store keeps that state in the types of `kinference-fleet-state` and
 `kinference-policy`, and `gateway-cp-client` converts the stream's
 messages into those types. `gateway-cp-client` also applies the stream's
@@ -233,8 +233,9 @@ stamps each sample with its arrival time minus the age that the stream
 names.
 
 `gateway-runtime` starts the router of `kinference-router` in gatewayd's
-process when the first pick settings arrive, with the store's fleet
-handles and policy store. `gateway-runtime` holds the router, and with it
+process at startup, before the config stream connects. The router gets
+the pick settings from gatewayd's flags, and the store's fleet handles
+and policy store. `gateway-runtime` holds the router, and with it
 the pending observations, the health of each provider and the tokenizers.
 For a route that references an inference pool, `gateway-runtime` asks
 that router for the destination of each request, and reports the first
@@ -288,7 +289,8 @@ logic takes data and returns data.
 The server crate's `config` module loads one `Config` at startup and
 validates it. Each subsystem declares its settings as a struct next to the
 code that reads them; `config` assembles and checks them. Nothing reads an
-environment variable after startup.
+environment variable after startup. gatewayd has no config file. It takes
+the settings of the pick from its flags, which the chart passes.
 
 ### Errors
 

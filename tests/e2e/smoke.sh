@@ -103,7 +103,7 @@ via_gatewayd() {
          "messages":[{"role":"user","content":"hi"}]}' \
     | grep -q '"choices"'
 }
-# gatewayd starts its router at the first pick settings.
+# gatewayd starts its router at startup.
 poll 60 "gatewayd serves the pick's families" \
   bash -c 'curl -sf localhost:19002/metrics \
     | grep -qF "kinference_picks_total{api=\"chat_completions\",outcome=\"ok\"} "'

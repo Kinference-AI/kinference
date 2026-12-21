@@ -19,9 +19,7 @@ pub use active::{
 };
 pub use error::{ApplyReport, StoreError};
 pub use event::BindEvent;
-pub use fleet::{
-    Destination, FleetView, InferencePool, PickSettings, TenantLabels, Worker, WorkerSet,
-};
+pub use fleet::{Destination, FleetView, InferencePool, Worker, WorkerSet};
 pub use key::{
     BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RegisteredKeys, RouteKey,
     SecretKey,

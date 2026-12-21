@@ -101,20 +101,6 @@ fn pool_upsert(policy: pb::inference_pool_upsert::Policy) -> pb::InferencePoolUp
     }
 }
 
-fn settings_upsert() -> pb::PickSettingsUpsert {
-    pb::PickSettingsUpsert {
-        tokenizer_mount_dir: Some("/tokenizers".into()),
-        tokenizer_warmup: true,
-        render_pool_max_idle_per_host: Some(8),
-        body_max_request_bytes: 1 << 20,
-        body_max_total_bytes: 1 << 30,
-        tenant_header: None,
-        tenant_label_mode: pb::TenantLabelMode::Allow as i32,
-        tenant_label_allow: vec!["acme".into()],
-        observation_ttl_secs: 600,
-    }
-}
-
 fn upsert(body: pb::upsert::Body) -> pb::Upsert {
     pb::Upsert { body: Some(body) }
 }
@@ -268,20 +254,8 @@ fn a_policy_source_that_is_not_a_spec_is_rejected() {
     ));
 }
 
-#[test]
-fn pick_settings_keep_the_allowed_tenants() {
-    let settings = pick_settings(settings_upsert()).unwrap();
-
-    assert_eq!(
-        settings.tenant_labels,
-        TenantLabels::Allow(vec!["acme".into()])
-    );
-    assert_eq!(settings.tokenizer_mount_dir.as_deref(), Some("/tokenizers"));
-    assert_eq!(settings.observation_ttl_secs, 600);
-}
-
-/// One update with the four kinds fills the store's fleet state, and the
-/// four removes empty it.
+/// One update with the three kinds fills the store's fleet state, and the
+/// three removes empty it.
 #[tokio::test]
 async fn an_update_fills_and_empties_the_fleet_state() {
     let store = Store::new();
@@ -294,7 +268,6 @@ async fn an_update_fills_and_empties_the_fleet_state() {
                 upsert(pb::upsert::Body::InferencePool(pool_upsert(
                     pb::inference_pool_upsert::Policy::ServeAsAsked("<implicit>".into()),
                 ))),
-                upsert(pb::upsert::Body::PickSettings(settings_upsert())),
             ],
             Vec::new(),
         ),
@@ -304,14 +277,12 @@ async fn an_update_fills_and_empties_the_fleet_state() {
     assert_eq!(outcome.upserted.workers, [7]);
     assert_eq!(outcome.upserted.worker_sets.len(), 1);
     assert_eq!(outcome.upserted.inference_pools.len(), 1);
-    assert!(outcome.upserted.pick_settings);
     let fleet = store.fleet();
     let pools = fleet.handles.pools.snapshot();
     assert_eq!(pools.as_slice()[0].registry.ids(), [7]);
     let policy = fleet.policy.snapshot();
     let pool = policy.lookup("infra", "chat").unwrap();
     assert_eq!(pool.destinations.len(), 2);
-    assert!(fleet.pick_settings.borrow().is_some());
 
     apply_update(
         &store,
@@ -324,7 +295,6 @@ async fn an_update_fills_and_empties_the_fleet_state() {
                 }),
                 pb::remove::Key::Worker(pb::WorkerKey { worker_id: 7 }),
                 pb::remove::Key::WorkerSet(set_key("h100")),
-                pb::remove::Key::PickSettings(pb::PickSettingsKey {}),
             ],
         ),
     )
@@ -332,6 +302,5 @@ async fn an_update_fills_and_empties_the_fleet_state() {
 
     assert!(fleet.handles.pools.snapshot().is_empty());
     assert!(fleet.policy.snapshot().is_empty());
-    assert!(fleet.pick_settings.borrow().is_none());
     assert_eq!(store.read().registered_worker_ids().count(), 0);
 }

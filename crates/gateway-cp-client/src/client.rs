@@ -244,7 +244,6 @@ fn accumulate(seen: &mut RegisteredKeys, upserted: &Affected) {
         seen.worker_sets.insert(k.clone());
     }
     seen.workers.extend(&upserted.workers);
-    seen.pick_settings |= upserted.pick_settings;
 }
 
 #[cfg(test)]
@@ -289,14 +288,12 @@ mod tests {
             inference_pools: vec![gateway_state::InferencePoolKey::new("ns", "p")],
             worker_sets: vec![kinference_policy::PoolKey::namespaced("ns", "ws")],
             workers: vec![7],
-            pick_settings: true,
         };
         let mut seen = RegisteredKeys::default();
         accumulate(&mut seen, &upserted);
         assert_eq!(seen.inference_pools.len(), 1);
         assert_eq!(seen.worker_sets.len(), 1);
         assert!(seen.workers.contains(&7));
-        assert!(seen.pick_settings);
         assert_eq!(seen.binds.len(), 1);
         assert_eq!(seen.listeners.len(), 1);
         assert_eq!(seen.routes.len(), 1);

@@ -1,7 +1,11 @@
 use std::error::Error as StdError;
 use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
 
-use clap::{Parser, ValueEnum};
+use anyhow::Context;
+use clap::{ArgAction, Parser, ValueEnum};
+use gateway_runtime::{PickSettings, TenantLabels};
 use tokio::sync::watch;
 
 mod admin;
@@ -33,6 +37,69 @@ struct Args {
     /// Log output format: text for humans, json for log pipelines.
     #[arg(long, value_enum, default_value_t = LogFormat::Text)]
     log_format: LogFormat,
+
+    /// Ceiling on one request body that gatewayd buffers for the pick,
+    /// in KB of 1024 bytes.
+    #[arg(long, default_value_t = 8 * 1024)]
+    body_max_request_kb: u64,
+
+    /// Ceiling on the request bodies that gatewayd buffers for the pick
+    /// at one time, in KB of 1024 bytes. Keep it well under the memory
+    /// limit.
+    #[arg(long, default_value_t = 256 * 1024)]
+    body_max_total_kb: u64,
+
+    /// Directory that holds
+    /// `{dir}/{model_name}/{tokenizer,tokenizer_config}.json`. Without
+    /// it, the local tokenizer fetches from the Hub.
+    #[arg(long)]
+    tokenizer_mount_dir: Option<PathBuf>,
+
+    /// Load the tokenizer of a newly discovered model in the background
+    /// instead of on the first request.
+    #[arg(long, action = ArgAction::Set, default_value_t = true)]
+    tokenizer_warmup: bool,
+
+    /// Idle keep-alive connections per render host. 16 when unset.
+    #[arg(long)]
+    render_pool_max_idle_per_host: Option<usize>,
+
+    /// Which tenants get their own `tenant` label value: `none`, `all`,
+    /// or a comma-separated list. `all` is unbounded.
+    #[arg(long, default_value = "none", value_parser = parse_tenant_labels)]
+    tenant_labels: TenantLabels,
+
+    /// Seconds that a pick's in-flight bookkeeping waits for the report.
+    /// Must exceed the worst-case full response time.
+    #[arg(long, default_value_t = 600)]
+    observation_ttl_secs: u64,
+}
+
+fn parse_tenant_labels(value: &str) -> Result<TenantLabels, String> {
+    match value {
+        "none" | "" => Ok(TenantLabels::None),
+        "all" => Ok(TenantLabels::All),
+        list => Ok(TenantLabels::Allow(
+            list.split(',').map(str::to_owned).collect(),
+        )),
+    }
+}
+
+impl Args {
+    fn pick_settings(&self) -> PickSettings {
+        // `saturating_mul` so that an absurd value clamps instead of
+        // wrapping to a tiny cap.
+        const KB: u64 = 1024;
+        PickSettings {
+            tokenizer_mount_dir: self.tokenizer_mount_dir.clone(),
+            tokenizer_warmup: self.tokenizer_warmup,
+            render_pool_max_idle_per_host: self.render_pool_max_idle_per_host,
+            body_max_request_bytes: self.body_max_request_kb.saturating_mul(KB),
+            body_max_total_bytes: self.body_max_total_kb.saturating_mul(KB),
+            tenant_labels: self.tenant_labels.clone(),
+            observation_ttl: Duration::from_secs(self.observation_ttl_secs),
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -106,6 +173,20 @@ async fn main() -> anyhow::Result<()> {
         None
     };
 
+    // The router starts before the stream connects.
+    let mut classes = gateway_runtime::extension::Registry::new();
+    gateway_extension_impls::register_builtins(&mut classes);
+    let gateway = gateway_runtime::Gateway::with_metrics(store.clone(), metrics)
+        .with_classes(classes)
+        .with_picks(gateway_runtime::PickRuntime {
+            registry: kinference_registry,
+            hub_token: std::env::var("HUGGING_FACE_HUB_TOKEN")
+                .ok()
+                .filter(|token| !token.is_empty()),
+            settings: args.pick_settings(),
+        })
+        .context("starting the router")?;
+
     let client_id = args.client_id;
     let endpoint = gateway_cp_client::endpoint(args.control_plane)
         .map_err(|e| anyhow::anyhow!("invalid --control-plane URL: {e}"))?;
@@ -126,16 +207,6 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    let mut classes = gateway_runtime::extension::Registry::new();
-    gateway_extension_impls::register_builtins(&mut classes);
-    let gateway = gateway_runtime::Gateway::with_metrics(store, metrics)
-        .with_classes(classes)
-        .with_picks(gateway_runtime::PickRuntime {
-            registry: kinference_registry,
-            hub_token: std::env::var("HUGGING_FACE_HUB_TOKEN")
-                .ok()
-                .filter(|token| !token.is_empty()),
-        });
     gateway.run(drain_watch).await?;
 
     // The run loop exited: on a signal the driver is already waiting
@@ -213,4 +284,74 @@ fn spawn_probe_state(
         }
     });
     probe_rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(extra: &[&str]) -> Args {
+        let base = [
+            "gatewayd",
+            "--control-plane=http://cp:1",
+            "--client-id=ns/gw",
+        ];
+        Args::try_parse_from(base.iter().chain(extra)).unwrap()
+    }
+
+    /// Without the flags, the settings hold the defaults.
+    #[test]
+    fn the_pick_settings_default() {
+        let settings = args(&[]).pick_settings();
+        assert_eq!(settings.body_max_request_bytes, 8 * 1024 * 1024);
+        assert_eq!(settings.body_max_total_bytes, 256 * 1024 * 1024);
+        assert_eq!(settings.tokenizer_mount_dir, None);
+        assert!(settings.tokenizer_warmup);
+        assert_eq!(settings.render_pool_max_idle_per_host, None);
+        assert_eq!(settings.tenant_labels, TenantLabels::None);
+        assert_eq!(settings.observation_ttl, Duration::from_secs(600));
+    }
+
+    /// Each flag reaches its setting, and a body limit turns into bytes.
+    #[test]
+    fn the_flags_set_the_pick_settings() {
+        let settings = args(&[
+            "--body-max-request-kb=64",
+            "--body-max-total-kb=1024",
+            "--tokenizer-mount-dir=/etc/tokenizers",
+            "--tokenizer-warmup=false",
+            "--render-pool-max-idle-per-host=0",
+            "--tenant-labels=acme,globex",
+            "--observation-ttl-secs=900",
+        ])
+        .pick_settings();
+        assert_eq!(settings.body_max_request_bytes, 64 * 1024);
+        assert_eq!(settings.body_max_total_bytes, 1024 * 1024);
+        assert_eq!(
+            settings.tokenizer_mount_dir,
+            Some(PathBuf::from("/etc/tokenizers"))
+        );
+        assert!(!settings.tokenizer_warmup);
+        assert_eq!(settings.render_pool_max_idle_per_host, Some(0));
+        assert_eq!(
+            settings.tenant_labels,
+            TenantLabels::Allow(vec!["acme".into(), "globex".into()])
+        );
+        assert_eq!(settings.observation_ttl, Duration::from_secs(900));
+    }
+
+    /// `--tenant-labels` takes the two modes by name.
+    #[test]
+    fn tenant_labels_take_a_mode() {
+        let labels = |flag: &str| args(&[flag]).pick_settings().tenant_labels;
+        assert_eq!(labels("--tenant-labels=none"), TenantLabels::None);
+        assert_eq!(labels("--tenant-labels=all"), TenantLabels::All);
+    }
+
+    /// A body limit that overflows in bytes clamps.
+    #[test]
+    fn a_body_limit_saturates() {
+        let max = format!("--body-max-total-kb={}", u64::MAX);
+        assert_eq!(args(&[&max]).pick_settings().body_max_total_bytes, u64::MAX);
+    }
 }

@@ -2,7 +2,7 @@
 //! kind, and the difference between two snapshots.
 //!
 //! `diff` orders its passes bind, backend, secret, extension, listener,
-//! route, worker set, worker, inference pool, pick settings. The order is
+//! route, worker set, worker, inference pool. The order is
 //! a convention: the data plane's store accepts the kinds in any order.
 
 use std::collections::{HashMap, HashSet};
@@ -25,7 +25,6 @@ pub struct Snapshot {
     pub inference_pools: HashMap<InferencePoolKey, pb::InferencePoolUpsert>,
     pub worker_sets: HashMap<PoolKey, pb::WorkerSetUpsert>,
     pub workers: HashMap<u64, pb::WorkerUpsert>,
-    pub pick_settings: Option<pb::PickSettingsUpsert>,
 }
 
 impl Snapshot {
@@ -89,12 +88,6 @@ fn diff_into(
             name: k.name.clone(),
         }))
     }));
-
-    match (&prev.pick_settings, &next.pick_settings) {
-        (p, n) if p == n => {}
-        (_, Some(n)) => upserts.push(upsert(Body::PickSettings(n.clone()))),
-        (_, None) => removes.push(remove(Key::PickSettings(pb::PickSettingsKey {}))),
-    }
 }
 
 fn upsert(body: pb::upsert::Body) -> pb::Upsert {

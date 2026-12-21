@@ -1,6 +1,5 @@
 use std::net::SocketAddr;
 use std::path::Path;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -8,7 +7,6 @@ use kinference_policy::PoolKey;
 use serde::Deserialize;
 
 use kinference_configstream::config::{DataPlaneConfig, GatewayConfig};
-use kinference_configstream::translate::{PickSettings, TenantLabels as StreamTenantLabels};
 use kinference_controller::ControllerConfig;
 use kinference_controller::leader::{self, LeaderElectionConfig};
 use kinference_controller::policy::PolicyConfig;
@@ -20,110 +18,6 @@ use kinference_fleet::ingest::{DEFAULT_REPLAY_TIMEOUT, IngestConfig};
 use kinference_fleet::pool::{ReapPolicy, WorkerSetSpec};
 use kinference_fleet_state::pool::PoolSpec;
 use kinference_fleet_state::profile::ProfileConfig;
-
-/// `tokenize`: the tokenization settings that gatewayd's pick uses for
-/// every pool. The mode is set per profile.
-#[derive(Debug, Clone, Deserialize, Default)]
-pub struct TokenizeSettings {
-    /// Idle keep-alive connections that gatewayd keeps per render host.
-    /// `None` means 16.
-    #[serde(default)]
-    pub pool_max_idle_per_host: Option<usize>,
-    #[serde(default)]
-    pub local: LocalTokenizeSettings,
-}
-
-/// `tokenize.local`: the settings of gatewayd's local tokenizer.
-#[derive(Debug, Clone, Deserialize)]
-pub struct LocalTokenizeSettings {
-    /// Directory in gatewayd's pod that holds
-    /// `{mount_dir}/{model_name}/{tokenizer,tokenizer_config}.json`.
-    #[serde(default)]
-    pub mount_dir: Option<PathBuf>,
-    /// Load tokenizers for newly discovered models in the background instead
-    /// of on first request.
-    #[serde(default = "default_warmup")]
-    pub warmup: bool,
-}
-
-impl Default for LocalTokenizeSettings {
-    fn default() -> Self {
-        Self {
-            mount_dir: None,
-            warmup: default_warmup(),
-        }
-    }
-}
-
-fn default_warmup() -> bool {
-    true
-}
-
-/// `metrics`: labelling of the pick's metrics.
-#[derive(Debug, Clone, Deserialize, Default)]
-pub struct MetricsSettings {
-    /// Which tenants get their own `tenant` label value. Off by default because
-    /// tenants are caller-supplied and therefore unbounded.
-    #[serde(default)]
-    pub tenant_labels: TenantLabels,
-}
-
-/// Which tenants get their own `tenant` label value:
-///
-/// ```json
-/// "tenant_labels": "none"              // default; everything buckets under "default"
-/// "tenant_labels": "all"               // every tenant gets its own label
-/// "tenant_labels": ["acme", "globex"]  // these keep their identity; the rest bucket
-/// ```
-///
-/// `[]` is equivalent to `"none"`.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum TenantLabels {
-    #[default]
-    None,
-    /// Unbounded cardinality: about 91 series per (model, qos, tenant).
-    All,
-    Allow(Vec<String>),
-}
-
-// Hand-written instead of `#[serde(untagged)]` so a typo like `"sure"` gets an
-// error naming what was expected, rather than untagged's generic message.
-impl<'de> serde::Deserialize<'de> for TenantLabels {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> serde::de::Visitor<'de> for V {
-            type Value = TenantLabels;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str(r#""none", "all", or a list of tenant ids"#)
-            }
-
-            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
-                match v {
-                    "none" => Ok(TenantLabels::None),
-                    "all" => Ok(TenantLabels::All),
-                    other => Err(E::invalid_value(serde::de::Unexpected::Str(other), &self)),
-                }
-            }
-
-            fn visit_seq<A: serde::de::SeqAccess<'de>>(
-                self,
-                mut seq: A,
-            ) -> Result<Self::Value, A::Error> {
-                let mut out = Vec::new();
-                while let Some(s) = seq.next_element::<String>()? {
-                    out.push(s);
-                }
-                Ok(if out.is_empty() {
-                    TenantLabels::None
-                } else {
-                    TenantLabels::Allow(out)
-                })
-            }
-        }
-        d.deserialize_any(V)
-    }
-}
 
 #[derive(Debug, Clone, Deserialize)]
 // Unknown top-level keys are a startup error, so a mistyped or renamed key
@@ -164,29 +58,12 @@ pub struct Config {
     /// swept mid-flight. Defaults to 600.
     #[serde(default)]
     pub observation_ttl_secs: Option<u64>,
-    /// Ceiling on the request bodies that one gatewayd buffers for the pick
-    /// at one time. Keep it well under gatewayd's memory limit. Defaults to
-    /// 262144 KB (256 MiB). 1 KB = 1024 bytes.
-    #[serde(default)]
-    pub body_max_total_kb: Option<u64>,
-    /// Ceiling on one request body that gatewayd buffers for the pick. A
-    /// 150k-token prompt is roughly 1 MiB of JSON. Defaults to 8192 KB
-    /// (8 MiB).
-    #[serde(default)]
-    pub body_max_request_kb: Option<u64>,
     /// HTTP bind address for the admin listener: `/readyz`, `/metrics` and `/api`.
     /// Unset disables them.
     #[serde(default)]
     pub admin_listen: Option<SocketAddr>,
     #[serde(default)]
-    pub tokenize: TokenizeSettings,
-    #[serde(default)]
     pub policy: PolicyConfig,
-    /// Labelling of the pick's metrics, which gatewayd publishes. Not to be
-    /// confused with `metrics_poll_ms` and friends, which concern scraping
-    /// the engines.
-    #[serde(default)]
-    pub metrics: MetricsSettings,
     /// Derive worker sets from `InferenceWorkerSet` CRs. Independent of
     /// `policy.enabled`, so CRD discovery doesn't require CRD routing rules.
     #[serde(default)]
@@ -342,40 +219,6 @@ impl Config {
     /// worst-case full response time; see `observation_ttl_secs`.
     fn observation_ttl(&self) -> Duration {
         Duration::from_secs(self.observation_ttl_secs.unwrap_or(600))
-    }
-
-    /// The settings of a pick that the config stream sends to each gatewayd.
-    pub fn pick_settings(&self) -> PickSettings {
-        // Config is in KB; gatewayd counts bytes. `saturating_mul` so an
-        // absurd value clamps instead of wrapping to a tiny cap.
-        const KB: u64 = 1024;
-        PickSettings {
-            tokenizer_mount_dir: self
-                .tokenize
-                .local
-                .mount_dir
-                .as_ref()
-                .map(|dir| dir.to_string_lossy().into_owned()),
-            tokenizer_warmup: self.tokenize.local.warmup,
-            render_pool_max_idle_per_host: self
-                .tokenize
-                .pool_max_idle_per_host
-                .map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
-            body_max_request_bytes: self
-                .body_max_request_kb
-                .unwrap_or(8 * 1024)
-                .saturating_mul(KB),
-            body_max_total_bytes: self
-                .body_max_total_kb
-                .unwrap_or(256 * 1024)
-                .saturating_mul(KB),
-            tenant_labels: match &self.metrics.tenant_labels {
-                TenantLabels::None => StreamTenantLabels::None,
-                TenantLabels::All => StreamTenantLabels::All,
-                TenantLabels::Allow(tenants) => StreamTenantLabels::Allow(tenants.clone()),
-            },
-            observation_ttl_secs: self.observation_ttl().as_secs(),
-        }
     }
 
     /// The fleet's settings, with every `workerset` entry resolved.

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gateway_state::{BindEvent, BindKey, Store};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::accept;
 use crate::drain;
@@ -41,11 +42,11 @@ pub struct Gateway {
     pub(crate) classes: Arc<Registry>,
     /// The routes' resolved extensions, cached per route revision.
     pub(crate) extensions: Arc<ExtensionCache>,
-    /// `None` unless the caller installs one via `with_picks`. `run`
-    /// takes it to start the router.
-    pub(crate) picks: Option<PickRuntime>,
-    /// The started router, which every bind's request path reads.
+    /// The router and the body limits, which every bind's request path
+    /// reads. Without `with_picks` it holds no router.
     pub(crate) picked: Arc<Picks>,
+    /// Stops the router's sweeps when the gateway drops.
+    _stop_router: Option<DropGuard>,
 }
 
 /// Everything an accepted connection needs from its bind, bundled so
@@ -81,8 +82,8 @@ impl Gateway {
             metrics: Metrics::new(),
             classes: Arc::new(Registry::new()),
             extensions: Arc::new(ExtensionCache::default()),
-            picks: None,
             picked: Arc::default(),
+            _stop_router: None,
         }
     }
 
@@ -106,12 +107,17 @@ impl Gateway {
         self
     }
 
-    /// Pick in process for a route that names an inference pool, once the
-    /// control plane has sent the pick settings.
-    #[must_use]
-    pub fn with_picks(mut self, picks: PickRuntime) -> Self {
-        self.picks = Some(picks);
-        self
+    /// Pick in process for a route that names an inference pool. Starts
+    /// the router, so call it inside a Tokio runtime.
+    ///
+    /// # Errors
+    /// Returns `RuntimeError::Router` when the router can't start.
+    pub fn with_picks(mut self, picks: PickRuntime) -> Result<Self, RuntimeError> {
+        let cancel = CancellationToken::new();
+        let started = pick::start(self.store.fleet(), picks, cancel.clone())?;
+        self.picked = Arc::new(started);
+        self._stop_router = Some(cancel.drop_guard());
+        Ok(self)
     }
 
     /// Run until `drain` fires — the drain watch doubles as the
@@ -129,10 +135,7 @@ impl Gateway {
     ///
     /// # Errors
     /// Returns `RuntimeError` if the event channel closes unexpectedly.
-    pub async fn run(mut self, drain: drain::Watch) -> Result<(), RuntimeError> {
-        if let Some(picks) = self.picks.take() {
-            pick::spawn(&self.store, picks, Arc::clone(&self.picked), drain.clone());
-        }
+    pub async fn run(self, drain: drain::Watch) -> Result<(), RuntimeError> {
         let mut rx = self.store.subscribe();
         // One BindSession per active bind: the spawned accept task,
         // the address it listens on, and the drain signal for its

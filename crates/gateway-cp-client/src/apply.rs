@@ -31,7 +31,6 @@ pub struct Affected {
     pub inference_pools: Vec<InferencePoolKey>,
     pub worker_sets: Vec<PoolKey>,
     pub workers: Vec<u64>,
-    pub pick_settings: bool,
 }
 
 /// Apply one batched `ConfigUpdate`. Upserts first, then removes. The
@@ -124,10 +123,6 @@ fn apply_upsert(
             store.upsert_worker(worker);
             out.workers.push(id);
         }
-        pb::upsert::Body::PickSettings(s) => {
-            store.set_pick_settings(Some(fleet::pick_settings(s)?));
-            out.pick_settings = true;
-        }
         pb::upsert::Body::WorkerLoad(l) => loads.push(l),
     }
     Ok(())
@@ -182,10 +177,6 @@ fn apply_remove(store: &Store, remove: pb::Remove, out: &mut Affected) {
         pb::remove::Key::Worker(k) => {
             store.remove_worker(k.worker_id);
             out.workers.push(k.worker_id);
-        }
-        pb::remove::Key::PickSettings(pb::PickSettingsKey {}) => {
-            store.set_pick_settings(None);
-            out.pick_settings = true;
         }
     }
 }

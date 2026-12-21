@@ -16,7 +16,7 @@ spec:
       labels:
         {{- include "kinference.gatewayd.selectorLabels" . | nindent 8 }}
     spec:
-      # gatewayd takes its whole config from the config stream.
+      # gatewayd reads the stream and its flags, never the API server.
       automountServiceAccountToken: false
       {{- with .Values.nodeSelector }}
       nodeSelector:
@@ -37,6 +37,7 @@ spec:
             - --client-id={{ .Release.Namespace }}/{{ include "kinference.gatewayd.fullname" . }}
             - --admin-addr=0.0.0.0:{{ .Values.dataPlane.adminPort }}
             - --log-format={{ .Values.dataPlane.logFormat }}
+            {{- include "kinference.gatewayd.pickArgs" . | nindent 12 }}
           env:
             - name: RUST_LOG
               value: {{ .Values.dataPlane.logLevel | quote }}

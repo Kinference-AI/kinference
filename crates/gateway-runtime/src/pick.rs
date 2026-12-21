@@ -1,24 +1,37 @@
-//! The router of the Kinference crates in this process. It starts when the
-//! first pick settings arrive on the config stream, and it runs until the
-//! drain. The tokenizer, the tenant labels and the lifetime of an
-//! observation are fixed at that start.
+//! The router of the Kinference crates in this process. It starts once,
+//! from the settings that the binary passes, and it runs until the
+//! gateway stops.
 
-use std::error::Error as StdError;
 use std::path::PathBuf;
-use std::pin::pin;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use gateway_state::{FleetView, PickSettings, Store, TenantLabels};
+use gateway_state::FleetView;
 use kinference_policy::provider_health::ProviderHealthStore;
-use kinference_router::metrics::{MetricsConfig, TenantLabels as RouterTenantLabels};
+use kinference_router::metrics::MetricsConfig;
+pub use kinference_router::metrics::TenantLabels;
 use kinference_router::service::{KinferenceService, PolicyHandles, RouterConfig};
 use kinference_router::tokenizer::TokenizeConfig;
 use kinference_router::tokenizer::local::LocalTokenizeConfig;
 use tokio_util::sync::CancellationToken;
 
-use crate::drain;
+/// The settings of the pick, fixed for the life of the process.
+#[derive(Debug, Clone)]
+pub struct PickSettings {
+    /// Holds `{dir}/{model_name}/{tokenizer,tokenizer_config}.json`.
+    pub tokenizer_mount_dir: Option<PathBuf>,
+    pub tokenizer_warmup: bool,
+    /// `None` means the router's default.
+    pub render_pool_max_idle_per_host: Option<usize>,
+    /// The largest request body that a pick buffers.
+    pub body_max_request_bytes: u64,
+    /// The most bytes that the buffered bodies of all requests hold.
+    pub body_max_total_bytes: u64,
+    pub tenant_labels: TenantLabels,
+    /// How long a pick waits for its report.
+    pub observation_ttl: Duration,
+}
 
 /// What the binary hands to the runtime so that it can pick in process.
 pub struct PickRuntime {
@@ -26,21 +39,24 @@ pub struct PickRuntime {
     pub registry: prometheus::Registry,
     /// Bearer token for tokenizer files of gated models on the Hub.
     pub hub_token: Option<String>,
+    pub settings: PickSettings,
 }
 
-/// What the request path shares with the task that starts the router.
+/// What the request path reads of the pick.
 #[derive(Default)]
 pub(crate) struct Picks {
-    router: OnceLock<Arc<KinferenceService>>,
+    router: Option<Arc<KinferenceService>>,
+    pub(crate) body_max_request_bytes: u64,
+    pub(crate) body_max_total_bytes: u64,
     /// The bytes of the request bodies that routes with a pool reference
     /// hold right now.
     buffered: AtomicU64,
 }
 
 impl Picks {
-    /// `None` until the first pick settings arrived and the router started.
+    /// `None` when the gateway runs without picks.
     pub(crate) fn router(&self) -> Option<&Arc<KinferenceService>> {
-        self.router.get()
+        self.router.as_ref()
     }
 
     /// Count `bytes` more, and return the new total.
@@ -58,119 +74,45 @@ impl Picks {
     }
 }
 
-/// Start the router at the first pick settings, and put it into `shared`.
-/// The router's sweeps stop at `drain`.
-pub(crate) fn spawn(store: &Store, picks: PickRuntime, shared: Arc<Picks>, drain: drain::Watch) {
-    let fleet = store.fleet().clone();
-    tokio::spawn(async move {
-        let cancel = CancellationToken::new();
-        let _stop_router = cancel.clone().drop_guard();
-        let mut stop = pin!(drain.signaled());
-        let mut settings = fleet.pick_settings.clone();
-
-        let started_with = loop {
-            if let Some(first) = settings.borrow_and_update().clone() {
-                break first;
-            }
-            tokio::select! {
-                _release = &mut stop => return,
-                changed = settings.changed() => if changed.is_err() {
-                    return;
-                },
-            }
-        };
-        match start(&fleet, &picks, &started_with, cancel.clone()) {
-            Ok(router) => {
-                tracing::info!("router started");
-                // This task is the only writer.
-                let _ = shared.router.set(router);
-            }
-            Err(err) => {
-                tracing::error!(error = &err as &dyn StdError, "router start failed");
-            }
-        }
-
-        let mut warned = false;
-        loop {
-            tokio::select! {
-                _release = &mut stop => return,
-                changed = settings.changed() => if changed.is_err() {
-                    let _release = stop.await;
-                    return;
-                },
-            }
-            let Some(now) = settings.borrow_and_update().clone() else {
-                continue;
-            };
-            let changed = fixed_at_start(&started_with, &now);
-            if !warned && !changed.is_empty() {
-                warned = true;
-                tracing::warn!(
-                    settings = changed.join(","),
-                    "pick settings changed, restart gatewayd to apply"
-                );
-            }
-        }
-    });
-}
-
-fn start(
+/// Start the router over `fleet`. The router's sweeps stop at `cancel`.
+/// Needs a Tokio runtime.
+pub(crate) fn start(
     fleet: &FleetView,
-    picks: &PickRuntime,
-    settings: &PickSettings,
+    picks: PickRuntime,
     cancel: CancellationToken,
-) -> Result<Arc<KinferenceService>, kinference_router::Error> {
+) -> Result<Picks, kinference_router::Error> {
+    let PickRuntime {
+        registry,
+        hub_token,
+        settings,
+    } = picks;
     let config = RouterConfig {
         tokenize: TokenizeConfig {
-            pool_max_idle_per_host: settings.render_pool_max_idle_per_host.map(|n| n as usize),
+            pool_max_idle_per_host: settings.render_pool_max_idle_per_host,
             local: LocalTokenizeConfig {
-                mount_dir: settings.tokenizer_mount_dir.as_ref().map(PathBuf::from),
+                mount_dir: settings.tokenizer_mount_dir,
                 warmup: settings.tokenizer_warmup,
-                hub_token: picks.hub_token.clone(),
+                hub_token,
             },
         },
         metrics: MetricsConfig {
-            tenant_labels: match &settings.tenant_labels {
-                TenantLabels::None => RouterTenantLabels::None,
-                TenantLabels::All => RouterTenantLabels::All,
-                TenantLabels::Allow(tenants) => RouterTenantLabels::Allow(tenants.clone()),
-            },
+            tenant_labels: settings.tenant_labels,
         },
-        observation_ttl: Duration::from_secs(settings.observation_ttl_secs),
+        observation_ttl: settings.observation_ttl,
     };
     let policy = PolicyHandles {
         store: Some(fleet.policy.clone()),
         provider_health: Arc::new(ProviderHealthStore::new()),
     };
-    KinferenceService::start(
-        config,
-        fleet.handles.clone(),
-        policy,
-        &picks.registry,
-        cancel,
-    )
-}
-
-/// The settings that differ between `old` and `new` and that the router
-/// reads only when it starts.
-fn fixed_at_start(old: &PickSettings, new: &PickSettings) -> Vec<&'static str> {
-    let mut changed = Vec::new();
-    if old.tokenizer_mount_dir != new.tokenizer_mount_dir {
-        changed.push("tokenizer_mount_dir");
-    }
-    if old.tokenizer_warmup != new.tokenizer_warmup {
-        changed.push("tokenizer_warmup");
-    }
-    if old.render_pool_max_idle_per_host != new.render_pool_max_idle_per_host {
-        changed.push("render_pool_max_idle_per_host");
-    }
-    if old.tenant_labels != new.tenant_labels {
-        changed.push("tenant_labels");
-    }
-    if old.observation_ttl_secs != new.observation_ttl_secs {
-        changed.push("observation_ttl_secs");
-    }
-    changed
+    let router =
+        KinferenceService::start(config, fleet.handles.clone(), policy, &registry, cancel)?;
+    tracing::info!("router started");
+    Ok(Picks {
+        router: Some(router),
+        body_max_request_bytes: settings.body_max_request_bytes,
+        body_max_total_bytes: settings.body_max_total_bytes,
+        buffered: AtomicU64::new(0),
+    })
 }
 
 #[cfg(test)]

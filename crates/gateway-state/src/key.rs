@@ -172,5 +172,4 @@ pub struct RegisteredKeys {
     pub worker_sets: HashSet<PoolKey>,
     /// Workers, by id.
     pub workers: HashSet<u64>,
-    pub pick_settings: bool,
 }

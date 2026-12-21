@@ -71,16 +71,43 @@ drops it. */ -}}
 {{- $_ := set $gateway "enabled" true -}}
 {{- $_ := set $gateway "listen" (printf "0.0.0.0:%d" (int .Values.service.gatewayPort)) -}}
 {{- $_ := set $cfg "data_plane" (dict "inbound_port" (int .Values.dataPlane.inboundPort)) -}}
-{{- if or .Values.tokenizers.existingClaim .Values.tokenizers.configMap -}}
-{{- $tokenize := get $cfg "tokenize" | default dict -}}
-{{- $_ := set $cfg "tokenize" $tokenize -}}
-{{- $local := get $tokenize "local" | default dict -}}
-{{- $_ := set $tokenize "local" $local -}}
-{{- if not (hasKey $local "mount_dir") -}}
-{{- $_ := set $local "mount_dir" "/etc/tokenizers" -}}
-{{- end -}}
-{{- end -}}
 {{- toPrettyJson $cfg -}}
+{{- end -}}
+
+{{/*
+The pick settings as gatewayd flags, one list item per flag. `int64` keeps
+a large number out of float notation, and `kindIs` keeps a 0.
+*/}}
+{{- define "kinference.gatewayd.pickArgs" -}}
+{{- $dp := .Values.dataPlane -}}
+- --body-max-request-kb={{ int64 $dp.bodyMaxRequestKb }}
+- --body-max-total-kb={{ int64 $dp.bodyMaxTotalKb }}
+- --tokenizer-warmup={{ if $dp.tokenizerWarmup }}true{{ else }}false{{ end }}
+- --tenant-labels={{ include "kinference.gatewayd.tenantLabels" . }}
+- --observation-ttl-secs={{ int64 (dig "observation_ttl_secs" 600 (.Values.config | default dict)) }}
+{{- if not (kindIs "invalid" $dp.renderPoolMaxIdlePerHost) }}
+- --render-pool-max-idle-per-host={{ int64 $dp.renderPoolMaxIdlePerHost }}
+{{- end }}
+{{- if or .Values.tokenizers.existingClaim .Values.tokenizers.configMap }}
+- --tokenizer-mount-dir=/etc/tokenizers
+{{- end }}
+{{- end -}}
+
+{{/* `none`, `all`, or the tenants of a list with commas between them. */}}
+{{- define "kinference.gatewayd.tenantLabels" -}}
+{{- $labels := .Values.dataPlane.tenantLabels -}}
+{{- if kindIs "slice" $labels -}}
+{{- range $tenant := $labels -}}
+{{- if or (has $tenant (list "none" "all")) (contains "," $tenant) -}}
+{{- fail (printf "dataPlane.tenantLabels: a list can't hold the tenant %q" $tenant) -}}
+{{- end -}}
+{{- end -}}
+{{- join "," $labels | default "none" -}}
+{{- else if has $labels (list "none" "all") -}}
+{{- $labels -}}
+{{- else -}}
+{{- fail "dataPlane.tenantLabels must be none, all or a list of tenants" -}}
+{{- end -}}
 {{- end -}}
 
 {{/* Whether CRD-driven routing policy is on, which gates its RBAC. */}}
@@ -130,6 +157,12 @@ plane that gatewayd can't serve.
 {{- end -}}
 {{- if hasKey $cfg "data_plane" -}}
 {{- fail (printf $moved "config.data_plane") -}}
+{{- end -}}
+{{- $flags := dict "body_max_request_kb" "dataPlane.bodyMaxRequestKb" "body_max_total_kb" "dataPlane.bodyMaxTotalKb" "metrics" "dataPlane.tenantLabels" "tokenize" "dataPlane.tokenizerWarmup and dataPlane.renderPoolMaxIdlePerHost, and the tokenizers values for the mount directory" -}}
+{{- range $key, $value := $flags -}}
+{{- if hasKey $cfg $key -}}
+{{- fail (printf "gatewayd takes its pick settings from flags; remove config.%s and set %s" $key $value) -}}
+{{- end -}}
 {{- end -}}
 {{- range $section := list "policy" "kubernetes" -}}
 {{- if not (dig $section "enabled" false $cfg) -}}
