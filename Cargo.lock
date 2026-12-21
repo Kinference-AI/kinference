@@ -1199,7 +1199,6 @@ dependencies = [
  "kinference-fleet-state",
  "kinference-policy",
  "rand 0.10.4",
- "regex",
  "serde_json",
  "serde_yaml",
  "thiserror",

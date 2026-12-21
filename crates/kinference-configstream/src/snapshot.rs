@@ -1,22 +1,19 @@
 //! The resources that every gatewayd of the release receives, grouped by
 //! kind, and the difference between two snapshots.
 //!
-//! `diff` orders its passes bind, secret, extension, listener,
-//! route, worker set, worker, inference pool. The order is
-//! a convention: the data plane's store accepts the kinds in any order.
+//! `diff` orders its passes secret, extension, worker set, worker,
+//! inference pool. The order is a convention: the data plane's store
+//! accepts the kinds in any order.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey};
+use gateway_state::{ExtensionKey, InferencePoolKey, SecretKey};
 use kinference_policy::PoolKey;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Snapshot {
-    pub binds: HashMap<BindKey, pb::BindUpsert>,
-    pub listeners: HashMap<ListenerKey, pb::ListenerUpsert>,
-    pub routes: HashMap<RouteKey, pb::HttpRouteUpsert>,
     pub secrets: HashMap<SecretKey, pb::SecretUpsert>,
     pub extensions: HashMap<ExtensionKey, pb::ExtensionUpsert>,
     pub inference_pools: HashMap<InferencePoolKey, pb::InferencePoolUpsert>,
@@ -62,11 +59,8 @@ fn diff_into(
     use pb::remove::Key;
     use pb::upsert::Body;
 
-    diff_binds(prev, next, upserts, removes);
     diff_secrets(prev, next, upserts, removes);
     diff_extensions(prev, next, upserts, removes);
-    diff_listeners(prev, next, upserts, removes);
-    diff_routes(prev, next, upserts, removes);
 
     let (ups, rms) = diff_map(&prev.worker_sets, &next.worker_sets);
     upserts.extend(ups.map(|s| upsert(Body::WorkerSet(s.clone()))));
@@ -113,76 +107,6 @@ fn diff_map<'a, K: Eq + Hash, V: PartialEq>(
         .map(|(_, v)| v);
     let removes = prev.keys().filter(|k| !next.contains_key(k));
     (upserts, removes)
-}
-
-fn diff_binds(
-    prev: &Snapshot,
-    next: &Snapshot,
-    upserts: &mut Vec<pb::Upsert>,
-    removes: &mut Vec<pb::Remove>,
-) {
-    let keys: HashSet<&BindKey> = prev.binds.keys().chain(next.binds.keys()).collect();
-    for k in keys {
-        match (prev.binds.get(k), next.binds.get(k)) {
-            (Some(p), Some(n)) if p == n => {}
-            (_, Some(n)) => upserts.push(pb::Upsert {
-                body: Some(pb::upsert::Body::Bind(n.clone())),
-            }),
-            (Some(_), None) => removes.push(pb::Remove {
-                key: Some(pb::remove::Key::Bind(pb::BindKey { name: k.0.clone() })),
-            }),
-            (None, None) => unreachable!(),
-        }
-    }
-}
-
-fn diff_listeners(
-    prev: &Snapshot,
-    next: &Snapshot,
-    upserts: &mut Vec<pb::Upsert>,
-    removes: &mut Vec<pb::Remove>,
-) {
-    let keys: HashSet<&ListenerKey> = prev.listeners.keys().chain(next.listeners.keys()).collect();
-    for k in keys {
-        match (prev.listeners.get(k), next.listeners.get(k)) {
-            (Some(p), Some(n)) if p == n => {}
-            (_, Some(n)) => upserts.push(pb::Upsert {
-                body: Some(pb::upsert::Body::Listener(n.clone())),
-            }),
-            (Some(_), None) => removes.push(pb::Remove {
-                key: Some(pb::remove::Key::Listener(pb::ListenerKey {
-                    bind: k.bind.0.clone(),
-                    name: k.name.clone(),
-                })),
-            }),
-            (None, None) => unreachable!(),
-        }
-    }
-}
-
-fn diff_routes(
-    prev: &Snapshot,
-    next: &Snapshot,
-    upserts: &mut Vec<pb::Upsert>,
-    removes: &mut Vec<pb::Remove>,
-) {
-    let keys: HashSet<&RouteKey> = prev.routes.keys().chain(next.routes.keys()).collect();
-    for k in keys {
-        match (prev.routes.get(k), next.routes.get(k)) {
-            (Some(p), Some(n)) if p == n => {}
-            (_, Some(n)) => upserts.push(pb::Upsert {
-                body: Some(pb::upsert::Body::HttpRoute(n.clone())),
-            }),
-            (Some(_), None) => removes.push(pb::Remove {
-                key: Some(pb::remove::Key::HttpRoute(pb::RouteKey {
-                    bind: k.listener.bind.0.clone(),
-                    listener: k.listener.name.clone(),
-                    name: k.name.clone(),
-                })),
-            }),
-            (None, None) => unreachable!(),
-        }
-    }
 }
 
 fn diff_secrets(

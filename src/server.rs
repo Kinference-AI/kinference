@@ -108,7 +108,6 @@ pub async fn run() -> Result<()> {
         .map(|((listener, state), (policy, secrets))| {
             let publisher = configstream::spawn_publisher(
                 cfg.gateway.clone(),
-                cfg.data_plane.clone(),
                 PublisherHandles {
                     policy,
                     pools: handles.pools.clone(),

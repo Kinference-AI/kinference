@@ -2,7 +2,8 @@ use super::*;
 
 use std::collections::HashMap;
 
-use gateway_state::{BindKey, ListenerKey, RouteKey, SecretKey};
+use gateway_state::{InferencePoolKey, SecretKey};
+use kinference_policy::PoolKey;
 
 /// A stream whose first update held no worker.
 fn idle_stream() -> BlockStream {
@@ -13,61 +14,35 @@ fn idle_stream() -> BlockStream {
     )
 }
 
-fn bind_upsert(name: &str, port: u32) -> pb::BindUpsert {
-    pb::BindUpsert {
-        name: name.into(),
-        address: "0.0.0.0".into(),
-        port,
-        bind_protocol: pb::BindProtocol::Http as i32,
-    }
-}
-
-fn slice_with_bind(name: &str, port: u32) -> Snapshot {
+/// A snapshot of one certificate secret `demo/{name}`.
+fn slice_with_secret(name: &str, cert: &str) -> Snapshot {
     let mut snap = Snapshot::default();
-    snap.binds
-        .insert(BindKey::new(name), bind_upsert(name, port));
+    snap.secrets.insert(
+        SecretKey::new("demo", name),
+        pb::SecretUpsert {
+            namespace: "demo".into(),
+            name: name.into(),
+            r#type: pb::SecretType::Tls as i32,
+            data: HashMap::from([
+                ("tls.crt".to_string(), cert.as_bytes().to_vec()),
+                ("tls.key".to_string(), b"key".to_vec()),
+            ]),
+        },
+    );
     snap
 }
 
 /// One resource of every kind except an extension.
 fn slice_with_every_entity() -> Snapshot {
-    let mut snap = slice_with_bind("b", 443);
-    snap.secrets.insert(
-        SecretKey::new("demo", "tls"),
-        pb::SecretUpsert {
-            namespace: "demo".into(),
-            name: "tls".into(),
-            r#type: pb::SecretType::Tls as i32,
-            data: HashMap::from([
-                ("tls.crt".to_string(), b"cert".to_vec()),
-                ("tls.key".to_string(), b"key".to_vec()),
-            ]),
-        },
+    let mut snap = slice_with_secret("tls", "cert");
+    snap.worker_sets.insert(
+        PoolKey::namespaced("demo", "set"),
+        pb::WorkerSetUpsert::default(),
     );
-    snap.listeners.insert(
-        ListenerKey::new(BindKey::new("b"), "l"),
-        pb::ListenerUpsert {
-            key: Some(pb::ListenerKey {
-                bind: "b".into(),
-                name: "l".into(),
-            }),
-            hostname: String::new(),
-            has_hostname: false,
-            tls: None,
-        },
-    );
-    snap.routes.insert(
-        RouteKey::new(ListenerKey::new(BindKey::new("b"), "l"), "r"),
-        pb::HttpRouteUpsert {
-            key: Some(pb::RouteKey {
-                bind: "b".into(),
-                listener: "l".into(),
-                name: "r".into(),
-            }),
-            matches: vec![],
-            filters: vec![],
-            inference_pool: None,
-        },
+    snap.workers.insert(1, pb::WorkerUpsert::default());
+    snap.inference_pools.insert(
+        InferencePoolKey::new("demo", "pool"),
+        pb::InferencePoolUpsert::default(),
     );
     snap
 }
@@ -98,15 +73,15 @@ fn bootstrap_carries_every_entity_in_the_slice() {
             .any(pred)
     };
     assert_eq!(update.upserts.len(), 4, "one upsert per entity kind");
-    assert!(has(|b| matches!(b, pb::upsert::Body::Bind(_))), "bind");
     assert!(has(|b| matches!(b, pb::upsert::Body::Secret(_))), "secret");
     assert!(
-        has(|b| matches!(b, pb::upsert::Body::Listener(_))),
-        "listener"
+        has(|b| matches!(b, pb::upsert::Body::WorkerSet(_))),
+        "worker set"
     );
+    assert!(has(|b| matches!(b, pb::upsert::Body::Worker(_))), "worker");
     assert!(
-        has(|b| matches!(b, pb::upsert::Body::HttpRoute(_))),
-        "route"
+        has(|b| matches!(b, pb::upsert::Body::InferencePool(_))),
+        "inference pool"
     );
 }
 
@@ -115,7 +90,7 @@ async fn publish_emits_diff_to_existing_subscriber() {
     let state = ServerState::new();
     let mut rx = state.subscribe();
 
-    state.publish(&slice_with_bind("b", 80));
+    state.publish(&slice_with_secret("s", "one"));
 
     let delta = rx.recv().await.expect("delta received");
     assert_eq!(delta.upserts.len(), 1);
@@ -125,13 +100,13 @@ async fn publish_emits_diff_to_existing_subscriber() {
 #[tokio::test]
 async fn publish_with_no_subscribers_does_not_fail() {
     let state = ServerState::new();
-    state.publish(&slice_with_bind("b", 80));
+    state.publish(&slice_with_secret("s", "one"));
 }
 
 #[tokio::test]
 async fn an_empty_snapshot_emits_every_remove() {
     let state = ServerState::new();
-    state.publish(&slice_with_bind("b", 80));
+    state.publish(&slice_with_secret("s", "one"));
 
     let mut rx = state.subscribe();
 
@@ -145,11 +120,11 @@ async fn an_empty_snapshot_emits_every_remove() {
 #[tokio::test]
 async fn changed_value_yields_upsert_delta() {
     let state = ServerState::new();
-    state.publish(&slice_with_bind("b", 80));
+    state.publish(&slice_with_secret("s", "one"));
 
     let mut rx = state.subscribe();
 
-    state.publish(&slice_with_bind("b", 81));
+    state.publish(&slice_with_secret("s", "two"));
 
     let delta = rx.recv().await.expect("delta received");
     assert_eq!(delta.upserts.len(), 1);
@@ -200,7 +175,7 @@ async fn subscribe_before_publish_avoids_missing_delta() {
     let state = ServerState::new();
 
     let mut rx = state.subscribe();
-    state.publish(&slice_with_bind("b", 80));
+    state.publish(&slice_with_secret("s", "one"));
 
     let bootstrap = state.bootstrap();
     assert_eq!(bootstrap.upserts.len(), 1);

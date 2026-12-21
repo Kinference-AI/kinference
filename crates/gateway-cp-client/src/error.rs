@@ -35,13 +35,6 @@ pub enum Error {
         source: http::header::InvalidHeaderValue,
     },
 
-    #[error("invalid regex `{pattern}`: {source}")]
-    InvalidRegex {
-        pattern: String,
-        #[source]
-        source: regex::Error,
-    },
-
     #[error("invalid secret `{name}`: {source}")]
     InvalidSecret {
         name: String,
@@ -63,9 +56,6 @@ pub enum Error {
         expected: Option<u64>,
         got: u64,
     },
-
-    #[error(transparent)]
-    Store(#[from] gateway_state::StoreError),
 
     #[error("control-plane transport error: {0}")]
     Transport(#[from] tonic::transport::Error),

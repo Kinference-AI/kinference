@@ -9,7 +9,6 @@ use gateway_cp_proto::v1::config_stream_client::ConfigStreamClient;
 use k8s_openapi::ByteString;
 use k8s_openapi::api::core::v1::Secret;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use kinference_configstream::config::DataPlaneConfig;
 use kinference_configstream::server::{BlockSource, Listener, LoadSource, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
 use kinference_configstream::translate::{Fleet, translate};
@@ -71,19 +70,37 @@ async fn hello_gets_an_empty_sync_and_cancel_ends_the_stream() {
         .expect("no panic");
 }
 
-/// The first sync holds the bind and the listener on the inbound port, and
-/// no extension. Every client id gets the same snapshot.
+/// The kind of an upsert. The match has no wildcard arm, so it names every
+/// kind that the stream can send.
+fn kind(body: &pb::upsert::Body) -> &'static str {
+    match body {
+        pb::upsert::Body::Secret(_) => "secret",
+        pb::upsert::Body::Extension(_) => "extension",
+        pb::upsert::Body::InferencePool(_) => "inference pool",
+        pb::upsert::Body::WorkerSet(_) => "worker set",
+        pb::upsert::Body::Worker(_) => "worker",
+        pb::upsert::Body::WorkerLoad(_) => "worker load",
+    }
+}
+
+/// Every client id gets the same snapshot, and a snapshot without an
+/// accepted pool is empty.
 #[tokio::test]
-async fn every_client_gets_the_bind_and_the_listener_of_the_inbound_port() {
-    let data_plane: DataPlaneConfig =
-        serde_json::from_value(serde_json::json!({"inbound_port": 9090})).expect("parses");
-    let state = Arc::new(ServerState::new());
-    state.publish(&translate(
-        &data_plane,
+async fn every_client_gets_the_same_snapshot() {
+    let mut snapshot = translate(
         &PolicyIndex::listed_empty(),
         &Fleet::default(),
         &SecretIndex::listed_empty(),
-    ));
+    );
+    assert_eq!(snapshot, Snapshot::default());
+    snapshot.workers.insert(7, pb::WorkerUpsert::default());
+    snapshot.inference_pools.insert(
+        gateway_state::InferencePoolKey::new("prod", "chat"),
+        pb::InferencePoolUpsert::default(),
+    );
+
+    let state = Arc::new(ServerState::new());
+    state.publish(&snapshot);
     let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr = listener.local_addr().unwrap();
     let cancel = CancellationToken::new();
@@ -110,24 +127,12 @@ async fn every_client_gets_the_bind_and_the_listener_of_the_inbound_port() {
         let first = updates.message().await.expect("status").expect("update");
         assert!(first.sync_complete);
         assert!(first.removes.is_empty(), "{:?}", first.removes);
-        let mut binds = Vec::new();
-        let mut listeners = Vec::new();
-        for upsert in first.upserts {
-            match upsert.body.expect("body") {
-                pb::upsert::Body::Bind(bind) => binds.push((bind.name, bind.port)),
-                pb::upsert::Body::Listener(l) => {
-                    let key = l.key.expect("key");
-                    listeners.push((key.bind, key.name, l.has_hostname, l.tls.is_some()));
-                }
-                other => panic!("unexpected upsert: {other:?}"),
-            }
-        }
-        assert_eq!(binds, [("inbound:9090".to_string(), 9090)], "{client_id}");
-        assert_eq!(
-            listeners,
-            [("inbound:9090".to_string(), "http".to_string(), false, false)],
-            "{client_id}",
-        );
+        let kinds: Vec<&str> = first
+            .upserts
+            .iter()
+            .map(|u| kind(u.body.as_ref().expect("body")))
+            .collect();
+        assert_eq!(kinds, ["worker", "inference pool"], "{client_id}");
     }
     cancel.cancel();
 }
@@ -189,7 +194,6 @@ async fn hello_gets_the_dial_settings_and_the_credential_of_a_provider() {
 
     let state = Arc::new(ServerState::new());
     state.publish(&translate(
-        &DataPlaneConfig::default(),
         &policy,
         &Fleet::default(),
         &SecretIndex::build(&[secret]),

@@ -237,17 +237,12 @@ fn a_list_of_gateways_or_another_unknown_gateway_key_fails_parse() {
 }
 
 #[test]
-fn the_inbound_port_of_the_data_plane_defaults_to_8080() {
-    assert_eq!(minimal().data_plane.inbound_port.get(), 8080);
-    let cfg = parse(json!({
+fn a_data_plane_section_is_an_unknown_key() {
+    parse(json!({
         "profile": [{"name": "t"}],
         "data_plane": {"inbound_port": 9090},
     }))
-    .expect("parses");
-    assert_eq!(cfg.data_plane.inbound_port.get(), 9090);
-    for bad in [json!({"inbound_port": 0}), json!({"port": 8080})] {
-        parse(json!({"data_plane": bad})).expect_err("rejected at parse");
-    }
+    .expect_err("rejected at parse");
 }
 
 #[test]

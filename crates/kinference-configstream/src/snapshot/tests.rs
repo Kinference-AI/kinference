@@ -1,14 +1,5 @@
 use super::*;
 
-fn upsert_bind(name: &str, port: u32) -> pb::BindUpsert {
-    pb::BindUpsert {
-        name: name.into(),
-        address: "0.0.0.0".into(),
-        port,
-        bind_protocol: pb::BindProtocol::Http as i32,
-    }
-}
-
 fn upsert_secret(namespace: &str, name: &str, cert_pem: &str) -> pb::SecretUpsert {
     pb::SecretUpsert {
         namespace: namespace.into(),
@@ -24,7 +15,8 @@ fn upsert_secret(namespace: &str, name: &str, cert_pem: &str) -> pb::SecretUpser
 #[test]
 fn identical_snapshots_return_none() {
     let mut s = Snapshot::default();
-    s.binds.insert(BindKey::new("a"), upsert_bind("a", 80));
+    s.secrets
+        .insert(SecretKey::new("ns", "a"), upsert_secret("ns", "a", "80"));
     assert!(diff(&s, &s).is_none());
 }
 
@@ -32,7 +24,8 @@ fn identical_snapshots_return_none() {
 fn add_yields_upsert_only() {
     let prev = Snapshot::default();
     let mut next = Snapshot::default();
-    next.binds.insert(BindKey::new("a"), upsert_bind("a", 80));
+    next.secrets
+        .insert(SecretKey::new("ns", "a"), upsert_secret("ns", "a", "80"));
     let batch = diff(&prev, &next).expect("diff");
     assert_eq!(batch.upserts.len(), 1);
     assert!(batch.removes.is_empty(), "{:?}", batch.removes);
@@ -42,7 +35,8 @@ fn add_yields_upsert_only() {
 #[test]
 fn delete_yields_remove_only() {
     let mut prev = Snapshot::default();
-    prev.binds.insert(BindKey::new("a"), upsert_bind("a", 80));
+    prev.secrets
+        .insert(SecretKey::new("ns", "a"), upsert_secret("ns", "a", "80"));
     let next = Snapshot::default();
     let batch = diff(&prev, &next).expect("diff");
     assert!(batch.upserts.is_empty(), "{:?}", batch.upserts);
@@ -52,9 +46,11 @@ fn delete_yields_remove_only() {
 #[test]
 fn value_change_yields_upsert() {
     let mut prev = Snapshot::default();
-    prev.binds.insert(BindKey::new("a"), upsert_bind("a", 80));
+    prev.secrets
+        .insert(SecretKey::new("ns", "a"), upsert_secret("ns", "a", "80"));
     let mut next = Snapshot::default();
-    next.binds.insert(BindKey::new("a"), upsert_bind("a", 81));
+    next.secrets
+        .insert(SecretKey::new("ns", "a"), upsert_secret("ns", "a", "81"));
     let batch = diff(&prev, &next).expect("diff");
     assert_eq!(batch.upserts.len(), 1);
     assert!(batch.removes.is_empty(), "{:?}", batch.removes);
@@ -63,11 +59,15 @@ fn value_change_yields_upsert() {
 #[test]
 fn mixed_diff_has_both_upserts_and_removes() {
     let mut prev = Snapshot::default();
-    prev.binds.insert(BindKey::new("a"), upsert_bind("a", 80));
-    prev.binds.insert(BindKey::new("b"), upsert_bind("b", 81));
+    prev.secrets
+        .insert(SecretKey::new("ns", "a"), upsert_secret("ns", "a", "80"));
+    prev.secrets
+        .insert(SecretKey::new("ns", "b"), upsert_secret("ns", "b", "81"));
     let mut next = Snapshot::default();
-    next.binds.insert(BindKey::new("a"), upsert_bind("a", 80));
-    next.binds.insert(BindKey::new("c"), upsert_bind("c", 82));
+    next.secrets
+        .insert(SecretKey::new("ns", "a"), upsert_secret("ns", "a", "80"));
+    next.secrets
+        .insert(SecretKey::new("ns", "c"), upsert_secret("ns", "c", "82"));
     let batch = diff(&prev, &next).expect("diff");
     // b removed, c added.
     assert_eq!(batch.upserts.len(), 1);

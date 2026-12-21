@@ -170,14 +170,12 @@ implementation and a recorded one for tests. Only the leader writes.
 
 The config stream that gatewayd takes its config from. The snapshot that
 every gatewayd of the release receives, the difference between two
-snapshots, the server of `ConfigStream.Watch`, and the `gateway` and
-`data_plane` sections of the config. `translate` turns the `data_plane`
-section, the policy snapshot, the fleet's worker sets with their workers
-and the watched Secrets into one snapshot. The snapshot holds one
-cleartext bind on `data_plane.inbound_port`, one listener without a
-hostname, and a route for the pool that the release accepted. The snapshot
-also holds the fleet state of the accepted pool: the inference pool, its
-worker sets and the workers of those worker sets. Each provider
+snapshots, the server of `ConfigStream.Watch`, and the `gateway` section
+of the config. `translate` turns the policy snapshot, the fleet's worker
+sets with their workers and the watched Secrets into one snapshot. The
+snapshot holds the fleet state of the pool that the release accepted: the
+inference pool, its worker sets, the workers of those worker sets and the
+Secrets that its providers name. Each provider
 destination of the inference pool holds the provider's dial settings.
 The server sends the one snapshot to every gatewayd, and the `client_id`
 of a gatewayd only names it in the log. The publisher runs `translate`
