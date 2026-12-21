@@ -11,8 +11,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 
 use gateway_config::backend::{
-    AlpnProtocol, ApiKeyAuth, Backend, BackendAuth, BackendProtocol, BackendRef, BackendTls,
-    ClientAuthMethod, DialableBackend, Endpoint, OAuth2Auth, StaticBackend, TrustRoots,
+    AlpnProtocol, ApiKeyAuth, BackendAuth, BackendTls, ClientAuthMethod, OAuth2Auth, TrustRoots,
 };
 use gateway_config::bind::{Bind, BindProtocol};
 use gateway_config::extension::{ConfigValue, Extension, FailureMode, Limits, RequestBodyLimit};
@@ -28,9 +27,7 @@ use gateway_config::secret::{
     OpaqueSecret, Secret, SecretError, SecretRef, SecretValue, TLS_CERT_KEY, TLS_KEY_KEY, TlsSecret,
 };
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{
-    BackendKey, BindKey, ExtensionKey, ListenerKey, ProviderDial, RouteKey, SecretKey,
-};
+use gateway_state::{BindKey, ExtensionKey, ListenerKey, ProviderDial, RouteKey, SecretKey};
 use http::HeaderName;
 
 use crate::error::Error;
@@ -112,7 +109,6 @@ pub fn http_route(msg: pb::HttpRouteUpsert) -> Result<(ListenerKey, HttpRoute), 
     let parent = ListenerKey::new(BindKey::new(key.bind), key.listener);
 
     let matches: Result<Vec<HttpMatch>, Error> = msg.matches.into_iter().map(http_match).collect();
-    let backend_refs: Vec<BackendRef> = msg.backend_refs.into_iter().map(backend_ref).collect();
     let filters: Vec<HttpFilter> = msg.filters.into_iter().filter_map(http_filter).collect();
 
     Ok((
@@ -120,7 +116,7 @@ pub fn http_route(msg: pb::HttpRouteUpsert) -> Result<(ListenerKey, HttpRoute), 
         HttpRoute {
             name: key.name,
             matches: matches?,
-            backend_refs,
+            backend_refs: Vec::new(),
             filters,
             inference_pool: msg.inference_pool.map(|pool| InferencePoolRef {
                 namespace: pool.namespace,
@@ -128,47 +124,6 @@ pub fn http_route(msg: pb::HttpRouteUpsert) -> Result<(ListenerKey, HttpRoute), 
             }),
         },
     ))
-}
-
-/// # Errors
-/// Returns [`Error::MissingField`] if `kind` is unset,
-/// [`Error::InvalidValue`] for any endpoint with an unparseable
-/// address or an out-of-range port (or a dialable backend with an
-/// out-of-range port), [`Error::UnsupportedEnum`] if a protocol or
-/// ALPN enum is unrecognized, or [`Error::InvalidHeaderName`] if an
-/// API key names a header that is not one.
-pub fn backend(msg: pb::BackendUpsert) -> Result<Backend, Error> {
-    let kind = msg.kind.ok_or(Error::MissingField("BackendUpsert.kind"))?;
-    match kind {
-        pb::backend_upsert::Kind::EndpointSet(set) => {
-            let endpoints: Result<Vec<Endpoint>, Error> =
-                set.endpoints.into_iter().map(endpoint).collect();
-            let protocol = backend_protocol(set.protocol)?;
-            Ok(Backend::Static(StaticBackend {
-                name: msg.name,
-                endpoints: endpoints?,
-                protocol,
-            }))
-        }
-        pb::backend_upsert::Kind::Dialable(d) => Ok(Backend::Dialable(dialable(msg.name, d)?)),
-    }
-}
-
-fn dialable(name: String, msg: pb::Dialable) -> Result<DialableBackend, Error> {
-    let port: u16 = msg.port.try_into().map_err(|_| Error::InvalidValue {
-        field: "Dialable.port",
-        value: msg.port.to_string(),
-    })?;
-    Ok(DialableBackend {
-        name,
-        host: msg.host,
-        port,
-        // A path prefix is absolute, so the empty string is the one
-        // value that cannot have been asked for: it means unset.
-        path_prefix: non_empty(msg.path_prefix),
-        tls: msg.tls.map(backend_tls).transpose()?,
-        auth: msg.auth.map(backend_auth).transpose()?.map(Box::new),
-    })
 }
 
 /// # Errors
@@ -367,10 +322,6 @@ pub fn route_key(msg: pb::RouteKey) -> RouteKey {
     )
 }
 
-pub fn backend_key(msg: pb::BackendKey) -> BackendKey {
-    BackendKey::new(msg.name)
-}
-
 pub fn secret_key(msg: pb::SecretKey) -> SecretKey {
     SecretKey::new(msg.namespace, msg.name)
 }
@@ -487,13 +438,6 @@ fn path_match(msg: pb::PathMatch) -> Result<PathMatch, Error> {
     }
 }
 
-fn backend_ref(msg: pb::BackendRef) -> BackendRef {
-    BackendRef {
-        name: msg.name,
-        weight: msg.weight,
-    }
-}
-
 /// Returns `None` for unknown / future filter kinds, with the oneof
 /// decoded to nothing. Every known filter is a ref to an `Extension`
 /// object.
@@ -507,39 +451,12 @@ fn http_filter(msg: pb::HttpFilter) -> Option<HttpFilter> {
     }
 }
 
-fn endpoint(msg: pb::Endpoint) -> Result<Endpoint, Error> {
-    let address: IpAddr = msg.address.parse().map_err(|_| Error::InvalidValue {
-        field: "Endpoint.address",
-        value: msg.address.clone(),
-    })?;
-    let port: u16 = msg.port.try_into().map_err(|_| Error::InvalidValue {
-        field: "Endpoint.port",
-        value: msg.port.to_string(),
-    })?;
-    Ok(Endpoint {
-        name: msg.name,
-        address,
-        port,
-    })
-}
-
 fn bind_protocol(value: i32) -> Result<BindProtocol, Error> {
     match pb::BindProtocol::try_from(value) {
         Ok(pb::BindProtocol::Http) => Ok(BindProtocol::Http),
         Ok(pb::BindProtocol::Tls) => Ok(BindProtocol::Tls),
         Ok(pb::BindProtocol::Unspecified) | Err(_) => Err(Error::UnsupportedEnum {
             kind: "BindProtocol",
-            value,
-        }),
-    }
-}
-
-fn backend_protocol(value: i32) -> Result<BackendProtocol, Error> {
-    match pb::BackendProtocol::try_from(value) {
-        Ok(pb::BackendProtocol::Http1) => Ok(BackendProtocol::Http1),
-        Ok(pb::BackendProtocol::Http2) => Ok(BackendProtocol::Http2),
-        Ok(pb::BackendProtocol::Unspecified) | Err(_) => Err(Error::UnsupportedEnum {
-            kind: "BackendProtocol",
             value,
         }),
     }
@@ -743,7 +660,6 @@ mod tests {
                 name: "r".into(),
             }),
             matches: vec![],
-            backend_refs: vec![],
             filters: vec![],
             inference_pool,
         };
@@ -781,7 +697,6 @@ mod tests {
                 }],
                 vec![],
             )],
-            backend_refs: vec![],
             filters: vec![],
             inference_pool: None,
         };
@@ -805,7 +720,6 @@ mod tests {
                 }],
                 vec![],
             )],
-            backend_refs: vec![],
             filters: vec![],
             inference_pool: None,
         };

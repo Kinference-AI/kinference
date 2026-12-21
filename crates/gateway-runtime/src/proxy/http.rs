@@ -2296,7 +2296,6 @@ mod tests {
                     namespace: "infra".into(),
                     uid: None,
                     labels: std::collections::BTreeMap::new(),
-                    backend_key: "provider/infra/vendor".into(),
                     backend: None,
                     api: kinference_policy::crd::ApiFormat::OpenAI,
                     path: None,

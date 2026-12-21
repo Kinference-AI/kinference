@@ -2,16 +2,13 @@
 //! sets and the watched Secrets to the one snapshot that every gatewayd of
 //! the release receives. Pure: it takes data and returns data.
 //!
-//! Endpoints and backend references are sorted by name, so that two calls
-//! over the same input give equal snapshots and `diff` sends nothing.
+pub mod dial;
 
-pub mod dialable;
-
-use std::collections::{BTreeSet, HashMap};
-use std::net::{Ipv4Addr, SocketAddr};
+use std::collections::HashMap;
+use std::net::Ipv4Addr;
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{BackendKey, BindKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey};
+use gateway_state::{BindKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey};
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
 use kinference_policy::crd::ApiFormat;
 use kinference_policy::resolve::{
@@ -22,7 +19,7 @@ use kinference_policy::{PoolId, PoolKey};
 
 use crate::config::DataPlaneConfig;
 use crate::snapshot::{Snapshot, worker_set_key};
-use dialable::{credential, dialable, provider_dial};
+use dial::{credential, provider_dial};
 
 /// The API calls that the picker supports.
 const API_PATHS: [&str; 3] = [
@@ -36,8 +33,7 @@ const API_PATHS: [&str; 3] = [
 pub struct Worker {
     pub id: u64,
     pub name: String,
-    /// The address that a pick names. `backend` leaves the worker out of
-    /// the endpoints when the address is not `ip:port`.
+    /// The address that a pick names.
     pub score_addr: String,
     pub http_url: Option<String>,
     /// Each served model and its context length.
@@ -73,7 +69,7 @@ const LISTENER: &str = "http";
 /// One bind on the inbound port and one listener without a hostname or TLS.
 /// For an accepted pool, the snapshot also holds the inference pool, its
 /// worker sets and their workers, and when the pool has a destination, one
-/// route, the backends of the pool and the secrets that its providers name.
+/// route and the secrets that its providers name.
 /// Without a route, gatewayd answers 404.
 pub fn translate(
     data_plane: &DataPlaneConfig,
@@ -111,19 +107,12 @@ pub fn translate(
         return snapshot;
     };
     insert_inference_pool(&mut snapshot, pool, fleet);
-    // A pick could choose no backend of a route without a backend
-    // reference.
+    // A pick has nothing to choose in a pool without a destination.
     if pool.destinations.is_empty() {
         return snapshot;
     }
-    for ws in pool.local_destinations() {
-        snapshot
-            .backends
-            .entry(BackendKey::new(backend_name(ws)))
-            .or_insert_with(|| backend(ws, fleet));
-    }
     for p in providers(pool) {
-        insert_provider(&mut snapshot, p, secrets);
+        insert_provider_secrets(&mut snapshot, p, secrets);
     }
     snapshot.routes.insert(
         RouteKey::new(listener_key, route_name(pool)),
@@ -159,53 +148,35 @@ fn route_name(pool: &ResolvedPool) -> String {
     format!("{}/{}", pool.namespace, pool.name)
 }
 
-/// The prefix keeps the name apart from the `provider/{namespace}/{name}`
-/// key of a provider's backend.
-fn backend_name(ws: &ResolvedWorkerSet) -> String {
-    format!("workerset/{}/{}", ws.namespace, ws.name)
-}
-
 fn providers(pool: &ResolvedPool) -> impl Iterator<Item = &ResolvedProvider> {
     pool.destinations
         .iter()
         .filter_map(ResolvedDestination::as_provider)
 }
 
-/// The dialable backend of `p`, and the secrets that `p` names.
+/// The secrets that `p` names.
 ///
-/// A backend travels without a secret that is absent. gatewayd then fails
+/// A provider travels without a secret that is absent. gatewayd then fails
 /// the dial until the secret arrives.
-fn insert_provider(snapshot: &mut Snapshot, p: &ResolvedProvider, secrets: &SecretIndex) {
-    let name = p.backend_key.clone();
-    let key = BackendKey::new(&name);
-    if snapshot.backends.contains_key(&key) {
-        return;
-    }
+fn insert_provider_secrets(snapshot: &mut Snapshot, p: &ResolvedProvider, secrets: &SecretIndex) {
     let Some(backend) = &p.backend else {
         unreachable!("resolve gives every provider a backend");
     };
-    let dialable = dialable(&p.namespace, backend);
-    if let Some(ca) = dialable.tls.as_ref().and_then(|tls| tls.ca.as_ref())
+    let dial = provider_dial(&p.namespace, backend);
+    if let Some(ca) = dial.tls.as_ref().and_then(|tls| tls.ca.as_ref())
         && let Some(secret) = tls_secret(&ca.namespace, &ca.name, secrets)
     {
         snapshot
             .secrets
             .insert(SecretKey::new(&ca.namespace, &ca.name), secret);
     }
-    if let Some((secret, data_key)) = credential(&dialable) {
+    if let Some((secret, data_key)) = credential(&dial) {
         insert_credential(snapshot, secret, data_key, secrets);
     }
-    snapshot.backends.insert(
-        key,
-        pb::BackendUpsert {
-            name,
-            kind: Some(pb::backend_upsert::Kind::Dialable(dialable)),
-        },
-    );
 }
 
 /// Adds one data key of a Secret to the snapshot's opaque secret. Only the
-/// referenced key travels, and several backends may name several keys of
+/// referenced key travels, and several providers may name several keys of
 /// one Secret, so the keys merge.
 ///
 /// A secret has one shape on the stream. A Secret that a CA reference also
@@ -300,9 +271,6 @@ fn provider_destination(p: &ResolvedProvider) -> pb::ProviderDestination {
         namespace: p.namespace.clone(),
         name: p.name.clone(),
         labels: p.labels.clone().into_iter().collect(),
-        backend: Some(pb::BackendKey {
-            name: p.backend_key.clone(),
-        }),
         dial: p
             .backend
             .as_deref()
@@ -425,35 +393,8 @@ fn worker(w: &Worker, set: &PoolKey) -> pb::WorkerUpsert {
     }
 }
 
-/// A worker set without a registered worker gets a backend with no
-/// endpoints.
-fn backend(ws: &ResolvedWorkerSet, fleet: &Fleet) -> pb::BackendUpsert {
-    let mut endpoints: Vec<pb::Endpoint> = fleet
-        .worker_sets
-        .get(&ws.pool_id)
-        .into_iter()
-        .flat_map(|set| &set.workers)
-        .filter_map(|w| {
-            let addr: SocketAddr = w.score_addr.parse().ok()?;
-            Some(pb::Endpoint {
-                name: w.name.clone(),
-                address: addr.ip().to_string(),
-                port: u32::from(addr.port()),
-            })
-        })
-        .collect();
-    endpoints.sort_by(|a, b| a.name.cmp(&b.name));
-    pb::BackendUpsert {
-        name: backend_name(ws),
-        kind: Some(pb::backend_upsert::Kind::EndpointSet(pb::EndpointSet {
-            endpoints,
-            protocol: pb::BackendProtocol::Http1 as i32,
-        })),
-    }
-}
-
-/// The route of the listener: each API path for every host, the reference
-/// to `pool`, and every destination of `pool`.
+/// The route of the listener: each API path for every host, and the
+/// reference to `pool`.
 fn route(bind: &str, pool: &ResolvedPool) -> pb::HttpRouteUpsert {
     let matches = API_PATHS
         .iter()
@@ -465,16 +406,6 @@ fn route(bind: &str, pool: &ResolvedPool) -> pb::HttpRouteUpsert {
             ..Default::default()
         })
         .collect();
-    // Sorted by name.
-    let names: BTreeSet<String> = pool
-        .local_destinations()
-        .map(backend_name)
-        .chain(providers(pool).map(|p| p.backend_key.clone()))
-        .collect();
-    let backend_refs = names
-        .into_iter()
-        .map(|name| pb::BackendRef { name, weight: 1 })
-        .collect();
     pb::HttpRouteUpsert {
         key: Some(pb::RouteKey {
             bind: bind.to_string(),
@@ -482,7 +413,6 @@ fn route(bind: &str, pool: &ResolvedPool) -> pb::HttpRouteUpsert {
             name: route_name(pool),
         }),
         matches,
-        backend_refs,
         filters: Vec::new(),
         inference_pool: Some(pb::InferencePoolKey {
             namespace: pool.namespace.clone(),
@@ -554,18 +484,6 @@ mod tests {
                 })
                 .collect(),
         }
-    }
-
-    fn endpoints(snapshot: &Snapshot, backend: &str) -> Vec<(String, String, u32)> {
-        let upsert = &snapshot.backends[&BackendKey::new(backend)];
-        let Some(pb::backend_upsert::Kind::EndpointSet(set)) = &upsert.kind else {
-            panic!("expected an endpoint set: {upsert:?}");
-        };
-        assert_eq!(set.protocol, pb::BackendProtocol::Http1 as i32);
-        set.endpoints
-            .iter()
-            .map(|e| (e.name.clone(), e.address.clone(), e.port))
-            .collect()
     }
 
     fn listener_key() -> ListenerKey {
@@ -647,19 +565,6 @@ mod tests {
                 ("", false, exact, "/v1/messages/count_tokens"),
             ],
         );
-        assert_eq!(
-            route.backend_refs,
-            [
-                pb::BackendRef {
-                    name: "workerset/prod/a".to_string(),
-                    weight: 1,
-                },
-                pb::BackendRef {
-                    name: "workerset/prod/b".to_string(),
-                    weight: 1,
-                },
-            ],
-        );
         assert_eq!(route.filters, []);
         assert_eq!(
             route.inference_pool,
@@ -669,38 +574,6 @@ mod tests {
             }),
         );
         assert!(snapshot.extensions.is_empty());
-    }
-
-    #[test]
-    fn a_worker_set_gives_one_backend_with_its_workers_sorted_by_name() {
-        let a = PoolId::from_raw(1);
-        let policy = index(
-            &[pool("prod", "chat", &["a", "empty"])],
-            &[
-                worker_set("prod", "a", a),
-                worker_set("prod", "empty", PoolId::from_raw(2)),
-            ],
-        );
-        let workers = fleet(vec![(
-            a,
-            "a",
-            vec![
-                worker(2, "pod-b", "10.0.0.2:8000"),
-                worker(1, "pod-a", "10.0.0.1:8000"),
-                worker(3, "pod-c", "vllm.example.com:8000"),
-            ],
-        )]);
-        let snapshot = translate_on_8080(&policy, &workers);
-
-        assert_eq!(snapshot.backends.len(), 2);
-        assert_eq!(
-            endpoints(&snapshot, "workerset/prod/a"),
-            [
-                ("pod-a".to_string(), "10.0.0.1".to_string(), 8000),
-                ("pod-b".to_string(), "10.0.0.2".to_string(), 8000),
-            ],
-        );
-        assert!(endpoints(&snapshot, "workerset/prod/empty").is_empty());
     }
 
     /// The snapshot holds the accepted pool, its worker sets and their
@@ -781,7 +654,6 @@ mod tests {
             let snapshot = translate_on_8080(&policy, &Fleet::default());
             assert_eq!(snapshot.listeners.len(), 1);
             assert!(snapshot.routes.is_empty());
-            assert!(snapshot.backends.is_empty());
         }
     }
 
@@ -823,62 +695,33 @@ mod tests {
         )
     }
 
-    fn dialable_of<'a>(snapshot: &'a Snapshot, backend: &str) -> &'a pb::Dialable {
-        let upsert = &snapshot.backends[&BackendKey::new(backend)];
-        assert_eq!(upsert.name, backend);
-        let Some(pb::backend_upsert::Kind::Dialable(d)) = &upsert.kind else {
-            panic!("expected a dialable backend: {upsert:?}");
-        };
-        d
+    /// The provider destinations of `prod/chat`, in the pool's order.
+    fn provider_destinations(snapshot: &Snapshot) -> Vec<&pb::ProviderDestination> {
+        snapshot.inference_pools[&InferencePoolKey::new("prod", "chat")]
+            .destinations
+            .iter()
+            .filter_map(|d| match &d.kind {
+                Some(pb::destination::Kind::Provider(p)) => Some(p),
+                _ => None,
+            })
+            .collect()
     }
 
-    fn backend_refs(snapshot: &Snapshot) -> Vec<&str> {
-        let route = snapshot.routes.values().next().expect("a route");
-        route.backend_refs.iter().map(|r| r.name.as_str()).collect()
+    fn provider_names(snapshot: &Snapshot) -> Vec<&str> {
+        provider_destinations(snapshot)
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect()
     }
 
-    #[test]
-    fn a_provider_gives_a_dialable_backend_under_its_own_key() {
-        let snapshot = translate_providers(
-            &[keyed_provider("openai", "openai-key", "token")],
-            &[k8s_secret("prod", "openai-key", &[("token", b"sk-1")])],
-        );
-
-        let d = dialable_of(&snapshot, "provider/prod/openai");
-        assert_eq!((d.host.as_str(), d.port), ("openai.example.com", 443));
-        assert_eq!(d.path_prefix, "/v1");
-        assert!(d.tls.is_some());
-        let (secret, data_key) = credential(d).unwrap();
-        assert_eq!(
-            (secret.namespace.as_str(), secret.name.as_str(), data_key),
-            ("prod", "openai-key", "token"),
-        );
-        assert_eq!(snapshot.backends.len(), 2);
-
-        let route = snapshot.routes.values().next().unwrap();
-        assert_eq!(
-            route.backend_refs,
-            [
-                pb::BackendRef {
-                    name: "provider/prod/openai".to_string(),
-                    weight: 1,
-                },
-                pb::BackendRef {
-                    name: "workerset/prod/a".to_string(),
-                    weight: 1,
-                },
-            ],
-        );
-        let pool = &snapshot.inference_pools[&InferencePoolKey::new("prod", "chat")];
-        let key = pool.destinations.iter().find_map(|d| match &d.kind {
-            Some(pb::destination::Kind::Provider(p)) => p.backend.as_ref(),
-            _ => None,
-        });
-        assert_eq!(key.unwrap().name, "provider/prod/openai");
+    fn dial_of<'a>(snapshot: &'a Snapshot, provider: &str) -> &'a pb::ProviderDial {
+        provider_destinations(snapshot)
+            .into_iter()
+            .find(|p| p.name == provider)
+            .and_then(|p| p.dial.as_ref())
+            .expect("a provider with dial settings")
     }
 
-    /// The provider's destination holds the same dial settings as the
-    /// provider's backend.
     #[test]
     fn a_provider_destination_holds_its_dial_settings() {
         let snapshot = translate_providers(
@@ -886,21 +729,15 @@ mod tests {
             &[k8s_secret("prod", "openai-key", &[("token", b"sk-1")])],
         );
 
-        let pool = &snapshot.inference_pools[&InferencePoolKey::new("prod", "chat")];
-        let dial = pool
-            .destinations
-            .iter()
-            .find_map(|d| match &d.kind {
-                Some(pb::destination::Kind::Provider(p)) => p.dial.as_ref(),
-                _ => None,
-            })
-            .unwrap();
-        let backend = dialable_of(&snapshot, "provider/prod/openai");
+        let dial = dial_of(&snapshot, "openai");
         assert_eq!((dial.host.as_str(), dial.port), ("openai.example.com", 443));
         assert_eq!(dial.path_prefix, "/v1");
-        assert_eq!(dial.tls, backend.tls);
-        assert_eq!(dial.auth, backend.auth);
-        assert_eq!(credential(backend).unwrap().1, "token");
+        assert!(dial.tls.is_some());
+        let (secret, data_key) = credential(dial).unwrap();
+        assert_eq!(
+            (secret.namespace.as_str(), secret.name.as_str(), data_key),
+            ("prod", "openai-key", "token"),
+        );
     }
 
     #[test]
@@ -953,7 +790,7 @@ mod tests {
     }
 
     #[test]
-    fn a_backend_travels_without_a_credential_that_is_absent() {
+    fn a_provider_travels_without_a_credential_that_is_absent() {
         for secrets in [
             vec![],
             vec![k8s_secret("prod", "openai-key", &[("other", b"sk-1")])],
@@ -961,12 +798,7 @@ mod tests {
             let snapshot =
                 translate_providers(&[keyed_provider("openai", "openai-key", "token")], &secrets);
             assert!(snapshot.secrets.is_empty(), "{secrets:?}");
-            assert_eq!(
-                credential(dialable_of(&snapshot, "provider/prod/openai"))
-                    .unwrap()
-                    .1,
-                "token"
-            );
+            assert_eq!(credential(dial_of(&snapshot, "openai")).unwrap().1, "token");
         }
     }
 
@@ -990,10 +822,8 @@ mod tests {
         assert_eq!(secret.data["tls.key"], b"");
     }
 
-    /// A provider that `resolve` rejected is in no route, so every backend
-    /// reference of a route has a backend.
     #[test]
-    fn every_backend_reference_of_a_route_has_a_backend() {
+    fn a_provider_that_resolve_rejected_is_no_destination() {
         let invalid = provider(
             "prod",
             "broken",
@@ -1003,16 +833,7 @@ mod tests {
             &[keyed_provider("openai", "openai-key", "token"), invalid],
             &[],
         );
-        assert_eq!(
-            backend_refs(&snapshot),
-            ["provider/prod/openai", "workerset/prod/a"]
-        );
-        for name in backend_refs(&snapshot) {
-            assert!(
-                snapshot.backends.contains_key(&BackendKey::new(name)),
-                "{name}"
-            );
-        }
+        assert_eq!(provider_names(&snapshot), ["openai"]);
     }
 
     #[test]
@@ -1023,12 +844,12 @@ mod tests {
             &[keyed_provider("openai", "openai-key", "token")],
         );
         let snapshot = translate_on_8080(&policy, &Fleet::default());
-        assert_eq!(backend_refs(&snapshot), ["provider/prod/openai"]);
-        assert_eq!(snapshot.backends.len(), 1);
+        assert_eq!(snapshot.routes.len(), 1);
+        assert_eq!(provider_names(&snapshot), ["openai"]);
     }
 
     #[test]
-    fn each_provider_gets_its_own_backend() {
+    fn each_provider_is_its_own_destination() {
         let snapshot = translate_providers(
             &[
                 keyed_provider("gpt", "openai-key", "token"),
@@ -1036,15 +857,7 @@ mod tests {
             ],
             &[],
         );
-        assert_eq!(
-            backend_refs(&snapshot),
-            [
-                "provider/prod/gpt",
-                "provider/prod/gpt-mini",
-                "workerset/prod/a"
-            ]
-        );
-        assert_eq!(snapshot.backends.len(), 3);
+        assert_eq!(provider_names(&snapshot), ["gpt", "gpt-mini"]);
     }
 
     #[test]

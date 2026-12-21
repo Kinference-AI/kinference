@@ -175,10 +175,10 @@ snapshots, the server of `ConfigStream.Watch`, and the `gateway` and
 section, the policy snapshot, the fleet's worker sets with their workers
 and the watched Secrets into one snapshot. The snapshot holds one
 cleartext bind on `data_plane.inbound_port`, one listener without a
-hostname, and a route for the pool that the release accepted. Each
-provider of the accepted pool gives one dialable backend. The snapshot
+hostname, and a route for the pool that the release accepted. The snapshot
 also holds the fleet state of the accepted pool: the inference pool, its
-worker sets and the workers of those worker sets.
+worker sets and the workers of those worker sets. Each provider
+destination of the inference pool holds the provider's dial settings.
 The server sends the one snapshot to every gatewayd, and the `client_id`
 of a gatewayd only names it in the log. The publisher runs `translate`
 again on each change of the policy snapshot, of the set of worker sets, of

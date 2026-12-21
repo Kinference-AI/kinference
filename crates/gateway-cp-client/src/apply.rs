@@ -3,7 +3,7 @@
 
 use gateway_cp_proto::v1 as pb;
 use gateway_state::{
-    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey, Store,
+    BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey, Store,
 };
 use kinference_policy::PoolKey;
 
@@ -25,7 +25,6 @@ pub struct Affected {
     pub binds: Vec<BindKey>,
     pub listeners: Vec<ListenerKey>,
     pub routes: Vec<RouteKey>,
-    pub backends: Vec<BackendKey>,
     pub secrets: Vec<SecretKey>,
     pub extensions: Vec<ExtensionKey>,
     pub inference_pools: Vec<InferencePoolKey>,
@@ -87,12 +86,6 @@ fn apply_upsert(
             store.upsert_http_route(&parent, route);
             out.routes.push(key);
         }
-        pb::upsert::Body::Backend(b) => {
-            let backend = convert::backend(b)?;
-            let key = BackendKey::new(backend.name());
-            store.upsert_backend(backend);
-            out.backends.push(key);
-        }
         pb::upsert::Body::Secret(s) => {
             let secret = convert::secret(s)?;
             let key = SecretKey::new(secret.namespace(), secret.name());
@@ -149,11 +142,6 @@ fn apply_remove(store: &Store, remove: pb::Remove, out: &mut Affected) {
             store.remove_http_route(&k);
             out.routes.push(k);
         }
-        pb::remove::Key::Backend(k) => {
-            let k = convert::backend_key(k);
-            store.remove_backend(&k);
-            out.backends.push(k);
-        }
         pb::remove::Key::Secret(k) => {
             let k = convert::secret_key(k);
             store.remove_secret(&k);
@@ -188,7 +176,7 @@ mod tests {
     use std::collections::HashMap;
 
     use gateway_config::secret::{SecretValue, TLS_CERT_KEY, TLS_KEY_KEY};
-    use gateway_state::{BackendKey, BindKey, ListenerKey, RouteKey};
+    use gateway_state::BindKey;
 
     /// Stands in for a credential; no test may print it.
     const SENSITIVE: &str = "sk-not-a-real-key";
@@ -224,7 +212,7 @@ mod tests {
         }
     }
 
-    fn route_upsert(bind: &str, listener: &str, name: &str, backend: &str) -> pb::Upsert {
+    fn route_upsert(bind: &str, listener: &str, name: &str) -> pb::Upsert {
         pb::Upsert {
             body: Some(pb::upsert::Body::HttpRoute(pb::HttpRouteUpsert {
                 key: Some(pb::RouteKey {
@@ -243,28 +231,8 @@ mod tests {
                     header_matches: vec![],
                     query_param_matches: vec![],
                 }],
-                backend_refs: vec![pb::BackendRef {
-                    name: backend.into(),
-                    weight: 1,
-                }],
                 filters: vec![],
                 inference_pool: None,
-            })),
-        }
-    }
-
-    fn backend_upsert(name: &str, ip: &str, port: u32) -> pb::Upsert {
-        pb::Upsert {
-            body: Some(pb::upsert::Body::Backend(pb::BackendUpsert {
-                name: name.into(),
-                kind: Some(pb::backend_upsert::Kind::EndpointSet(pb::EndpointSet {
-                    endpoints: vec![pb::Endpoint {
-                        name: format!("{name}/0"),
-                        address: ip.into(),
-                        port,
-                    }],
-                    protocol: pb::BackendProtocol::Http1 as i32,
-                })),
             })),
         }
     }
@@ -337,14 +305,13 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
     // ----- happy path -----
 
     #[test]
-    fn bind_listener_route_backend_all_in_one_batch() {
+    fn bind_listener_route_all_in_one_batch() {
         let store = Store::new();
         let update = batch(
             vec![
                 bind_upsert("b", 80),
                 listener_upsert("b", "l", Some("app.example.com")),
-                route_upsert("b", "l", "r", "be"),
-                backend_upsert("be", "10.0.0.1", 8080),
+                route_upsert("b", "l", "r"),
             ],
             vec![],
         );
@@ -358,24 +325,18 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
         let listener = &bind.listeners[0];
         assert_eq!(listener.hostname.as_deref(), Some("app.example.com"));
         assert_eq!(listener.routes.len(), 1);
-        let route = &listener.routes[0];
-        assert_eq!(route.backends.len(), 1);
-        let backend = route.backends[0].backend.as_ref().expect("ref resolves");
-        assert_eq!(backend.endpoints()[0].port, 8080);
-        assert_eq!(backend.endpoints()[0].address.to_string(), "10.0.0.1");
     }
 
     #[test]
     fn out_of_order_upserts_converge_via_store_stashing() {
-        // Route arrives before its listener and backend; Store stashes
-        // it, then promotes once both deps land.
+        // Route arrives before its listener; Store stashes it, then
+        // promotes once the listener and the bind land.
         let store = Store::new();
         let update = batch(
             vec![
-                route_upsert("b", "l", "r", "be"),
+                route_upsert("b", "l", "r"),
                 listener_upsert("b", "l", None),
                 bind_upsert("b", 80),
-                backend_upsert("be", "10.0.0.1", 8080),
             ],
             vec![],
         );
@@ -385,31 +346,6 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
         let bind = read.bind(&BindKey::new("b")).unwrap();
         assert_eq!(bind.listeners.len(), 1);
         assert_eq!(bind.listeners[0].routes.len(), 1);
-    }
-
-    #[test]
-    fn route_without_backend_activates_unresolved() {
-        let store = Store::new();
-        let update = batch(
-            vec![
-                bind_upsert("b", 80),
-                listener_upsert("b", "l", None),
-                route_upsert("b", "l", "r", "missing-be"),
-            ],
-            vec![],
-        );
-        apply_update(&store, update).expect("apply ok");
-
-        // The missing backend does not hold the route back: it activates
-        // with the ref unresolved (the data plane answers 500 for it).
-        let read = store.read();
-        assert!(read.is_route_active(&RouteKey::new(
-            ListenerKey::new(BindKey::new("b"), "l"),
-            "r"
-        )));
-        let bind = read.bind(&BindKey::new("b")).unwrap();
-        assert_eq!(bind.listeners.len(), 1);
-        assert!(bind.listeners[0].routes[0].backends[0].backend.is_none());
     }
 
     // ----- removes -----
@@ -423,8 +359,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
                 vec![
                     bind_upsert("b", 80),
                     listener_upsert("b", "l", None),
-                    route_upsert("b", "l", "r", "be"),
-                    backend_upsert("be", "10.0.0.1", 8080),
+                    route_upsert("b", "l", "r"),
                 ],
                 vec![],
             ),
@@ -443,48 +378,6 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
         apply_update(&store, removal).unwrap();
 
         assert!(store.read().bind(&BindKey::new("b")).is_none());
-    }
-
-    #[test]
-    fn remove_backend_unresolves_dependent_refs() {
-        let store = Store::new();
-        apply_update(
-            &store,
-            batch(
-                vec![
-                    bind_upsert("b", 80),
-                    listener_upsert("b", "l", None),
-                    route_upsert("b", "l", "r", "be"),
-                    backend_upsert("be", "10.0.0.1", 8080),
-                ],
-                vec![],
-            ),
-        )
-        .unwrap();
-        let rk = RouteKey::new(ListenerKey::new(BindKey::new("b"), "l"), "r");
-        assert!(store.read().is_route_active(&rk));
-
-        apply_update(
-            &store,
-            pb::ConfigUpdate {
-                upserts: vec![],
-                removes: vec![pb::Remove {
-                    key: Some(pb::remove::Key::Backend(pb::BackendKey {
-                        name: "be".into(),
-                    })),
-                }],
-                sync_complete: false,
-                block_batches: Vec::new(),
-            },
-        )
-        .unwrap();
-
-        // The route stays active; the ref rides along unresolved.
-        let read = store.read();
-        assert!(read.is_route_active(&rk));
-        assert!(read.backend(&BackendKey::new("be")).is_none());
-        let bind = read.bind(&BindKey::new("b")).unwrap();
-        assert!(bind.listeners[0].routes[0].backends[0].backend.is_none());
     }
 
     #[test]
@@ -564,7 +457,6 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
                 body: Some(pb::upsert::Body::HttpRoute(pb::HttpRouteUpsert {
                     key: None,
                     matches: vec![],
-                    backend_refs: vec![],
                     filters: vec![],
                     inference_pool: None,
                 })),
@@ -606,10 +498,6 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
                     header_matches: vec![],
                     query_param_matches: vec![],
                 }],
-                backend_refs: vec![pb::BackendRef {
-                    name: "be".into(),
-                    weight: 1,
-                }],
                 filters: vec![pb::HttpFilter {
                     kind: Some(pb::http_filter::Kind::ExtensionRef(pb::ExtensionRef {
                         name: "add-x".into(),
@@ -620,12 +508,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
             })),
         };
         let update = batch(
-            vec![
-                bind_upsert("b", 80),
-                listener_upsert("b", "l", None),
-                route,
-                backend_upsert("be", "10.0.0.1", 8080),
-            ],
+            vec![bind_upsert("b", 80), listener_upsert("b", "l", None), route],
             vec![],
         );
         apply_update(&store, update).unwrap();
@@ -656,10 +539,6 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
                     header_matches: vec![],
                     query_param_matches: vec![],
                 }],
-                backend_refs: vec![pb::BackendRef {
-                    name: "be".into(),
-                    weight: 1,
-                }],
                 // Unknown / future filter variant — proto would set kind = None
                 // from the DP's perspective.
                 filters: vec![pb::HttpFilter { kind: None }],
@@ -667,12 +546,7 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
             })),
         };
         let update = batch(
-            vec![
-                bind_upsert("b", 80),
-                listener_upsert("b", "l", None),
-                route,
-                backend_upsert("be", "10.0.0.1", 8080),
-            ],
+            vec![bind_upsert("b", 80), listener_upsert("b", "l", None), route],
             vec![],
         );
         apply_update(&store, update).unwrap();
@@ -961,139 +835,71 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
         assert_eq!(store.read().binds().count(), 0);
     }
 
-    // ----- dialable backends -----
+    // ----- providers -----
 
-    /// The dialable half of a registered backend.
-    fn dialable_of(backend: &gateway_state::ActiveBackend) -> &gateway_state::ActiveDialable {
-        match &backend.kind {
-            gateway_state::ActiveBackendKind::Dialable(d) => d,
-            gateway_state::ActiveBackendKind::Endpoints(_) => {
-                panic!("expected a dialable backend")
-            }
-        }
-    }
-
-    /// The wire form the control plane sends for a provider,
-    /// with every optional part filled in.
-    fn dialable_upsert() -> pb::Upsert {
-        pb::Upsert {
-            body: Some(pb::upsert::Body::Backend(pb::BackendUpsert {
-                name: "demo/provider".into(),
-                kind: Some(pb::backend_upsert::Kind::Dialable(pb::Dialable {
-                    host: "api.example.com".into(),
-                    port: 8443,
-                    path_prefix: "/v1".into(),
-                    tls: Some(pb::BackendTls {
-                        ca: Some(pb::SecretKey {
-                            namespace: String::new(),
-                            name: "provider-ca".into(),
-                        }),
-                        sni: "edge.example.com".into(),
-                        alpn: vec![pb::AlpnProtocol::Http11 as i32],
-                        insecure_skip_verify: false,
+    /// A pool whose one destination is a provider with a CA and an API
+    /// key.
+    fn provider_pool_upsert() -> pb::Upsert {
+        let dial = pb::ProviderDial {
+            host: "api.example.com".into(),
+            port: 8443,
+            path_prefix: "/v1".into(),
+            tls: Some(pb::BackendTls {
+                ca: Some(pb::SecretKey {
+                    namespace: String::new(),
+                    name: "provider-ca".into(),
+                }),
+                sni: "edge.example.com".into(),
+                alpn: vec![pb::AlpnProtocol::Http11 as i32],
+                insecure_skip_verify: false,
+            }),
+            auth: Some(pb::BackendAuth {
+                kind: Some(pb::backend_auth::Kind::ApiKey(pb::ApiKeyAuth {
+                    secret: Some(pb::SecretKey {
+                        namespace: String::new(),
+                        name: "provider-key".into(),
                     }),
-                    auth: Some(pb::BackendAuth {
-                        kind: Some(pb::backend_auth::Kind::ApiKey(pb::ApiKeyAuth {
-                            secret: Some(pb::SecretKey {
-                                namespace: String::new(),
-                                name: "provider-key".into(),
-                            }),
-                            data_key: "apiKey".into(),
-                            header: "x-api-key".into(),
-                            prefix: String::new(),
-                        })),
-                    }),
+                    data_key: "apiKey".into(),
+                    header: "x-api-key".into(),
+                    prefix: String::new(),
                 })),
+            }),
+        };
+        pb::Upsert {
+            body: Some(pb::upsert::Body::InferencePool(pb::InferencePoolUpsert {
+                key: Some(pb::InferencePoolKey {
+                    namespace: "demo".into(),
+                    name: "chat".into(),
+                }),
+                resource_version: "1".into(),
+                destinations: vec![pb::Destination {
+                    kind: Some(pb::destination::Kind::Provider(pb::ProviderDestination {
+                        namespace: "demo".into(),
+                        name: "provider".into(),
+                        labels: Default::default(),
+                        dial: Some(dial),
+                        api: pb::ApiFormat::Openai as i32,
+                        path: None,
+                        models: vec![],
+                    })),
+                }],
+                policy: Some(pb::inference_pool_upsert::Policy::ServeAsAsked(
+                    "<implicit>".into(),
+                )),
             })),
         }
     }
 
+    /// The credential and the pool arrive in the same batch and in either
+    /// order. The store resolves the reference once it holds both.
     #[test]
-    fn dialable_backend_round_trips() {
-        let store = Store::new();
-        apply_update(&store, batch(vec![dialable_upsert()], vec![])).expect("apply ok");
-
-        let backend = store
-            .read()
-            .backend(&BackendKey::new("demo/provider"))
-            .expect("backend registered");
-        let dialable = dialable_of(&backend);
-        assert_eq!(dialable.host, "api.example.com");
-        assert_eq!(dialable.port, 8443);
-        assert_eq!(dialable.path_prefix.as_deref(), Some("/v1"));
-
-        let tls = dialable.tls.as_deref().expect("tls settings");
-        assert_eq!(tls.sni.as_deref(), Some("edge.example.com"));
-        assert_eq!(
-            tls.alpn,
-            vec![gateway_config::backend::AlpnProtocol::Http11]
-        );
-        assert!(!tls.insecure_skip_verify);
-    }
-
-    /// An empty `path_prefix` or `sni` is how the wire says "unset":
-    /// neither has a legitimate empty value.
-    #[test]
-    fn empty_optional_strings_arrive_as_unset() {
-        let store = Store::new();
-        let mut upsert = dialable_upsert();
-        let Some(pb::upsert::Body::Backend(be)) = upsert.body.as_mut() else {
-            unreachable!()
-        };
-        let Some(pb::backend_upsert::Kind::Dialable(d)) = be.kind.as_mut() else {
-            unreachable!()
-        };
-        d.path_prefix = String::new();
-        d.tls.as_mut().unwrap().sni = String::new();
-        d.tls.as_mut().unwrap().ca = None;
-
-        apply_update(&store, batch(vec![upsert], vec![])).expect("apply ok");
-        let backend = store
-            .read()
-            .backend(&BackendKey::new("demo/provider"))
-            .expect("backend registered");
-        let dialable = dialable_of(&backend);
-        assert!(dialable.path_prefix.is_none());
-        let tls = dialable.tls.as_deref().expect("tls settings");
-        assert!(tls.sni.is_none());
-        assert!(
-            matches!(tls.roots, gateway_state::ActiveTrustRoots::System),
-            "no CA named means the platform trust store"
-        );
-    }
-
-    /// A backend whose kind never arrived is a translator bug, and
-    /// this is where it surfaces.
-    #[test]
-    fn backend_without_a_kind_rejected() {
-        let store = Store::new();
-        let err = apply_update(
-            &store,
-            batch(
-                vec![pb::Upsert {
-                    body: Some(pb::upsert::Body::Backend(pb::BackendUpsert {
-                        name: "demo/provider".into(),
-                        kind: None,
-                    })),
-                }],
-                vec![],
-            ),
-        )
-        .expect_err("must fail");
-        assert!(matches!(err, Error::MissingField("BackendUpsert.kind")));
-    }
-
-    /// The credential and the backend arrive in the same batch and in
-    /// either order; the store resolves the reference once both are
-    /// registered.
-    #[test]
-    fn a_credential_reaches_the_backend_it_belongs_to() {
+    fn a_credential_reaches_the_provider_it_belongs_to() {
         let store = Store::new();
         apply_update(
             &store,
             batch(
                 vec![
-                    dialable_upsert(),
+                    provider_pool_upsert(),
                     opaque_upsert("provider-key", "apiKey", SENSITIVE),
                     secret_upsert("provider-ca", CERT_PEM, ""),
                 ],
@@ -1102,12 +908,15 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
         )
         .expect("apply ok");
 
-        let read = store.read();
-        let backend = read
-            .backend(&BackendKey::new("demo/provider"))
-            .expect("backend registered");
-        let dialable = dialable_of(&backend);
-        let printed = format!("{dialable:?}");
+        let provider = store
+            .read()
+            .provider(&gateway_state::ProviderKey::new("demo", "provider"))
+            .expect("provider registered");
+        assert!(matches!(
+            provider.auth.as_deref(),
+            Some(gateway_state::ActiveBackendAuth::ApiKey(_))
+        ));
+        let printed = format!("{provider:?}");
         assert!(!printed.contains(SENSITIVE), "{printed}");
     }
 }

@@ -185,7 +185,6 @@ fn provider() -> ResolvedProvider {
         namespace: NS.into(),
         uid: None,
         labels: BTreeMap::new(),
-        backend_key: format!("{NS}/vendor-be"),
         backend: None,
         api: ApiFormat::OpenAI,
         path: Some(PROVIDER_PATH.into()),

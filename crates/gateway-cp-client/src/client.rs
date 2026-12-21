@@ -228,9 +228,6 @@ fn accumulate(seen: &mut RegisteredKeys, upserted: &Affected) {
     for k in &upserted.routes {
         seen.routes.insert(k.clone());
     }
-    for k in &upserted.backends {
-        seen.backends.insert(k.clone());
-    }
     for k in &upserted.secrets {
         seen.secrets.insert(k.clone());
     }
@@ -277,12 +274,11 @@ mod tests {
 
     #[test]
     fn accumulate_records_every_kind() {
-        use gateway_state::{BackendKey, BindKey, ExtensionKey, ListenerKey, RouteKey, SecretKey};
+        use gateway_state::{BindKey, ExtensionKey, ListenerKey, RouteKey, SecretKey};
         let upserted = Affected {
             binds: vec![BindKey::new("b")],
             listeners: vec![ListenerKey::new(BindKey::new("b"), "l")],
             routes: vec![RouteKey::new(ListenerKey::new(BindKey::new("b"), "l"), "r")],
-            backends: vec![BackendKey::new("be")],
             secrets: vec![SecretKey::local("s")],
             extensions: vec![ExtensionKey::local("e")],
             inference_pools: vec![gateway_state::InferencePoolKey::new("ns", "p")],
@@ -297,7 +293,6 @@ mod tests {
         assert_eq!(seen.binds.len(), 1);
         assert_eq!(seen.listeners.len(), 1);
         assert_eq!(seen.routes.len(), 1);
-        assert_eq!(seen.backends.len(), 1);
         assert_eq!(seen.secrets.len(), 1);
         assert_eq!(
             seen.extensions.len(),

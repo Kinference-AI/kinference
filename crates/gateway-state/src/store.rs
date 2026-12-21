@@ -4052,7 +4052,6 @@ abIF6YlJNVR6UhS8sg==\n\
                 namespace: "infra".into(),
                 uid: None,
                 labels: BTreeMap::new(),
-                backend_key: format!("provider/infra/{provider}"),
                 backend: None,
                 api: kinference_policy::crd::ApiFormat::OpenAI,
                 path: None,

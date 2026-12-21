@@ -1,7 +1,7 @@
 //! The resources that every gatewayd of the release receives, grouped by
 //! kind, and the difference between two snapshots.
 //!
-//! `diff` orders its passes bind, backend, secret, extension, listener,
+//! `diff` orders its passes bind, secret, extension, listener,
 //! route, worker set, worker, inference pool. The order is
 //! a convention: the data plane's store accepts the kinds in any order.
 
@@ -9,9 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{
-    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey,
-};
+use gateway_state::{BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey};
 use kinference_policy::PoolKey;
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -19,7 +17,6 @@ pub struct Snapshot {
     pub binds: HashMap<BindKey, pb::BindUpsert>,
     pub listeners: HashMap<ListenerKey, pb::ListenerUpsert>,
     pub routes: HashMap<RouteKey, pb::HttpRouteUpsert>,
-    pub backends: HashMap<BackendKey, pb::BackendUpsert>,
     pub secrets: HashMap<SecretKey, pb::SecretUpsert>,
     pub extensions: HashMap<ExtensionKey, pb::ExtensionUpsert>,
     pub inference_pools: HashMap<InferencePoolKey, pb::InferencePoolUpsert>,
@@ -66,7 +63,6 @@ fn diff_into(
     use pb::upsert::Body;
 
     diff_binds(prev, next, upserts, removes);
-    diff_backends(prev, next, upserts, removes);
     diff_secrets(prev, next, upserts, removes);
     diff_extensions(prev, next, upserts, removes);
     diff_listeners(prev, next, upserts, removes);
@@ -134,29 +130,6 @@ fn diff_binds(
             }),
             (Some(_), None) => removes.push(pb::Remove {
                 key: Some(pb::remove::Key::Bind(pb::BindKey { name: k.0.clone() })),
-            }),
-            (None, None) => unreachable!(),
-        }
-    }
-}
-
-fn diff_backends(
-    prev: &Snapshot,
-    next: &Snapshot,
-    upserts: &mut Vec<pb::Upsert>,
-    removes: &mut Vec<pb::Remove>,
-) {
-    let keys: HashSet<&BackendKey> = prev.backends.keys().chain(next.backends.keys()).collect();
-    for k in keys {
-        match (prev.backends.get(k), next.backends.get(k)) {
-            (Some(p), Some(n)) if p == n => {}
-            (_, Some(n)) => upserts.push(pb::Upsert {
-                body: Some(pb::upsert::Body::Backend(n.clone())),
-            }),
-            (Some(_), None) => removes.push(pb::Remove {
-                key: Some(pb::remove::Key::Backend(pb::BackendKey {
-                    name: k.0.clone(),
-                })),
             }),
             (None, None) => unreachable!(),
         }

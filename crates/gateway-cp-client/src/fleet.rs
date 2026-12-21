@@ -83,10 +83,6 @@ fn destination(msg: pb::Destination) -> Result<Destination, Error> {
 }
 
 fn provider(msg: pb::ProviderDestination) -> Result<ResolvedProvider, Error> {
-    let backend_key = msg
-        .backend
-        .ok_or(Error::MissingField("ProviderDestination.backend"))?
-        .name;
     let api = match pb::ApiFormat::try_from(msg.api) {
         Ok(pb::ApiFormat::Openai) => ApiFormat::OpenAI,
         Ok(pb::ApiFormat::Anthropic) => ApiFormat::Anthropic,
@@ -101,7 +97,6 @@ fn provider(msg: pb::ProviderDestination) -> Result<ResolvedProvider, Error> {
         }
     };
     Ok(ResolvedProvider {
-        backend_key,
         backend: None,
         name: msg.name,
         namespace: msg.namespace,

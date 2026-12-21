@@ -132,10 +132,10 @@ async fn every_client_gets_the_bind_and_the_listener_of_the_inbound_port() {
     cancel.cancel();
 }
 
-/// The first sync holds the dialable backend of a provider, the referenced
-/// key of its credential Secret, and a route that lists the backend.
+/// The first sync holds the inference pool with the dial settings of its
+/// provider, and the referenced key of the provider's credential Secret.
 #[tokio::test]
-async fn hello_gets_the_dialable_backend_and_the_credential_of_a_provider() {
+async fn hello_gets_the_dial_settings_and_the_credential_of_a_provider() {
     let object = |kind: &str, name: &str, spec: serde_json::Value| {
         serde_json::json!({
             "apiVersion": "kinference.buoyant.io/v1alpha1",
@@ -218,28 +218,29 @@ async fn hello_gets_the_dialable_backend_and_the_credential_of_a_provider() {
 
     let first = updates.message().await.expect("status").expect("update");
     assert!(first.sync_complete);
-    let mut backends = Vec::new();
+    let mut pools = Vec::new();
     let mut secrets = Vec::new();
-    let mut refs = Vec::new();
     for upsert in first.upserts {
         match upsert.body.expect("body") {
-            pb::upsert::Body::Backend(b) => backends.push(b),
+            pb::upsert::Body::InferencePool(p) => pools.push(p),
             pb::upsert::Body::Secret(s) => secrets.push(s),
-            pb::upsert::Body::HttpRoute(r) => {
-                refs.extend(r.backend_refs.into_iter().map(|r| r.name));
-            }
             _ => {}
         }
     }
-    assert_eq!(refs, ["provider/prod/gpt"]);
-    assert_eq!(backends.len(), 1, "{backends:?}");
-    assert_eq!(backends[0].name, "provider/prod/gpt");
-    let Some(pb::backend_upsert::Kind::Dialable(dialable)) = &backends[0].kind else {
-        panic!("expected a dialable backend: {backends:?}");
+    assert_eq!(pools.len(), 1, "{pools:?}");
+    let [
+        pb::Destination {
+            kind: Some(pb::destination::Kind::Provider(provider)),
+        },
+    ] = pools[0].destinations.as_slice()
+    else {
+        panic!("expected one provider destination: {pools:?}");
     };
-    assert_eq!(dialable.host, "api.openai.com");
-    assert_eq!(dialable.port, 443);
-    assert_eq!(dialable.path_prefix, "/v1");
+    assert_eq!(provider.name, "gpt");
+    let dial = provider.dial.as_ref().expect("dial settings");
+    assert_eq!(dial.host, "api.openai.com");
+    assert_eq!(dial.port, 443);
+    assert_eq!(dial.path_prefix, "/v1");
     assert_eq!(
         secrets,
         [pb::SecretUpsert {

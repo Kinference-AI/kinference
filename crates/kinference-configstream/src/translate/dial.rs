@@ -1,5 +1,4 @@
-//! From one validated backend to the dialable backend that gatewayd dials.
-//! Pure.
+//! From one validated backend to the dial settings of its provider. Pure.
 
 use gateway_cp_proto::v1 as pb;
 use kinference_policy::backend::{
@@ -21,22 +20,9 @@ pub fn provider_dial(namespace: &str, backend: &ProviderBackend) -> pb::Provider
     }
 }
 
-/// The dialable backend of `backend`, with the same parts as its dial
-/// settings.
-pub fn dialable(namespace: &str, backend: &ProviderBackend) -> pb::Dialable {
-    let dial = provider_dial(namespace, backend);
-    pb::Dialable {
-        host: dial.host,
-        port: dial.port,
-        path_prefix: dial.path_prefix,
-        tls: dial.tls,
-        auth: dial.auth,
-    }
-}
-
-/// The Secret and the data key of the credential that `dialable` spends.
-pub fn credential(dialable: &pb::Dialable) -> Option<(&pb::SecretKey, &str)> {
-    match dialable.auth.as_ref()?.kind.as_ref()? {
+/// The Secret and the data key of the credential that `dial` spends.
+pub fn credential(dial: &pb::ProviderDial) -> Option<(&pb::SecretKey, &str)> {
+    match dial.auth.as_ref()?.kind.as_ref()? {
         pb::backend_auth::Kind::ApiKey(a) => Some((a.secret.as_ref()?, &a.data_key)),
         pb::backend_auth::Kind::Oauth2(a) => Some((a.secret.as_ref()?, &a.data_key)),
     }

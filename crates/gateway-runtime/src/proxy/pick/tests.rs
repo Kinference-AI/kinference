@@ -79,7 +79,6 @@ fn a_providers_path_replaces_the_request_line() {
 fn a_provider_target_names_the_provider() {
     let pick = ProviderPick {
         provider: kinference_policy::engine::ObjectKey::new("infra", "vendor"),
-        backend_key: "provider/infra/vendor".into(),
         path: None,
         upstream_model: "vendor/big".into(),
         canonical_model: "big".into(),

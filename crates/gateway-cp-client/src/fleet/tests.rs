@@ -127,9 +127,6 @@ fn pool_upsert(policy: pb::inference_pool_upsert::Policy) -> pb::InferencePoolUp
                     namespace: "infra".into(),
                     name: "claude".into(),
                     labels: Default::default(),
-                    backend: Some(pb::BackendKey {
-                        name: "edge/anthropic".into(),
-                    }),
                     dial: Some(dial()),
                     api: pb::ApiFormat::Anthropic as i32,
                     path: Some("/v1/messages".into()),
@@ -267,7 +264,6 @@ fn an_inference_pool_compiles_its_policy() {
     let Destination::Provider { provider, .. } = &pool.destinations[1] else {
         panic!("the second destination is a provider");
     };
-    assert_eq!(provider.backend_key, "edge/anthropic");
     assert_eq!(provider.api, ApiFormat::Anthropic);
     assert_eq!(provider.models[0].context_window, Some(200_000));
 }

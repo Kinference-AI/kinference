@@ -2527,7 +2527,6 @@ fn vendor_pool(port: u16) -> InferencePool {
                 namespace: "infra".into(),
                 uid: None,
                 labels: Default::default(),
-                backend_key: "provider/infra/vendor".into(),
                 backend: None,
                 api: ApiFormat::OpenAI,
                 path: None,

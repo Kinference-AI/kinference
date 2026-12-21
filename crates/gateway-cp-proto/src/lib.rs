@@ -107,10 +107,6 @@ mod tests {
                 header_matches: vec![],
                 query_param_matches: vec![],
             }],
-            backend_refs: vec![v1::BackendRef {
-                name: "demo/api-svc:8080".into(),
-                weight: 1,
-            }],
             filters: vec![v1::HttpFilter {
                 kind: Some(v1::http_filter::Kind::ExtensionRef(v1::ExtensionRef {
                     name: "add-gateway-header".into(),
@@ -119,18 +115,6 @@ mod tests {
             }],
             inference_pool: None,
         };
-        let backend_upsert = v1::BackendUpsert {
-            name: "demo/api-svc:8080".into(),
-            kind: Some(v1::backend_upsert::Kind::EndpointSet(v1::EndpointSet {
-                endpoints: vec![v1::Endpoint {
-                    name: "demo/api-svc".into(),
-                    address: "10.96.0.42".into(),
-                    port: 8080,
-                }],
-                protocol: v1::BackendProtocol::Http1 as i32,
-            })),
-        };
-
         let upserts = vec![
             v1::Upsert {
                 body: Some(v1::upsert::Body::Bind(bind_upsert)),
@@ -140,9 +124,6 @@ mod tests {
             },
             v1::Upsert {
                 body: Some(v1::upsert::Body::HttpRoute(route_upsert)),
-            },
-            v1::Upsert {
-                body: Some(v1::upsert::Body::Backend(backend_upsert)),
             },
         ];
 
@@ -165,11 +146,6 @@ mod tests {
                     name: "demo/old-route/rule0".into(),
                 })),
             },
-            v1::Remove {
-                key: Some(v1::remove::Key::Backend(v1::BackendKey {
-                    name: "demo/old-svc:8080".into(),
-                })),
-            },
         ];
 
         let update = v1::ConfigUpdate {
@@ -179,8 +155,8 @@ mod tests {
             block_batches: Vec::new(),
         };
 
-        assert_eq!(update.upserts.len(), 4);
-        assert_eq!(update.removes.len(), 4);
+        assert_eq!(update.upserts.len(), 3);
+        assert_eq!(update.removes.len(), 3);
         assert!(update.sync_complete);
     }
 
