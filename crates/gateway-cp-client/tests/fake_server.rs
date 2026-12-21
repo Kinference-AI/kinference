@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gateway_cp_proto::v1 as pb;
 use gateway_cp_proto::v1::config_stream_server::{ConfigStream, ConfigStreamServer};
-use gateway_state::{BindKey, ListenerKey, RouteKey, Store};
+use gateway_state::{SecretKey, Store};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, oneshot, watch};
 use tokio::time::{sleep, timeout};
@@ -122,54 +122,24 @@ async fn spawn_server(state: Arc<Mutex<ServerState>>) -> (Endpoint, oneshot::Sen
 
 // ---------------- fixture builders ----------------
 
-fn bind_upsert(name: &str, port: u32) -> pb::Upsert {
+/// An opaque secret `demo/{name}` with the one value `value`. A test
+/// reads the value back to tell two versions of the secret apart.
+fn secret_upsert(name: &str, value: u16) -> pb::Upsert {
     pb::Upsert {
-        body: Some(pb::upsert::Body::Bind(pb::BindUpsert {
+        body: Some(pb::upsert::Body::Secret(pb::SecretUpsert {
+            namespace: "demo".into(),
             name: name.into(),
-            address: "0.0.0.0".into(),
-            port,
-            bind_protocol: pb::BindProtocol::Http as i32,
+            r#type: pb::SecretType::Opaque as i32,
+            data: HashMap::from([("v".to_string(), value.to_string().into_bytes())]),
         })),
     }
 }
 
-fn listener_upsert(bind: &str, name: &str) -> pb::Upsert {
-    pb::Upsert {
-        body: Some(pb::upsert::Body::Listener(pb::ListenerUpsert {
-            key: Some(pb::ListenerKey {
-                bind: bind.into(),
-                name: name.into(),
-            }),
-            hostname: String::new(),
-            has_hostname: false,
-            tls: None,
-        })),
-    }
-}
-
-fn route_upsert(bind: &str, listener: &str, name: &str) -> pb::Upsert {
-    pb::Upsert {
-        body: Some(pb::upsert::Body::HttpRoute(pb::HttpRouteUpsert {
-            key: Some(pb::RouteKey {
-                bind: bind.into(),
-                listener: listener.into(),
-                name: name.into(),
-            }),
-            matches: vec![pb::HttpMatch {
-                host: String::new(),
-                has_host: false,
-                path: Some(pb::PathMatch {
-                    kind: pb::PathMatchKind::PathPrefix as i32,
-                    value: "/".into(),
-                }),
-                method: pb::HttpMethod::Unspecified as i32,
-                header_matches: vec![],
-                query_param_matches: vec![],
-            }],
-            filters: vec![],
-            inference_pool: None,
-        })),
-    }
+/// The value of the secret `demo/{name}` in `store`.
+fn value_of(store: &Store, name: &str) -> Option<u16> {
+    let secret = store.read().secret(&SecretKey::new("demo", name))?;
+    let value = secret.as_opaque()?.get("v")?;
+    value.expose_str()?.parse().ok()
 }
 
 fn batch(upserts: Vec<pb::Upsert>, removes: Vec<pb::Remove>, sync: bool) -> pb::ConfigUpdate {
@@ -276,11 +246,7 @@ async fn bootstrap_converges_store() {
         s.scripts.insert(
             "demo/api-gw".to_string(),
             vec![vec![batch(
-                vec![
-                    bind_upsert("demo/api-gw/http", 80),
-                    listener_upsert("demo/api-gw/http", "demo/api-gw/http"),
-                    route_upsert("demo/api-gw/http", "demo/api-gw/http", "demo/app/rule0"),
-                ],
+                vec![secret_upsert("a", 80), secret_upsert("b", 81)],
                 vec![],
                 true,
             )]],
@@ -294,18 +260,13 @@ async fn bootstrap_converges_store() {
         endpoint,
         "demo/api-gw",
         store.clone(),
-        |s| s.read().bind(&BindKey::new("demo/api-gw/http")).is_some(),
+        |s| value_of(s, "b").is_some(),
         Duration::from_secs(5),
     )
     .await;
 
-    let bind = store
-        .read()
-        .bind(&BindKey::new("demo/api-gw/http"))
-        .expect("bind active");
-    assert_eq!(bind.port, 80);
-    assert_eq!(bind.listeners.len(), 1);
-    assert_eq!(bind.listeners[0].routes.len(), 1);
+    assert_eq!(value_of(&store, "a"), Some(80));
+    assert_eq!(value_of(&store, "b"), Some(81));
 
     let _ = client_stop.send(());
     let _ = server_stop.send(());
@@ -375,7 +336,7 @@ async fn empty_initial_snapshot_leaves_store_empty() {
     .await;
 
     sleep(Duration::from_millis(100)).await;
-    assert_eq!(store.read().binds().count(), 0);
+    assert_eq!(store.read().registered_secret_keys().count(), 0);
 
     let _ = client_stop.send(());
     let _ = server_stop.send(());
@@ -460,22 +421,11 @@ async fn stale_entities_purged_after_reconnect() {
     {
         let mut s = state.lock().await;
         let session_one = batch(
-            vec![
-                bind_upsert("demo/gw/http", 80),
-                listener_upsert("demo/gw/http", "demo/gw/http"),
-                route_upsert("demo/gw/http", "demo/gw/http", "demo/app/rule0"),
-            ],
+            vec![secret_upsert("kept", 80), secret_upsert("stale", 1)],
             vec![],
             true,
         );
-        let session_two = batch(
-            vec![
-                bind_upsert("demo/gw/http", 80),
-                listener_upsert("demo/gw/http", "demo/gw/http"),
-            ],
-            vec![],
-            true,
-        );
+        let session_two = batch(vec![secret_upsert("kept", 80)], vec![], true);
         s.scripts.insert(
             "demo/gw".to_string(),
             vec![vec![session_one], vec![session_two]],
@@ -495,23 +445,15 @@ async fn stale_entities_purged_after_reconnect() {
             let store = store.clone();
             move |_| {
                 let connected_twice = state.try_lock().is_ok_and(|s| s.connect_count >= 2);
-                let route_gone = !store.read().is_route_active(&RouteKey::new(
-                    ListenerKey::new(BindKey::new("demo/gw/http"), "demo/gw/http"),
-                    "demo/app/rule0",
-                ));
-                connected_twice && route_gone
+                connected_twice && value_of(&store, "stale").is_none()
             }
         },
         Duration::from_secs(10),
     )
     .await;
 
-    let read = store.read();
-    assert!(!read.is_route_active(&RouteKey::new(
-        ListenerKey::new(BindKey::new("demo/gw/http"), "demo/gw/http"),
-        "demo/app/rule0"
-    )));
-    assert!(read.bind(&BindKey::new("demo/gw/http")).is_some());
+    assert_eq!(value_of(&store, "stale"), None);
+    assert_eq!(value_of(&store, "kept"), Some(80));
 
     let _ = client_stop.send(());
     let _ = server_stop.send(());
@@ -522,7 +464,7 @@ async fn stale_entities_purged_after_reconnect() {
 /// Without keepalive on the channel the client parks on `message()`
 /// forever: no error, no reconnect, and the store goes on serving the
 /// config from before the break while the control plane moves on. The
-/// assertion is the reconnect and the bind port that comes with it,
+/// assertion is the reconnect and the secret that comes with it,
 /// since a reconnect is the only thing that puts a data plane back in
 /// step.
 ///
@@ -539,9 +481,9 @@ async fn blackholed_stream_is_detected_and_reconnects() {
             "demo/gw".to_string(),
             vec![
                 // The world before the break.
-                vec![batch(vec![bind_upsert("b", 8000)], vec![], true)],
+                vec![batch(vec![secret_upsert("b", 8000)], vec![], true)],
                 // What the reconnect has to pick up.
-                vec![batch(vec![bind_upsert("b", 8001)], vec![], true)],
+                vec![batch(vec![secret_upsert("b", 8001)], vec![], true)],
             ],
         );
     }
@@ -557,31 +499,26 @@ async fn blackholed_stream_is_detected_and_reconnects() {
     let (endpoint, blackhole) = spawn_blackhole_proxy(cp_addr).await;
 
     let store = Store::new();
-    let key = BindKey::new("b");
-    let bind_port = {
+    let held = {
         let store = store.clone();
-        let key = key.clone();
-        move || -> Option<u16> { store.read().bind(&key).map(|b| b.port) }
+        move || value_of(&store, "b")
     };
 
     let client_stop = run_until(
         endpoint,
         "demo/gw",
         store.clone(),
-        {
-            let key = key.clone();
-            move |s| s.read().bind(&key).is_some()
-        },
+        |s| value_of(s, "b").is_some(),
         Duration::from_secs(5),
     )
     .await;
-    assert_eq!(bind_port(), Some(8000));
+    assert_eq!(held(), Some(8000));
 
     blackhole.send_replace(true);
 
     let converged = timeout(Duration::from_secs(45), async {
         loop {
-            if bind_port() == Some(8001) {
+            if held() == Some(8001) {
                 return;
             }
             sleep(Duration::from_millis(100)).await;
@@ -590,8 +527,8 @@ async fn blackholed_stream_is_detected_and_reconnects() {
     .await;
     assert!(
         converged.is_ok(),
-        "client never noticed the dead connection; bind port still {:?}",
-        bind_port()
+        "client never noticed the dead connection; the secret still holds {:?}",
+        held()
     );
     assert!(state.lock().await.connect_count >= 2, "no reconnect");
 
@@ -624,30 +561,22 @@ async fn failed_apply_ends_the_session_and_re_bootstraps() {
             vec![
                 vec![
                     batch(
-                        vec![
-                            bind_upsert("demo/gw/http", 80),
-                            listener_upsert("demo/gw/http", "demo/gw/http"),
-                            bind_upsert("b", 8000),
-                        ],
+                        vec![secret_upsert("kept", 80), secret_upsert("b", 8000)],
                         vec![],
                         true,
                     ),
                     batch(
                         vec![
-                            bind_upsert("stale", 9999),
+                            secret_upsert("stale", 9999),
                             pb::Upsert { body: None },
-                            bind_upsert("b", 8001),
+                            secret_upsert("b", 8001),
                         ],
                         vec![],
                         false,
                     ),
                 ],
                 vec![batch(
-                    vec![
-                        bind_upsert("demo/gw/http", 80),
-                        listener_upsert("demo/gw/http", "demo/gw/http"),
-                        bind_upsert("b", 8001),
-                    ],
+                    vec![secret_upsert("kept", 80), secret_upsert("b", 8001)],
                     vec![],
                     true,
                 )],
@@ -657,10 +586,9 @@ async fn failed_apply_ends_the_session_and_re_bootstraps() {
 
     let (endpoint, server_stop) = spawn_server(state.clone()).await;
     let store = Store::new();
-    let key = BindKey::new("b");
-    let bind_port = {
+    let held = {
         let store = store.clone();
-        move || -> Option<u16> { store.read().bind(&key).map(|b| b.port) }
+        move || value_of(&store, "b")
     };
 
     let client_stop = run_until(
@@ -668,19 +596,17 @@ async fn failed_apply_ends_the_session_and_re_bootstraps() {
         "demo/gw",
         store.clone(),
         {
-            let bind_port = bind_port.clone();
+            let held = held.clone();
             let state = state.clone();
-            move |_| {
-                state.try_lock().is_ok_and(|s| s.connect_count >= 2) && bind_port() == Some(8001)
-            }
+            move |_| state.try_lock().is_ok_and(|s| s.connect_count >= 2) && held() == Some(8001)
         },
         Duration::from_secs(10),
     )
     .await;
 
-    assert_eq!(bind_port(), Some(8001));
+    assert_eq!(held(), Some(8001));
     assert!(
-        store.read().bind(&BindKey::new("stale")).is_none(),
+        value_of(&store, "stale").is_none(),
         "half-applied item survived the re-bootstrap"
     );
 

@@ -1,24 +1,16 @@
-//! Integration tests of the pick in this process. A route with a pool
-//! reference, the fleet state of the store and a fake upstream stand in
-//! for the control plane and the workers.
+//! Integration tests of the pick in this process. The fleet state of the
+//! store and a fake upstream stand in for the control plane and the
+//! workers.
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
 use gateway_config::backend::{ApiKeyAuth, BackendAuth};
-use gateway_config::bind::{Bind, BindProtocol};
-use gateway_config::config::GatewayConfig;
-use gateway_config::extension::{ConfigValue, FailureMode, Limits};
-use gateway_config::filter::HttpFilter;
-use gateway_config::listener::{HttpListener, Listener};
-use gateway_config::route::{HttpMatch, HttpRoute, InferencePoolRef, PathMatch};
 use gateway_config::secret::{OpaqueSecret, SecretRef, SecretValue};
-use gateway_runtime::extension::{Declarations, Extension, ExtensionBuilder, Registry};
-use gateway_runtime::{Gateway, PickRuntime, PickSettings, TenantLabels, drain};
+use gateway_runtime::{Metrics, PickSettings, TenantLabels, drain};
 use gateway_state::{
     Destination, InferencePool, InferencePoolKey, ProviderDial, Store, Worker, WorkerSet,
 };
@@ -37,7 +29,9 @@ use kinference_policy::compile::CompiledPolicy;
 use kinference_policy::crd::{ApiFormat, InferencePolicySpec, ModelAlias, ProviderModel};
 use kinference_policy::resolve::ResolvedProvider;
 use prometheus::Encoder;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
+
+mod support;
 
 const NS: &str = "infra";
 const SET: &str = "llama-workers";
@@ -233,42 +227,6 @@ fn pool(dial: ProviderDial) -> InferencePool {
     }
 }
 
-/// One route with a pool reference, and no backend.
-fn config(bind_port: u16) -> GatewayConfig {
-    GatewayConfig {
-        name: "test".into(),
-        binds: vec![Bind {
-            name: "b".into(),
-            address: IpAddr::V4(Ipv4Addr::LOCALHOST),
-            port: bind_port,
-            bind_protocol: BindProtocol::Http,
-            listeners: vec![Listener::Http(HttpListener {
-                name: "l".into(),
-                hostname: None,
-                routes: vec![HttpRoute {
-                    name: "r".into(),
-                    matches: vec![HttpMatch {
-                        host: None,
-                        path: PathMatch::PathPrefix { value: "/".into() },
-                        method: None,
-                        headers: vec![],
-                        query_params: vec![],
-                    }],
-                    backend_refs: vec![],
-                    filters: vec![],
-                    inference_pool: Some(InferencePoolRef {
-                        namespace: NS.into(),
-                        name: "pool".into(),
-                    }),
-                }],
-            })],
-        }],
-        backends: vec![],
-        secrets: vec![],
-        extensions: vec![],
-    }
-}
-
 struct Harness {
     bind_port: u16,
     store: Store,
@@ -281,58 +239,27 @@ struct Harness {
 }
 
 impl Harness {
-    /// A gateway with the fleet state in its store and a started router.
-    async fn start(worker: Upstream, settings: PickSettings) -> Self {
-        Self::build(worker, |_| {}, Registry::new(), Some(settings)).await
-    }
-
-    /// `None` builds a gateway without picks.
-    async fn build(
-        worker_mode: Upstream,
-        edit: impl FnOnce(&mut GatewayConfig),
-        classes: Registry,
-        settings: Option<PickSettings>,
-    ) -> Self {
+    /// A gateway with the fleet state in its store.
+    async fn start(worker_mode: Upstream, settings: PickSettings) -> Self {
         let (worker_port, worker_seen) = spawn_upstream(worker_mode).await;
         let (provider_port, provider_seen) = spawn_upstream(Upstream::Answer).await;
-        let bind_port = free_port().await;
-        let mut cfg = config(bind_port);
-        edit(&mut cfg);
 
         let store = Store::new();
-        let _ = store.apply(&cfg);
         store.upsert_worker_set(worker_set());
         store.upsert_worker(self::worker(worker_port));
         store.upsert_inference_pool(pool(provider_dial(provider_port)));
 
         let registry = prometheus::Registry::new();
-        let (stop, watch) = drain::channel();
-        let mut gw = Gateway::new(store.clone()).with_classes(classes);
-        if let Some(settings) = settings {
-            gw = gw
-                .with_picks(PickRuntime {
-                    registry: registry.clone(),
-                    hub_token: None,
-                    settings,
-                })
-                .expect("the router starts");
-        }
-        tokio::spawn(async move { gw.run(watch).await.unwrap() });
-        for _ in 0..80 {
-            if TcpStream::connect(("127.0.0.1", bind_port)).await.is_ok() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+        let serving = support::serve(&store, Metrics::new(), registry.clone(), settings).await;
         Self {
-            bind_port,
+            bind_port: serving.port,
             store,
             registry,
             worker_seen,
             provider_seen,
             worker_port,
             provider_port,
-            _stop: stop,
+            _stop: serving.stop,
         }
     }
 
@@ -355,8 +282,12 @@ impl Harness {
     }
 
     async fn post(&self, body: impl Into<Bytes>) -> (StatusCode, Bytes) {
+        self.post_to(CHAT, body).await
+    }
+
+    async fn post_to(&self, path: &str, body: impl Into<Bytes>) -> (StatusCode, Bytes) {
         let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
-        let req = Request::post(format!("http://127.0.0.1:{}{CHAT}", self.bind_port))
+        let req = Request::post(format!("http://127.0.0.1:{}{path}", self.bind_port))
             .header("content-type", "application/json")
             .body(Full::new(body.into()))
             .unwrap();
@@ -381,6 +312,11 @@ fn chat(model: &str) -> String {
     format!(r#"{{"model":"{model}","messages":[{{"role":"user","content":"hi"}}]}}"#)
 }
 
+/// A body that both the chat completions API and the Messages API take.
+fn messages(model: &str) -> String {
+    format!(r#"{{"model":"{model}","max_tokens":8,"messages":[{{"role":"user","content":"hi"}}]}}"#)
+}
+
 fn model_of(body: &[u8]) -> String {
     let json: serde_json::Value = serde_json::from_slice(body).unwrap();
     json["model"].as_str().unwrap().to_owned()
@@ -389,7 +325,7 @@ fn model_of(body: &[u8]) -> String {
 /// The worker receives the body with the model that the pick resolved, and
 /// the pick counts in the registry.
 #[tokio::test]
-async fn a_pool_route_sends_the_picked_body_to_the_worker() {
+async fn a_pick_sends_the_picked_body_to_the_worker() {
     let h = Harness::start(Upstream::Answer, settings()).await;
 
     let (status, _) = h.post(chat(ALIAS)).await;
@@ -474,75 +410,78 @@ async fn a_model_without_a_ready_worker_gets_a_503() {
     assert!(String::from_utf8_lossy(&body).contains("nobody-serves-this"));
 }
 
-/// On a gateway without picks, a route with a pool reference answers 503
-/// and does not fall back to its backends.
+/// A request to each API path reaches the pick, which sends it to the
+/// worker on the same path.
 #[tokio::test]
-async fn a_pool_route_gets_a_503_without_picks() {
-    let h = Harness::build(Upstream::Answer, |_| {}, Registry::new(), None).await;
+async fn each_api_path_reaches_the_pick() {
+    let h = Harness::start(Upstream::Answer, settings()).await;
 
-    let (status, _) = h.post(chat(ALIAS)).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let paths = [CHAT, "/v1/messages", "/v1/messages/count_tokens"];
+    for path in paths {
+        let (status, _) = h.post_to(path, messages(ALIAS)).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+    }
+
+    let seen: Vec<String> = h
+        .worker_seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(path, _, _)| path.clone())
+        .collect();
+    assert_eq!(seen, paths);
+}
+
+/// A request to a path that is not an API path gets a 404, and no pick.
+#[tokio::test]
+async fn another_path_gets_a_404() {
+    let h = Harness::start(Upstream::Answer, settings()).await;
+
+    for path in [
+        "/",
+        "/v1/models",
+        "/v1/chat/completions/",
+        "/prefix/v1/messages",
+    ] {
+        let (status, _) = h.post_to(path, chat(ALIAS)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
     assert!(h.worker_seen.lock().unwrap().is_empty());
 }
 
-/// A route whose pool the store does not hold answers 500.
+/// An API path gets a 503 while the store holds no pool, and serves once
+/// the pool arrives.
 #[tokio::test]
-async fn a_route_with_an_unresolved_pool_gets_a_500() {
+async fn an_api_path_gets_a_503_until_the_pool_arrives() {
     let h = Harness::start(Upstream::Answer, settings()).await;
     h.store
         .remove_inference_pool(&InferencePoolKey::new(NS, "pool"));
 
     let (status, _) = h.post(chat(ALIAS)).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(h.worker_seen.lock().unwrap().is_empty());
-}
 
-struct SelectsToo;
-
-impl Extension for SelectsToo {}
-
-impl ExtensionBuilder for SelectsToo {
-    fn declares(&self) -> Declarations {
-        Declarations {
-            selects_targets: true,
-            ..Default::default()
-        }
-    }
-
-    fn build(&self) -> Box<dyn Extension> {
-        Box::new(SelectsToo)
-    }
-}
-
-/// A route with a pool reference and a selecting extension has two
-/// selectors, and answers 500.
-#[tokio::test]
-async fn a_pool_route_with_a_selecting_extension_gets_a_500() {
-    let mut classes = Registry::new();
-    classes
-        .register_builder("selects-too", Arc::new(SelectsToo))
-        .unwrap();
-    let with_selector = |cfg: &mut GatewayConfig| {
-        cfg.extensions.push(gateway_config::extension::Extension {
-            namespace: String::new(),
-            name: "selects-too".into(),
-            class: "selects-too".into(),
-            failure_mode: FailureMode::default(),
-            limits: Limits::default(),
-            config: ConfigValue::Null,
-        });
-        let Listener::Http(listener) = &mut cfg.binds[0].listeners[0] else {
-            unreachable!("the config has one HTTP listener");
-        };
-        listener.routes[0].filters.push(HttpFilter::ExtensionRef {
-            name: "selects-too".into(),
-            namespace: String::new(),
-        });
-    };
-    let h = Harness::build(Upstream::Answer, with_selector, classes, Some(settings())).await;
-
+    h.store
+        .upsert_inference_pool(pool(provider_dial(h.provider_port)));
     let (status, _) = h.post(chat(ALIAS)).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// A pool without a destination gets the pick's answer: a 403 for a
+/// model that a worker reports, and a 503 for a model that only an alias
+/// of a destination would resolve.
+#[tokio::test]
+async fn a_pool_without_a_destination_gets_the_picks_answer() {
+    let h = Harness::start(Upstream::Answer, settings()).await;
+    h.store.upsert_inference_pool(InferencePool {
+        destinations: vec![],
+        ..pool(provider_dial(h.provider_port))
+    });
+
+    let (status, _) = h.post(chat(SERVED)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = h.post(chat(ALIAS)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(h.worker_seen.lock().unwrap().is_empty());
 }
 

@@ -35,6 +35,7 @@ spec:
             # The config stream is plaintext.
             - --control-plane=http://{{ include "kinference.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.gatewayPort }}
             - --client-id={{ .Release.Namespace }}/{{ include "kinference.gatewayd.fullname" . }}
+            - --listen-addr=0.0.0.0:{{ .Values.dataPlane.inboundPort }}
             - --admin-addr=0.0.0.0:{{ .Values.dataPlane.adminPort }}
             - --log-format={{ .Values.dataPlane.logFormat }}
             {{- include "kinference.gatewayd.pickArgs" . | nindent 12 }}

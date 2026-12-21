@@ -1,15 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-/// One config carrier: every filter a route applies is a ref to an
-/// `Extension` object, built-in classes included.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HttpFilter {
-    /// Runs the extension registered under `name`. `name` is also the
-    /// filter's identity within the rule, so a rule references a
-    /// given extension at most once.
-    ExtensionRef { name: String, namespace: String },
-}
-
 /// A redirect's settings: the config that the `request_redirect`
 /// class reads.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,14 +119,6 @@ pub struct HeaderOps {
 pub struct HeaderPair {
     pub name: String,
     pub value: String,
-}
-
-impl HttpFilter {
-    pub fn name(&self) -> &str {
-        match self {
-            Self::ExtensionRef { name, .. } => name,
-        }
-    }
 }
 
 impl TlsFilter {

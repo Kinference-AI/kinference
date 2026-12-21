@@ -2,9 +2,7 @@
 //! translation; no caching, no network.
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{
-    BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey, Store,
-};
+use gateway_state::{ExtensionKey, InferencePoolKey, SecretKey, Store};
 use kinference_policy::PoolKey;
 
 use crate::convert;
@@ -22,9 +20,6 @@ pub struct ApplyOutcome {
 
 #[derive(Debug, Default, Clone)]
 pub struct Affected {
-    pub binds: Vec<BindKey>,
-    pub listeners: Vec<ListenerKey>,
-    pub routes: Vec<RouteKey>,
     pub secrets: Vec<SecretKey>,
     pub extensions: Vec<ExtensionKey>,
     pub inference_pools: Vec<InferencePoolKey>,
@@ -68,24 +63,6 @@ fn apply_upsert(
 ) -> Result<(), Error> {
     let body = upsert.body.ok_or(Error::MissingField("Upsert.body"))?;
     match body {
-        pb::upsert::Body::Bind(b) => {
-            let bind = convert::bind(b)?;
-            let key = BindKey::new(bind.name.clone());
-            store.upsert_bind(bind)?;
-            out.binds.push(key);
-        }
-        pb::upsert::Body::Listener(l) => {
-            let (parent, listener) = convert::listener(l)?;
-            let key = ListenerKey::new(parent.clone(), listener.name().to_string());
-            store.upsert_listener(&parent, listener)?;
-            out.listeners.push(key);
-        }
-        pb::upsert::Body::HttpRoute(r) => {
-            let (parent, route) = convert::http_route(r)?;
-            let key = RouteKey::new(parent.clone(), route.name.clone());
-            store.upsert_http_route(&parent, route);
-            out.routes.push(key);
-        }
         pb::upsert::Body::Secret(s) => {
             let secret = convert::secret(s)?;
             let key = SecretKey::new(secret.namespace(), secret.name());
@@ -127,21 +104,6 @@ fn apply_remove(store: &Store, remove: pb::Remove, out: &mut Affected) {
         return;
     };
     match key {
-        pb::remove::Key::Bind(k) => {
-            let k = convert::bind_key(k);
-            store.remove_bind(&k);
-            out.binds.push(k);
-        }
-        pb::remove::Key::Listener(k) => {
-            let k = convert::listener_key(k);
-            store.remove_listener(&k);
-            out.listeners.push(k);
-        }
-        pb::remove::Key::HttpRoute(k) => {
-            let k = convert::route_key(k);
-            store.remove_http_route(&k);
-            out.routes.push(k);
-        }
         pb::remove::Key::Secret(k) => {
             let k = convert::secret_key(k);
             store.remove_secret(&k);
@@ -176,68 +138,12 @@ mod tests {
     use std::collections::HashMap;
 
     use gateway_config::secret::{SecretValue, TLS_CERT_KEY, TLS_KEY_KEY};
-    use gateway_state::BindKey;
 
     /// Stands in for a credential; no test may print it.
     const SENSITIVE: &str = "sk-not-a-real-key";
 
     // ----- fixture builders -----
 
-    fn bind_upsert(name: &str, port: u32) -> pb::Upsert {
-        pb::Upsert {
-            body: Some(pb::upsert::Body::Bind(pb::BindUpsert {
-                name: name.into(),
-                address: "0.0.0.0".into(),
-                port,
-                bind_protocol: pb::BindProtocol::Http as i32,
-            })),
-        }
-    }
-
-    fn listener_upsert(bind: &str, name: &str, hostname: Option<&str>) -> pb::Upsert {
-        let (has_hostname, hostname) = match hostname {
-            Some(h) => (true, h.to_string()),
-            None => (false, String::new()),
-        };
-        pb::Upsert {
-            body: Some(pb::upsert::Body::Listener(pb::ListenerUpsert {
-                key: Some(pb::ListenerKey {
-                    bind: bind.into(),
-                    name: name.into(),
-                }),
-                hostname,
-                has_hostname,
-                tls: None,
-            })),
-        }
-    }
-
-    fn route_upsert(bind: &str, listener: &str, name: &str) -> pb::Upsert {
-        pb::Upsert {
-            body: Some(pb::upsert::Body::HttpRoute(pb::HttpRouteUpsert {
-                key: Some(pb::RouteKey {
-                    bind: bind.into(),
-                    listener: listener.into(),
-                    name: name.into(),
-                }),
-                matches: vec![pb::HttpMatch {
-                    host: String::new(),
-                    has_host: false,
-                    path: Some(pb::PathMatch {
-                        kind: pb::PathMatchKind::PathPrefix as i32,
-                        value: "/".into(),
-                    }),
-                    method: pb::HttpMethod::Unspecified as i32,
-                    header_matches: vec![],
-                    query_param_matches: vec![],
-                }],
-                filters: vec![],
-                inference_pool: None,
-            })),
-        }
-    }
-
-    // Throwaway self-signed EC cert + PKCS#8 key.
     const CERT_PEM: &str = "-----BEGIN CERTIFICATE-----\n\
 MIIBgjCCASmgAwIBAgIUW/OT9NoEgpMEra4i2ttY/oSsRe0wCgYIKoZIzj0EAwIw\n\
 FzEVMBMGA1UEAwwMZ2F0ZXdheS10ZXN0MB4XDTI2MDYyNjEwNTEyOFoXDTM2MDYy\n\
@@ -302,170 +208,22 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
         }
     }
 
-    // ----- happy path -----
-
-    #[test]
-    fn bind_listener_route_all_in_one_batch() {
-        let store = Store::new();
-        let update = batch(
-            vec![
-                bind_upsert("b", 80),
-                listener_upsert("b", "l", Some("app.example.com")),
-                route_upsert("b", "l", "r"),
-            ],
-            vec![],
-        );
-
-        apply_update(&store, update).expect("apply ok");
-
-        let read = store.read();
-        let bind = read.bind(&BindKey::new("b")).expect("bind active");
-        assert_eq!(bind.port, 80);
-        assert_eq!(bind.listeners.len(), 1);
-        let listener = &bind.listeners[0];
-        assert_eq!(listener.hostname.as_deref(), Some("app.example.com"));
-        assert_eq!(listener.routes.len(), 1);
-    }
-
-    #[test]
-    fn out_of_order_upserts_converge_via_store_stashing() {
-        // Route arrives before its listener; Store stashes it, then
-        // promotes once the listener and the bind land.
-        let store = Store::new();
-        let update = batch(
-            vec![
-                route_upsert("b", "l", "r"),
-                listener_upsert("b", "l", None),
-                bind_upsert("b", 80),
-            ],
-            vec![],
-        );
-        apply_update(&store, update).expect("apply ok");
-
-        let read = store.read();
-        let bind = read.bind(&BindKey::new("b")).unwrap();
-        assert_eq!(bind.listeners.len(), 1);
-        assert_eq!(bind.listeners[0].routes.len(), 1);
-    }
-
     // ----- removes -----
-
-    #[test]
-    fn remove_bind_via_batch() {
-        let store = Store::new();
-        apply_update(
-            &store,
-            batch(
-                vec![
-                    bind_upsert("b", 80),
-                    listener_upsert("b", "l", None),
-                    route_upsert("b", "l", "r"),
-                ],
-                vec![],
-            ),
-        )
-        .unwrap();
-        assert!(store.read().bind(&BindKey::new("b")).is_some());
-
-        let removal = pb::ConfigUpdate {
-            upserts: vec![],
-            removes: vec![pb::Remove {
-                key: Some(pb::remove::Key::Bind(pb::BindKey { name: "b".into() })),
-            }],
-            sync_complete: false,
-            block_batches: Vec::new(),
-        };
-        apply_update(&store, removal).unwrap();
-
-        assert!(store.read().bind(&BindKey::new("b")).is_none());
-    }
 
     #[test]
     fn remove_with_no_key_field_is_skipped() {
         let store = Store::new();
         let update = pb::ConfigUpdate {
-            upserts: vec![bind_upsert("b", 80)],
+            upserts: vec![opaque_upsert("s", "token", SENSITIVE)],
             removes: vec![pb::Remove { key: None }],
             sync_complete: true,
             block_batches: Vec::new(),
         };
         apply_update(&store, update).expect("apply ok despite empty Remove");
-        assert!(store.read().bind(&BindKey::new("b")).is_some());
+        assert!(store.read().secret(&SecretKey::new("", "s")).is_some());
     }
 
     // ----- conversion failures -----
-
-    #[test]
-    fn invalid_address_rejected() {
-        let store = Store::new();
-        let update = batch(
-            vec![pb::Upsert {
-                body: Some(pb::upsert::Body::Bind(pb::BindUpsert {
-                    name: "b".into(),
-                    address: "not-an-ip".into(),
-                    port: 80,
-                    bind_protocol: pb::BindProtocol::Http as i32,
-                })),
-            }],
-            vec![],
-        );
-        let err = apply_update(&store, update).expect_err("must fail");
-        assert!(matches!(err, Error::InvalidValue { field, .. } if field == "BindUpsert.address"));
-    }
-
-    #[test]
-    fn port_overflow_rejected() {
-        let store = Store::new();
-        let update = batch(
-            vec![pb::Upsert {
-                body: Some(pb::upsert::Body::Bind(pb::BindUpsert {
-                    name: "b".into(),
-                    address: "0.0.0.0".into(),
-                    port: 70_000,
-                    bind_protocol: pb::BindProtocol::Http as i32,
-                })),
-            }],
-            vec![],
-        );
-        let err = apply_update(&store, update).expect_err("must fail");
-        assert!(matches!(err, Error::InvalidValue { field, .. } if field == "BindUpsert.port"));
-    }
-
-    #[test]
-    fn unspecified_bind_protocol_rejected() {
-        let store = Store::new();
-        let update = batch(
-            vec![pb::Upsert {
-                body: Some(pb::upsert::Body::Bind(pb::BindUpsert {
-                    name: "b".into(),
-                    address: "0.0.0.0".into(),
-                    port: 80,
-                    bind_protocol: pb::BindProtocol::Unspecified as i32,
-                })),
-            }],
-            vec![],
-        );
-        let err = apply_update(&store, update).expect_err("must fail");
-        assert!(matches!(err, Error::UnsupportedEnum { kind, .. } if kind == "BindProtocol"));
-    }
-
-    #[test]
-    fn missing_route_key_rejected() {
-        let store = Store::new();
-        let update = batch(
-            vec![pb::Upsert {
-                body: Some(pb::upsert::Body::HttpRoute(pb::HttpRouteUpsert {
-                    key: None,
-                    matches: vec![],
-                    filters: vec![],
-                    inference_pool: None,
-                })),
-            }],
-            vec![],
-        );
-        let err = apply_update(&store, update).expect_err("must fail");
-        assert!(matches!(err, Error::MissingField(s) if s == "HttpRouteUpsert.key"));
-    }
 
     #[test]
     fn upsert_with_no_body_rejected() {
@@ -473,87 +231,6 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
         let update = batch(vec![pb::Upsert { body: None }], vec![]);
         let err = apply_update(&store, update).expect_err("must fail");
         assert!(matches!(err, Error::MissingField(s) if s == "Upsert.body"));
-    }
-
-    // ----- filters -----
-
-    #[test]
-    fn extension_ref_filter_round_trips() {
-        let store = Store::new();
-        let route = pb::Upsert {
-            body: Some(pb::upsert::Body::HttpRoute(pb::HttpRouteUpsert {
-                key: Some(pb::RouteKey {
-                    bind: "b".into(),
-                    listener: "l".into(),
-                    name: "r".into(),
-                }),
-                matches: vec![pb::HttpMatch {
-                    host: String::new(),
-                    has_host: false,
-                    path: Some(pb::PathMatch {
-                        kind: pb::PathMatchKind::PathPrefix as i32,
-                        value: "/".into(),
-                    }),
-                    method: pb::HttpMethod::Unspecified as i32,
-                    header_matches: vec![],
-                    query_param_matches: vec![],
-                }],
-                filters: vec![pb::HttpFilter {
-                    kind: Some(pb::http_filter::Kind::ExtensionRef(pb::ExtensionRef {
-                        name: "add-x".into(),
-                        namespace: "demo".into(),
-                    })),
-                }],
-                inference_pool: None,
-            })),
-        };
-        let update = batch(
-            vec![bind_upsert("b", 80), listener_upsert("b", "l", None), route],
-            vec![],
-        );
-        apply_update(&store, update).unwrap();
-
-        let bind = store.read().bind(&BindKey::new("b")).unwrap();
-        let r = &bind.listeners[0].routes[0];
-        assert_eq!(r.filters.len(), 1);
-    }
-
-    #[test]
-    fn http_filter_with_no_kind_is_dropped() {
-        let store = Store::new();
-        let route = pb::Upsert {
-            body: Some(pb::upsert::Body::HttpRoute(pb::HttpRouteUpsert {
-                key: Some(pb::RouteKey {
-                    bind: "b".into(),
-                    listener: "l".into(),
-                    name: "r".into(),
-                }),
-                matches: vec![pb::HttpMatch {
-                    host: String::new(),
-                    has_host: false,
-                    path: Some(pb::PathMatch {
-                        kind: pb::PathMatchKind::PathPrefix as i32,
-                        value: "/".into(),
-                    }),
-                    method: pb::HttpMethod::Unspecified as i32,
-                    header_matches: vec![],
-                    query_param_matches: vec![],
-                }],
-                // Unknown / future filter variant — proto would set kind = None
-                // from the DP's perspective.
-                filters: vec![pb::HttpFilter { kind: None }],
-                inference_pool: None,
-            })),
-        };
-        let update = batch(
-            vec![bind_upsert("b", 80), listener_upsert("b", "l", None), route],
-            vec![],
-        );
-        apply_update(&store, update).unwrap();
-
-        let bind = store.read().bind(&BindKey::new("b")).unwrap();
-        let r = &bind.listeners[0].routes[0];
-        assert!(r.filters.is_empty(), "{:?}", r.filters);
     }
 
     // ----- extensions -----
@@ -831,8 +508,9 @@ huMI9EpCZAC8QV43yS5/4Ljj171TYarpLsLvYMlaNyyvyBrGOIxGJ7Qf\n\
             sync_complete: true,
             block_batches: Vec::new(),
         };
-        apply_update(&store, update).unwrap();
-        assert_eq!(store.read().binds().count(), 0);
+        let outcome = apply_update(&store, update).unwrap();
+        assert!(outcome.upserted.secrets.is_empty());
+        assert!(outcome.upserted.inference_pools.is_empty());
     }
 
     // ----- providers -----

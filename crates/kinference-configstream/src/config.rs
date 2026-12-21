@@ -1,8 +1,7 @@
-//! The `gateway` and `data_plane` sections of the config.
+//! The `gateway` section of the config.
 
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::num::NonZeroU16;
 
 use serde::Deserialize;
 
@@ -23,29 +22,12 @@ pub struct GatewayConfig {
     pub secret_namespaces: Vec<String>,
 }
 
-/// `data_plane`: what every gatewayd of the release serves.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DataPlaneConfig {
-    /// The port that gatewayd binds for client requests.
-    #[serde(default = "default_inbound_port")]
-    pub inbound_port: NonZeroU16,
-}
-
 impl Default for GatewayConfig {
     fn default() -> Self {
         Self {
             enabled: false,
             listen: default_listen(),
             secret_namespaces: Vec::new(),
-        }
-    }
-}
-
-impl Default for DataPlaneConfig {
-    fn default() -> Self {
-        Self {
-            inbound_port: default_inbound_port(),
         }
     }
 }
@@ -66,10 +48,6 @@ impl GatewayConfig {
 
 fn default_listen() -> SocketAddr {
     SocketAddr::from((Ipv4Addr::UNSPECIFIED, 8443))
-}
-
-fn default_inbound_port() -> NonZeroU16 {
-    NonZeroU16::new(8080).expect("not zero")
 }
 
 #[cfg(test)]

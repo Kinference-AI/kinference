@@ -1,63 +1,7 @@
-use std::net::IpAddr;
-
 use crate::secret::SecretRef;
 use http::HeaderName;
 
-/// A destination a route can name. Two kinds, distinguished by what
-/// the gateway has to do to reach them: a [`StaticBackend`] is a set
-/// of already-resolved endpoints the request path balances over, and
-/// a [`DialableBackend`] is a single host the gateway dials by name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Backend {
-    Static(StaticBackend),
-    Dialable(DialableBackend),
-}
-
-impl Backend {
-    pub fn name(&self) -> &str {
-        match self {
-            Self::Static(b) => &b.name,
-            Self::Dialable(b) => &b.name,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StaticBackend {
-    pub name: String,
-    pub endpoints: Vec<Endpoint>,
-    /// Application protocol the gateway speaks to this backend's
-    /// endpoints. `Http1` (default) forwards over HTTP/1.1; `Http2`
-    /// originates cleartext HTTP/2 (h2c, prior-knowledge) — required
-    /// to reach a gRPC backend. Independent of the client-side
-    /// protocol the gateway served downstream.
-    pub protocol: BackendProtocol,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DialableBackend {
-    pub name: String,
-    /// Hostname (or literal IP) the gateway dials. Resolution
-    /// happens at dial time, not here.
-    pub host: String,
-    pub port: u16,
-    /// Prefix prepended to the request path on the way upstream, for
-    /// a host that serves the API under a subpath (`/v1`). `None`
-    /// forwards the path unchanged.
-    pub path_prefix: Option<String>,
-    /// `Some` originates TLS to this host; `None` dials it in the
-    /// clear.
-    pub tls: Option<BackendTls>,
-    /// `Some` authenticates the gateway to this host: every request
-    /// it forwards carries the credential. `None` sends none, which
-    /// is every backend inside the cluster.
-    ///
-    /// Boxed to keep [`Backend`]'s two variants comparable in size;
-    /// nothing about the shape depends on it.
-    pub auth: Option<Box<BackendAuth>>,
-}
-
-/// Client-side TLS the gateway originates to a dialable backend.
+/// Client-side TLS the gateway originates to a provider.
 ///
 /// The four settings are what an external provider needs: what to
 /// trust, what name to ask for, what protocols to offer, and — for
@@ -118,7 +62,7 @@ impl AlpnProtocol {
     }
 }
 
-/// How the gateway authenticates itself to a dialable backend.
+/// How the gateway authenticates itself to a provider.
 ///
 /// Tagged, so the scheme an operator names is part of what they wrote
 /// rather than something inferred from which fields they filled in.
@@ -203,24 +147,4 @@ pub enum ClientAuthMethod {
     ClientSecretBasic,
     /// `client_id` and `client_secret` as fields of the form body.
     ClientSecretPost,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BackendProtocol {
-    #[default]
-    Http1,
-    Http2,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Endpoint {
-    pub name: String,
-    pub address: IpAddr,
-    pub port: u16,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BackendRef {
-    pub name: String,
-    pub weight: u32,
 }

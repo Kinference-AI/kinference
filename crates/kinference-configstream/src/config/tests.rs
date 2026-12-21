@@ -17,12 +17,3 @@ fn the_list_of_gateways_is_an_unknown_field() {
         serde_json::from_value(serde_json::json!({"gateways": []}));
     assert!(parsed.is_err());
 }
-
-#[test]
-fn the_inbound_port_defaults_to_8080_and_is_never_zero() {
-    let parsed: DataPlaneConfig = serde_json::from_value(serde_json::json!({})).unwrap();
-    assert_eq!(parsed.inbound_port.get(), 8080);
-    let zero: Result<DataPlaneConfig, _> =
-        serde_json::from_value(serde_json::json!({"inbound_port": 0}));
-    assert!(zero.is_err());
-}

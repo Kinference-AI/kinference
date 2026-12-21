@@ -9,19 +9,13 @@ use kinference_policy::secrets::SecretIndex;
 use super::*;
 use crate::fixtures::{index, index_with, pool, pool_with, provider, secret, worker_set};
 
-/// The publisher of `handles` on the default sections.
+/// The publisher of `handles` on the default section.
 fn spawn(
     handles: PublisherHandles,
     state: Arc<ServerState>,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
-    spawn_publisher(
-        GatewayConfig::default(),
-        DataPlaneConfig::default(),
-        handles,
-        state,
-        cancel,
-    )
+    spawn_publisher(GatewayConfig::default(), handles, state, cancel)
 }
 
 /// A store whose index is listed and holds `secrets`.
@@ -354,12 +348,7 @@ async fn publishes_a_changed_provider_url() {
 
 /// `translate` over `prod/chat` with the provider `prod/gpt`.
 fn provider_world(backend: serde_json::Value, secrets: &SecretIndex) -> Snapshot {
-    translate(
-        &DataPlaneConfig::default(),
-        &chat_over_a_provider(backend),
-        &Fleet::default(),
-        secrets,
-    )
+    translate(&chat_over_a_provider(backend), &Fleet::default(), secrets)
 }
 
 #[test]

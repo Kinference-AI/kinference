@@ -96,9 +96,6 @@ message BlocksCleared {}
 
 message Upsert {
   oneof body {
-    BindUpsert      bind       = 10;
-    ListenerUpsert  listener   = 11;
-    HttpRouteUpsert http_route = 12;
     SecretUpsert    secret     = 14;
     ExtensionUpsert extension  = 15;
     InferencePoolUpsert inference_pool = 16;
@@ -110,9 +107,6 @@ message Upsert {
 
 message Remove {
   oneof key {
-    BindKey     bind       = 10;
-    ListenerKey listener   = 11;
-    RouteKey    http_route = 12;
     SecretKey   secret     = 14;
     ExtensionKey extension  = 15;
     InferencePoolKey inference_pool = 16;
@@ -123,9 +117,6 @@ message Remove {
 
 // -------- Identity keys --------
 
-message BindKey     { string name = 1; }
-message ListenerKey { string bind = 1; string name = 2; }
-message RouteKey    { string bind = 1; string listener = 2; string name = 3; }
 message SecretKey   { string namespace = 1; string name = 2; }
 message ExtensionKey { string namespace = 1; string name = 2; }
 message InferencePoolKey { string namespace = 1; string name = 2; }
@@ -133,41 +124,6 @@ message InferencePoolKey { string namespace = 1; string name = 2; }
 // declares.
 message WorkerSetKey { optional string namespace = 1; string name = 2; }
 message WorkerKey { uint64 worker_id = 1; }
-
-// -------- Bind --------
-
-enum BindProtocol {
-  BIND_PROTOCOL_UNSPECIFIED = 0;
-  BIND_PROTOCOL_HTTP        = 1;
-  BIND_PROTOCOL_TLS         = 2;
-}
-
-message BindUpsert {
-  string       name          = 1;
-  string       address       = 2;  // textual IP, parsed to IpAddr on the DP
-  uint32       port          = 3;  // u16
-  BindProtocol bind_protocol = 4;
-}
-
-// -------- Listener --------
-
-message ListenerUpsert {
-  ListenerKey key          = 1;
-  string      hostname     = 2;
-  bool        has_hostname = 3;
-  ListenerTls tls          = 4;
-}
-
-enum TlsMode {
-  TLS_MODE_UNSPECIFIED = 0;
-  TLS_MODE_TERMINATE   = 1;
-  TLS_MODE_PASSTHROUGH = 2;
-}
-
-message ListenerTls {
-  TlsMode            mode             = 1;
-  repeated SecretKey certificate_refs = 2;
-}
 
 // -------- Secret --------
 
@@ -219,86 +175,6 @@ message ExtensionUpsert {
   // structured value: the gateway never reads a key inside it, and
   // YAML keeps integers exact where a JSON-model Struct cannot.
   string          config_yaml  = 6;
-}
-
-// -------- HttpRoute --------
-
-message HttpRouteUpsert {
-  RouteKey            key          = 1;
-  repeated HttpMatch  matches      = 2;
-  repeated HttpFilter filters      = 4;
-  // The inference pool that the gateway picks a destination from for
-  // each request of this route.
-  optional InferencePoolKey inference_pool = 5;
-}
-
-message HttpMatch {
-  string    host                              = 1;
-  bool      has_host                          = 2;
-  PathMatch path                              = 3;
-  HttpMethod                method            = 4;  // METHOD_UNSPECIFIED == not set
-  repeated HeaderMatch      header_matches    = 5;
-  repeated QueryParamMatch  query_param_matches = 6;
-}
-
-message PathMatch {
-  PathMatchKind kind  = 1;
-  string        value = 2;
-}
-
-enum PathMatchKind {
-  PATH_MATCH_KIND_UNSPECIFIED = 0;
-  PATH_MATCH_KIND_PATH_PREFIX = 1;
-  PATH_MATCH_KIND_EXACT       = 2;
-  PATH_MATCH_KIND_REGEX       = 3;
-}
-
-// Mirrors Gateway API's closed set of HTTP methods.
-enum HttpMethod {
-  HTTP_METHOD_UNSPECIFIED = 0;
-  HTTP_METHOD_GET         = 1;
-  HTTP_METHOD_HEAD        = 2;
-  HTTP_METHOD_POST        = 3;
-  HTTP_METHOD_PUT         = 4;
-  HTTP_METHOD_DELETE      = 5;
-  HTTP_METHOD_CONNECT     = 6;
-  HTTP_METHOD_OPTIONS     = 7;
-  HTTP_METHOD_TRACE       = 8;
-  HTTP_METHOD_PATCH       = 9;
-}
-
-message HeaderMatch {
-  string name = 1;
-  oneof value {
-    string exact = 2;
-    string regex = 3;
-  }
-}
-
-message QueryParamMatch {
-  string name = 1;
-  oneof value {
-    string exact = 2;
-    string regex = 3;
-  }
-}
-
-// One config carrier: every filter is a ref to an Extension object.
-// The CP synthesizes objects for Gateway API core filters; fields
-// 1-3 carried their typed configs before that.
-message HttpFilter {
-  reserved 1, 2, 3;
-  reserved "request_header_modifier", "response_header_modifier", "request_redirect";
-  oneof kind {
-    ExtensionRef extension_ref = 4;
-  }
-}
-
-// Runs the Extension object it names. The name is also the filter's
-// identity within the rule.
-message ExtensionRef {
-  string name      = 1;
-  string namespace = 2;  // "" = the route's own scope
 }
 
 // -------- Provider dial --------

@@ -14,7 +14,6 @@ http.workspace = true
 kinference-fleet-state.workspace = true
 kinference-policy.workspace = true
 parking_lot.workspace = true
-thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tokio-util.workspace = true
 tracing.workspace = true

@@ -70,7 +70,6 @@ drops it. */ -}}
 {{- $_ := set $cfg "gateway" $gateway -}}
 {{- $_ := set $gateway "enabled" true -}}
 {{- $_ := set $gateway "listen" (printf "0.0.0.0:%d" (int .Values.service.gatewayPort)) -}}
-{{- $_ := set $cfg "data_plane" (dict "inbound_port" (int .Values.dataPlane.inboundPort)) -}}
 {{- toPrettyJson $cfg -}}
 {{- end -}}
 

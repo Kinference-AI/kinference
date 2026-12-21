@@ -27,15 +27,8 @@ use crate::metrics::{Metrics, Reason};
 use super::body::BoxError;
 use super::http::ResponseBody;
 
-/// Label value when no listener/route matched; mirrors the metric
-/// labels.
-const UNKNOWN: &str = "unknown";
-
-/// What the serving path learned about one request. Identity fields
-/// stay `None` when the request never matched.
+/// What the serving path learned about one request.
 pub(crate) struct RequestOutcome {
-    pub(crate) listener: Option<String>,
-    pub(crate) route: Option<String>,
     pub(crate) reason: Reason,
     /// `{address}:{port}` of the picked upstream endpoint.
     pub(crate) endpoint: Option<String>,
@@ -45,14 +38,8 @@ pub(crate) struct RequestOutcome {
 
 impl RequestOutcome {
     /// An outcome that ended before reaching an upstream.
-    pub(crate) fn short_circuit(
-        listener: Option<&str>,
-        route: Option<&str>,
-        reason: Reason,
-    ) -> Self {
+    pub(crate) fn short_circuit(reason: Reason) -> Self {
         Self {
-            listener: listener.map(str::to_owned),
-            route: route.map(str::to_owned),
             reason,
             endpoint: None,
             dial_ms: None,
@@ -64,7 +51,6 @@ impl RequestOutcome {
 /// response stream.
 pub(crate) struct Access {
     metrics: Arc<Metrics>,
-    bind: String,
     client: SocketAddr,
     method: String,
     host: String,
@@ -75,12 +61,7 @@ pub(crate) struct Access {
 
 impl Access {
     /// Capture the request-side facts. Call before serving.
-    pub(crate) fn begin<B>(
-        metrics: Arc<Metrics>,
-        bind: &str,
-        client: SocketAddr,
-        req: &Request<B>,
-    ) -> Self {
+    pub(crate) fn begin<B>(metrics: Arc<Metrics>, client: SocketAddr, req: &Request<B>) -> Self {
         let host = super::http::host_from_request(req)
             .unwrap_or_default()
             .to_owned();
@@ -92,7 +73,6 @@ impl Access {
             .to_owned();
         Self {
             metrics,
-            bind: bind.to_owned(),
             client,
             method: req.method().to_string(),
             host,
@@ -112,14 +92,9 @@ impl Access {
     ) -> Response<ResponseBody> {
         let status = resp.status().as_u16();
         let setup = self.start.elapsed();
-        let listener = outcome.listener.unwrap_or_else(|| UNKNOWN.to_owned());
-        let route = outcome.route.unwrap_or_else(|| UNKNOWN.to_owned());
 
         tracing::info!(
             target: "access",
-            bind = %self.bind,
-            listener = %listener,
-            route = %route,
             client = %self.client,
             method = %self.method,
             host = %self.host,
@@ -132,14 +107,7 @@ impl Access {
             user_agent = %self.user_agent,
             "request"
         );
-        self.metrics.record_request(
-            &self.bind,
-            Some(&listener),
-            Some(&route),
-            status,
-            outcome.reason,
-            setup,
-        );
+        self.metrics.record_request(status, outcome.reason, setup);
 
         let (parts, body) = resp.into_parts();
         // A trailers-only gRPC error puts grpc-status in the headers
@@ -154,8 +122,6 @@ impl Access {
             inner: body,
             end: Some(EndLine {
                 access: self,
-                listener,
-                route,
                 status,
             }),
             bytes: 0,
@@ -173,8 +139,6 @@ impl Access {
 /// Everything the end line needs, moved into the body wrapper.
 struct EndLine {
     access: Access,
-    listener: String,
-    route: String,
     status: u16,
 }
 
@@ -197,9 +161,6 @@ impl LoggedBody {
         };
         tracing::info!(
             target: "access",
-            bind = %end.access.bind,
-            listener = %end.listener,
-            route = %end.route,
             client = %end.access.client,
             method = %end.access.method,
             host = %end.access.host,
@@ -321,13 +282,11 @@ mod tests {
             .header("user-agent", "test-agent/1.0")
             .body(())
             .unwrap();
-        Access::begin(Metrics::new(), "b1", "10.1.2.3:5555".parse().unwrap(), &req)
+        Access::begin(Metrics::new(), "10.1.2.3:5555".parse().unwrap(), &req)
     }
 
     fn outcome() -> RequestOutcome {
         RequestOutcome {
-            listener: Some("web".into()),
-            route: Some("route-a".into()),
             reason: Reason::Ok,
             endpoint: Some("10.0.0.9:8080".into()),
             dial_ms: Some(1.5),
@@ -355,8 +314,6 @@ mod tests {
         assert_eq!(out.matches("access: request").count(), 1, "{out}");
         assert_eq!(out.matches("stream end").count(), 1, "{out}");
         for part in [
-            "route=route-a",
-            "listener=web",
             "reason=\"ok\"",
             "endpoint=\"10.0.0.9:8080\"",
             "user_agent=test-agent/1.0",
@@ -368,17 +325,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unmatched_request_logs_unknown_identity() {
+    async fn a_short_circuit_logs_its_reason() {
         let (out, _guard) = capture();
         let resp = begin().finish(
-            RequestOutcome::short_circuit(None, None, Reason::NoRoute),
+            RequestOutcome::short_circuit(Reason::NoRoute),
             response(b"not found"),
         );
         drop(resp);
 
         let out = out.contents();
-        assert!(out.contains("listener=unknown"), "{out}");
-        assert!(out.contains("route=unknown"), "{out}");
         assert!(out.contains("reason=\"no_route\""), "{out}");
     }
 

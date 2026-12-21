@@ -219,15 +219,6 @@ impl Backoff {
 /// must be listed: a kind missing here is purged by `Store::retain`
 /// the moment the bootstrap completes.
 fn accumulate(seen: &mut RegisteredKeys, upserted: &Affected) {
-    for k in &upserted.binds {
-        seen.binds.insert(k.clone());
-    }
-    for k in &upserted.listeners {
-        seen.listeners.insert(k.clone());
-    }
-    for k in &upserted.routes {
-        seen.routes.insert(k.clone());
-    }
     for k in &upserted.secrets {
         seen.secrets.insert(k.clone());
     }
@@ -274,11 +265,8 @@ mod tests {
 
     #[test]
     fn accumulate_records_every_kind() {
-        use gateway_state::{BindKey, ExtensionKey, ListenerKey, RouteKey, SecretKey};
+        use gateway_state::{ExtensionKey, SecretKey};
         let upserted = Affected {
-            binds: vec![BindKey::new("b")],
-            listeners: vec![ListenerKey::new(BindKey::new("b"), "l")],
-            routes: vec![RouteKey::new(ListenerKey::new(BindKey::new("b"), "l"), "r")],
             secrets: vec![SecretKey::local("s")],
             extensions: vec![ExtensionKey::local("e")],
             inference_pools: vec![gateway_state::InferencePoolKey::new("ns", "p")],
@@ -290,9 +278,6 @@ mod tests {
         assert_eq!(seen.inference_pools.len(), 1);
         assert_eq!(seen.worker_sets.len(), 1);
         assert!(seen.workers.contains(&7));
-        assert_eq!(seen.binds.len(), 1);
-        assert_eq!(seen.listeners.len(), 1);
-        assert_eq!(seen.routes.len(), 1);
         assert_eq!(seen.secrets.len(), 1);
         assert_eq!(
             seen.extensions.len(),

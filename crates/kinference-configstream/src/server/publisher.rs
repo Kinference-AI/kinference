@@ -21,7 +21,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::ServerState;
-use crate::config::{DataPlaneConfig, GatewayConfig};
+use crate::config::GatewayConfig;
 use crate::snapshot::Snapshot;
 use crate::translate::dial::credential;
 use crate::translate::{Fleet, Worker, WorkerSet, translate};
@@ -40,17 +40,15 @@ pub struct PublisherHandles {
 /// `validate`.
 pub fn spawn_publisher(
     gateway: GatewayConfig,
-    data_plane: DataPlaneConfig,
     handles: PublisherHandles,
     state: Arc<ServerState>,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
-    tokio::spawn(run(gateway, data_plane, handles, state, cancel))
+    tokio::spawn(run(gateway, handles, state, cancel))
 }
 
 async fn run(
     gateway: GatewayConfig,
-    data_plane: DataPlaneConfig,
     handles: PublisherHandles,
     state: Arc<ServerState>,
     cancel: CancellationToken,
@@ -70,7 +68,7 @@ async fn run(
         let lists = secrets.listed() && listed(&policy, &pools);
         if synced || lists {
             let fleet = fleet(&pools, &handles.scrape);
-            let world = translate(&data_plane, &policy, &fleet, &secrets);
+            let world = translate(&policy, &fleet, &secrets);
             state.publish(&world);
             // gatewayd fails the dispatch to a provider without a credential,
             // and tells Kinference nothing. The line is logged once for each

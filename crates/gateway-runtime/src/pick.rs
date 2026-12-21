@@ -43,34 +43,30 @@ pub struct PickRuntime {
 }
 
 /// What the request path reads of the pick.
-#[derive(Default)]
 pub(crate) struct Picks {
-    router: Option<Arc<KinferenceService>>,
+    pub(crate) router: Arc<KinferenceService>,
     pub(crate) body_max_request_bytes: u64,
     pub(crate) body_max_total_bytes: u64,
-    /// The bytes of the request bodies that routes with a pool reference
-    /// hold right now.
-    buffered: AtomicU64,
+    pub(crate) held: Arc<HeldBytes>,
 }
 
-impl Picks {
-    /// `None` when the gateway runs without picks.
-    pub(crate) fn router(&self) -> Option<&Arc<KinferenceService>> {
-        self.router.as_ref()
-    }
+/// The bytes of the request bodies that the picks hold right now.
+#[derive(Default)]
+pub(crate) struct HeldBytes(AtomicU64);
 
+impl HeldBytes {
     /// Count `bytes` more, and return the new total.
     pub(crate) fn hold(&self, bytes: u64) -> u64 {
-        self.buffered.fetch_add(bytes, Ordering::Relaxed) + bytes
+        self.0.fetch_add(bytes, Ordering::Relaxed) + bytes
     }
 
     pub(crate) fn release(&self, bytes: u64) {
-        self.buffered.fetch_sub(bytes, Ordering::Relaxed);
+        self.0.fetch_sub(bytes, Ordering::Relaxed);
     }
 
     #[cfg(test)]
     pub(crate) fn held(&self) -> u64 {
-        self.buffered.load(Ordering::Relaxed)
+        self.0.load(Ordering::Relaxed)
     }
 }
 
@@ -108,10 +104,10 @@ pub(crate) fn start(
         KinferenceService::start(config, fleet.handles.clone(), policy, &registry, cancel)?;
     tracing::info!("router started");
     Ok(Picks {
-        router: Some(router),
+        router,
         body_max_request_bytes: settings.body_max_request_bytes,
         body_max_total_bytes: settings.body_max_total_bytes,
-        buffered: AtomicU64::new(0),
+        held: Arc::default(),
     })
 }
 

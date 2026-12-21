@@ -260,9 +260,6 @@ mod tests {
         let mut registry = Registry::with_prefix("gateway");
         metrics.register(&mut registry);
         metrics.record_request(
-            "b1",
-            Some("web"),
-            Some("route-a"),
             200,
             gateway_runtime::metrics::Reason::Ok,
             std::time::Duration::from_millis(5),

@@ -1,8 +1,8 @@
 use super::*;
 
-fn hold(picks: &Arc<Picks>, max_total: u64) -> Hold {
+fn hold(picks: &Arc<HeldBytes>, max_total: u64) -> Hold {
     Hold {
-        picks: Arc::clone(picks),
+        held: Arc::clone(picks),
         bytes: 0,
         max_total,
     }
@@ -12,7 +12,7 @@ fn hold(picks: &Arc<Picks>, max_total: u64) -> Hold {
 /// back on release and on drop.
 #[test]
 fn a_hold_returns_its_bytes() {
-    let picks = Arc::new(Picks::default());
+    let picks = Arc::new(HeldBytes::default());
     let mut first = hold(&picks, 10);
     let mut second = hold(&picks, 10);
 

@@ -162,7 +162,7 @@ To install Kinference, you'll need a Kubernetes cluster, `kubectl`, and Helm.
 The chart installs Kinference and gatewayd, the proxy that picks a worker
 for each request. gatewayd serves one `InferencePool` on port 8080: the
 oldest pool in the release namespace. `dataPlane.inboundPort` sets the
-port. Every other pool in that namespace reports `Accepted=False` with the
+port, which the chart passes to gatewayd as `--listen-addr`. Every other pool in that namespace reports `Accepted=False` with the
 reason `Conflicted`.
 
 ```sh

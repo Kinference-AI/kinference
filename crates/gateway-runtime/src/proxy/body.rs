@@ -4,11 +4,10 @@
 
 use bytes::{Bytes, BytesMut};
 use http_body::{Body, Frame, SizeHint};
-use http_body_util::{Full, StreamBody, combinators::BoxBody};
+use http_body_util::{Full, combinators::BoxBody};
 use hyper::body::Incoming;
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use tokio_stream::wrappers::ReceiverStream;
 
 use crate::extension::BodySource;
 #[cfg(test)]
@@ -17,17 +16,12 @@ use crate::extension::Held;
 pub(super) type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Request body forwarded upstream. An enum, not a boxed body: every
-/// source is known at compile time, and only routes that declare body
-/// access pay for anything beyond the passthrough.
+/// source is known at compile time.
 pub(super) enum UpstreamBody {
     /// The client's own stream, forwarded as-is.
     Incoming(Incoming),
     /// A complete body the gate drained and re-materialized.
     Full(Full<Bytes>),
-    /// Frames pumped through the extension hooks while the request is
-    /// in flight. Unknown size hint: the client's own content-length
-    /// header (if any) frames the request.
-    Stream(StreamBody<ReceiverStream<Result<Frame<Bytes>, BoxError>>>),
     /// A body an extension supplied. Boxed because its source is
     /// arbitrary — the allocation is confined to this path.
     /// Constructed only through [`apply_body_source`], so it stays
@@ -52,7 +46,6 @@ impl Body for UpstreamBody {
             Self::Full(b) => Pin::new(b)
                 .poll_frame(cx)
                 .map(|frame| frame.map(|r| r.map_err(Into::into))),
-            Self::Stream(b) => Pin::new(b).poll_frame(cx),
             Self::Supplied(b) => Pin::new(b).poll_frame(cx),
         }
     }
@@ -63,7 +56,6 @@ impl Body for UpstreamBody {
         match self {
             Self::Incoming(b) => b.is_end_stream(),
             Self::Full(b) => b.is_end_stream(),
-            Self::Stream(b) => b.is_end_stream(),
             Self::Supplied(b) => b.is_end_stream(),
         }
     }
@@ -72,7 +64,6 @@ impl Body for UpstreamBody {
         match self {
             Self::Incoming(b) => b.size_hint(),
             Self::Full(b) => b.size_hint(),
-            Self::Stream(b) => b.size_hint(),
             Self::Supplied(b) => b.size_hint(),
         }
     }

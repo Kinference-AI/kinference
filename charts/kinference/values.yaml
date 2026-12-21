@@ -95,7 +95,7 @@ dataPlane:
       memory: 512Mi
 
 # The kinference config (src/config.rs), rendered to JSON. The chart sets
-# admin_listen, gateway.enabled, gateway.listen and data_plane.
+# admin_listen, gateway.enabled and gateway.listen.
 # When absent it sets policy.namespace and kubernetes.namespace to the
 # release namespace ("" means all).
 config:

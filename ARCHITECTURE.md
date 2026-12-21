@@ -5,7 +5,7 @@ processes do the work. gatewayd is the proxy, and it picks in its own
 process. gatewayd buffers the request body, tokenizes the prompt, matches
 the prompt's prefix against the blocks that each worker has cached, reads
 each worker's load, predicts a wait time for each worker, and dials the
-winner. The `InferencePolicy` of the route's `InferencePool` first narrows
+winner. The `InferencePolicy` of the `InferencePool` first narrows
 and ranks the candidates, and the winner may be a provider outside the
 cluster. gatewayd reads the first token and the usage from the response.
 That report closes the pick's in-flight state and leaves a row that
@@ -52,7 +52,7 @@ any move. To follow one request step by step, read
 - Observation: what a pick leaves behind until gatewayd reports.
   Finishing an observation releases the in-flight state and logs an event
   of predicted versus observed latency.
-- `InferencePool`: the resource that names the destinations that a route
+- `InferencePool`: the resource that names the destinations that a request
   may reach, and the policy that chooses among them. Not a pool.
 - Provider: a destination outside the cluster, which an
   `InferenceProvider` declares with its URL, TLS settings and credential
@@ -170,14 +170,12 @@ implementation and a recorded one for tests. Only the leader writes.
 
 The config stream that gatewayd takes its config from. The snapshot that
 every gatewayd of the release receives, the difference between two
-snapshots, the server of `ConfigStream.Watch`, and the `gateway` and
-`data_plane` sections of the config. `translate` turns the `data_plane`
-section, the policy snapshot, the fleet's worker sets with their workers
-and the watched Secrets into one snapshot. The snapshot holds one
-cleartext bind on `data_plane.inbound_port`, one listener without a
-hostname, and a route for the pool that the release accepted. The snapshot
-also holds the fleet state of the accepted pool: the inference pool, its
-worker sets and the workers of those worker sets. Each provider
+snapshots, the server of `ConfigStream.Watch`, and the `gateway` section
+of the config. `translate` turns the policy snapshot, the fleet's worker
+sets with their workers and the watched Secrets into one snapshot. The
+snapshot holds the fleet state of the pool that the release accepted: the
+inference pool, its worker sets, the workers of those worker sets and the
+Secrets that its providers name. Each provider
 destination of the inference pool holds the provider's dial settings.
 The server sends the one snapshot to every gatewayd, and the `client_id`
 of a gatewayd only names it in the log. The publisher runs `translate`
@@ -217,8 +215,9 @@ The CLI. It imports `kinference-policy` and nothing else of ours.
 
 The proxy that sits in front of the workers: `gatewayd` is its binary,
 `gateway-runtime` serves the traffic, `gateway-state` and `gateway-config`
-hold the routing state and its types, `gateway-extension` and
-`gateway-extension-impls` hook extensions into a request,
+hold the secrets, the extensions and the providers with their types, `gateway-extension` and
+`gateway-extension-impls` hold the extension types, of which the pick
+is the one instance that a request runs,
 `gateway-cp-client` and `gateway-cp-proto` receive the config stream, and
 `gateway-drain` coordinates shutdown.
 
@@ -234,15 +233,20 @@ worker load into the fleet's store of load samples. `gateway-cp-client`
 stamps each sample with its arrival time minus the age that the stream
 names.
 
+`gatewayd` binds `--listen-addr` at startup, before the config stream
+connects, and `gateway-runtime` accepts on that one listener until the
+drain fires. A bind that fails ends the process.
 `gateway-runtime` starts the router of `kinference-router` in gatewayd's
-process at startup, before the config stream connects. The router gets
+process at startup, also before the config stream connects. The router gets
 the pick settings from gatewayd's flags, and the store's fleet handles
 and policy store. `gateway-runtime` holds the router, and with it
 the pending observations, the health of each provider and the tokenizers.
-For a route that references an inference pool, `gateway-runtime` asks
-that router for the destination of each request, and reports the first
-token, the usage or the abort to it. Kinference sets the reference on
-every route that it sends. `gateway-runtime` dials a picked worker at the
+`gateway-runtime` serves the store's pool on `/v1/chat/completions`,
+`/v1/messages` and `/v1/messages/count_tokens`. For each request to one
+of these paths, it asks that router for the destination, and reports the
+first token, the usage or the abort to it. A request to any other path
+gets a 404, and a request to one of these paths gets a 503 while the
+store holds no pool. `gateway-runtime` dials a picked worker at the
 worker's `score_addr`. It dials a picked provider from the dial settings
 that the store holds for the provider, and keeps the provider's TLS
 client until the provider's revision changes.
@@ -295,7 +299,8 @@ The server crate's `config` module loads one `Config` at startup and
 validates it. Each subsystem declares its settings as a struct next to the
 code that reads them; `config` assembles and checks them. Nothing reads an
 environment variable after startup. gatewayd has no config file. It takes
-the settings of the pick from its flags, which the chart passes.
+its listen address and the settings of the pick from its flags, which the
+chart passes.
 
 ### Errors
 

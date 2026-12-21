@@ -1,5 +1,5 @@
-//! The pick for a route that references an inference pool. `PoolSelector`
-//! is the route's selecting instance. It asks the router of this process
+//! The pick for a request to an API path. `PoolSelector` is the
+//! request's selecting instance. It asks the router of this process
 //! for a destination, and it tells the router how the response went.
 //!
 //! A pick that chose a destination ends with exactly one of the final
@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use gateway_config::extension::FailureMode;
-use gateway_state::{ActiveHttpRoute, ActiveInferencePoolRef};
 use http::uri::PathAndQuery;
 use http::{HeaderMap, StatusCode, Uri};
 use kinference_policy::{ApiCall, PoolRef};
@@ -28,25 +27,25 @@ use crate::extension::{
     LocalResponse, ResponseEnd, ResponseMode, Selected, Selection, Target, async_trait,
 };
 use crate::gateway::ProxyCtx;
-use crate::pick::Picks;
+use crate::pick::HeldBytes;
 
-/// Why a route with a pool reference cannot pick.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Unavailable {
-    /// The store holds no pool under the key that the route names.
-    PoolUnresolved,
-    /// The gateway runs without picks.
-    RouterNotStarted,
-}
+/// The paths that reach the pick. A request to any other path gets a
+/// 404.
+pub(crate) const API_PATHS: [&str; 3] = [
+    "/v1/chat/completions",
+    "/v1/messages",
+    "/v1/messages/count_tokens",
+];
 
-/// The selecting instance of one request on a route that references `pool`.
-pub(super) fn instance(
-    ctx: &ProxyCtx,
-    pool: &ActiveInferencePoolRef,
-) -> Result<Instance, Unavailable> {
-    let resolved = pool.pool.as_ref().ok_or(Unavailable::PoolUnresolved)?;
-    let router = ctx.picks.router().ok_or(Unavailable::RouterNotStarted)?;
-    Ok(Instance {
+/// The selecting instance of one request. `None` while the store
+/// holds no pool. With several pools, the pick uses the pool with the
+/// smallest namespace and name.
+pub(super) fn instance(ctx: &ProxyCtx) -> Option<Instance> {
+    let policy = ctx.store.fleet().policy.snapshot();
+    let pool = policy
+        .pools()
+        .min_by_key(|pool| (&pool.namespace, &pool.name))?;
+    Some(Instance {
         decl: Declarations {
             request_body: BodyMode::Buffer,
             response: ResponseMode::Tap,
@@ -54,14 +53,14 @@ pub(super) fn instance(
         },
         failure_mode: FailureMode::Closed,
         ext: Box::new(PoolSelector {
-            router: Arc::clone(router),
+            router: Arc::clone(&ctx.picks.router),
             pool: PoolRef {
-                namespace: pool.key.namespace.clone(),
-                name: pool.key.name.clone(),
-                resource_version: resolved.resource_version.clone(),
+                namespace: pool.namespace.clone(),
+                name: pool.name.clone(),
+                resource_version: pool.resource_version.clone(),
             },
             hold: Hold {
-                picks: Arc::clone(&ctx.picks),
+                held: Arc::clone(&ctx.picks.held),
                 bytes: 0,
                 max_total: ctx.picks.body_max_total_bytes,
             },
@@ -79,17 +78,9 @@ pub(super) fn instance(
     })
 }
 
-/// The largest request body that `route` buffers, when the route has a
-/// pool reference and the gateway runs with picks.
-pub(super) fn body_cap(ctx: &ProxyCtx, route: &ActiveHttpRoute) -> Option<u64> {
-    route.inference_pool.as_ref()?;
-    ctx.picks.router()?;
-    Some(ctx.picks.body_max_request_bytes)
-}
-
-/// One request's share of the bytes that [`Picks`] counts.
+/// One request's share of the bytes that [`HeldBytes`] counts.
 struct Hold {
-    picks: Arc<Picks>,
+    held: Arc<HeldBytes>,
     bytes: u64,
     max_total: u64,
 }
@@ -99,11 +90,11 @@ impl Hold {
     /// together now pass the total.
     fn add(&mut self, bytes: u64) -> bool {
         self.bytes += bytes;
-        self.picks.hold(bytes) <= self.max_total
+        self.held.hold(bytes) <= self.max_total
     }
 
     fn release(&mut self) {
-        self.picks.release(std::mem::take(&mut self.bytes));
+        self.held.release(std::mem::take(&mut self.bytes));
     }
 }
 

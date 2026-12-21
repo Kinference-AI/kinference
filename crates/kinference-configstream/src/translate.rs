@@ -1,14 +1,13 @@
-//! From the `data_plane` section, the policy snapshot, the fleet's worker
-//! sets and the watched Secrets to the one snapshot that every gatewayd of
-//! the release receives. Pure: it takes data and returns data.
+//! From the policy snapshot, the fleet's worker sets and the watched
+//! Secrets to the one snapshot that every gatewayd of the release
+//! receives. Pure: it takes data and returns data.
 //!
 pub mod dial;
 
 use std::collections::HashMap;
-use std::net::Ipv4Addr;
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{BindKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey};
+use gateway_state::{InferencePoolKey, SecretKey};
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
 use kinference_policy::crd::ApiFormat;
 use kinference_policy::resolve::{
@@ -17,16 +16,8 @@ use kinference_policy::resolve::{
 use kinference_policy::secrets::{SecretIndex, TLS_CERT_KEY, TLS_KEY_KEY};
 use kinference_policy::{PoolId, PoolKey};
 
-use crate::config::DataPlaneConfig;
 use crate::snapshot::{Snapshot, worker_set_key};
 use dial::{credential, provider_dial};
-
-/// The API calls that the picker supports.
-const API_PATHS: [&str; 3] = [
-    "/v1/chat/completions",
-    "/v1/messages",
-    "/v1/messages/count_tokens",
-];
 
 /// One registered worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,61 +54,18 @@ pub struct Fleet {
     pub worker_sets: HashMap<PoolId, WorkerSet>,
 }
 
-/// The name of the one listener on the inbound port.
-const LISTENER: &str = "http";
-
-/// One bind on the inbound port and one listener without a hostname or TLS.
-/// For an accepted pool, the snapshot also holds the inference pool, its
-/// worker sets and their workers, and when the pool has a destination, one
-/// route and the secrets that its providers name.
-/// Without a route, gatewayd answers 404.
-pub fn translate(
-    data_plane: &DataPlaneConfig,
-    policy: &PolicyIndex,
-    fleet: &Fleet,
-    secrets: &SecretIndex,
-) -> Snapshot {
+/// For an accepted pool, the snapshot holds the inference pool, its
+/// worker sets, their workers and the secrets that its providers name.
+/// Without an accepted pool, the snapshot is empty.
+pub fn translate(policy: &PolicyIndex, fleet: &Fleet, secrets: &SecretIndex) -> Snapshot {
     let mut snapshot = Snapshot::default();
-    let port = data_plane.inbound_port.get();
-    let bind = bind_name(port);
-    snapshot.binds.insert(
-        BindKey::new(&bind),
-        pb::BindUpsert {
-            name: bind.clone(),
-            address: Ipv4Addr::UNSPECIFIED.to_string(),
-            port: u32::from(port),
-            bind_protocol: pb::BindProtocol::Http as i32,
-        },
-    );
-    let listener_key = ListenerKey::new(BindKey::new(&bind), LISTENER);
-    snapshot.listeners.insert(
-        listener_key.clone(),
-        pb::ListenerUpsert {
-            key: Some(pb::ListenerKey {
-                bind: bind.clone(),
-                name: LISTENER.to_string(),
-            }),
-            hostname: String::new(),
-            has_hostname: false,
-            tls: None,
-        },
-    );
-
     let Some(pool) = policy.accepted() else {
         return snapshot;
     };
     insert_inference_pool(&mut snapshot, pool, fleet);
-    // A pick has nothing to choose in a pool without a destination.
-    if pool.destinations.is_empty() {
-        return snapshot;
-    }
     for p in providers(pool) {
         insert_provider_secrets(&mut snapshot, p, secrets);
     }
-    snapshot.routes.insert(
-        RouteKey::new(listener_key, route_name(pool)),
-        route(&bind, pool),
-    );
     snapshot
 }
 
@@ -137,15 +85,6 @@ fn tls_secret(ns: &str, name: &str, secrets: &SecretIndex) -> Option<pb::SecretU
             (TLS_KEY_KEY.to_string(), key.to_vec()),
         ]),
     })
-}
-
-/// A new port gives a new bind, so gatewayd closes the old socket.
-fn bind_name(port: u16) -> String {
-    format!("inbound:{port}")
-}
-
-fn route_name(pool: &ResolvedPool) -> String {
-    format!("{}/{}", pool.namespace, pool.name)
 }
 
 fn providers(pool: &ResolvedPool) -> impl Iterator<Item = &ResolvedProvider> {
@@ -393,37 +332,8 @@ fn worker(w: &Worker, set: &PoolKey) -> pb::WorkerUpsert {
     }
 }
 
-/// The route of the listener: each API path for every host, and the
-/// reference to `pool`.
-fn route(bind: &str, pool: &ResolvedPool) -> pb::HttpRouteUpsert {
-    let matches = API_PATHS
-        .iter()
-        .map(|path| pb::HttpMatch {
-            path: Some(pb::PathMatch {
-                kind: pb::PathMatchKind::Exact as i32,
-                value: (*path).to_string(),
-            }),
-            ..Default::default()
-        })
-        .collect();
-    pb::HttpRouteUpsert {
-        key: Some(pb::RouteKey {
-            bind: bind.to_string(),
-            listener: LISTENER.to_string(),
-            name: route_name(pool),
-        }),
-        matches,
-        filters: Vec::new(),
-        inference_pool: Some(pb::InferencePoolKey {
-            namespace: pool.namespace.clone(),
-            name: pool.name.clone(),
-        }),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU16;
     use std::sync::Arc;
 
     use k8s_openapi::api::core::v1::Secret;
@@ -434,22 +344,9 @@ mod tests {
     };
     use kinference_policy::crd::InferenceProvider;
 
-    const BIND: &str = "inbound:8080";
-
-    fn data_plane(port: u16) -> DataPlaneConfig {
-        DataPlaneConfig {
-            inbound_port: NonZeroU16::new(port).unwrap(),
-        }
-    }
-
-    /// `translate` on the inbound port 8080, without Secrets.
-    fn translate_on_8080(policy: &PolicyIndex, fleet: &Fleet) -> Snapshot {
-        translate(
-            &data_plane(8080),
-            policy,
-            fleet,
-            &SecretIndex::listed_empty(),
-        )
+    /// The snapshot of `policy` and `fleet` over an empty index.
+    fn snapshot_of(policy: &PolicyIndex, fleet: &Fleet) -> Snapshot {
+        translate(policy, fleet, &SecretIndex::listed_empty())
     }
 
     fn worker(id: u64, name: &str, addr: &str) -> Worker {
@@ -486,96 +383,6 @@ mod tests {
         }
     }
 
-    fn listener_key() -> ListenerKey {
-        ListenerKey::new(BindKey::new(BIND), LISTENER)
-    }
-
-    #[test]
-    fn the_inbound_port_gives_one_bind_and_one_listener_without_a_hostname_or_tls() {
-        let snapshot = translate(
-            &data_plane(9090),
-            &PolicyIndex::listed_empty(),
-            &Fleet::default(),
-            &SecretIndex::listed_empty(),
-        );
-
-        assert_eq!(snapshot.binds.len(), 1);
-        assert_eq!(
-            snapshot.binds.get(&BindKey::new("inbound:9090")),
-            Some(&pb::BindUpsert {
-                name: "inbound:9090".to_string(),
-                address: "0.0.0.0".to_string(),
-                port: 9090,
-                bind_protocol: pb::BindProtocol::Http as i32,
-            }),
-        );
-        assert_eq!(snapshot.listeners.len(), 1);
-        assert_eq!(
-            snapshot
-                .listeners
-                .get(&ListenerKey::new(BindKey::new("inbound:9090"), "http")),
-            Some(&pb::ListenerUpsert {
-                key: Some(pb::ListenerKey {
-                    bind: "inbound:9090".to_string(),
-                    name: "http".to_string(),
-                }),
-                hostname: String::new(),
-                has_hostname: false,
-                tls: None,
-            }),
-        );
-        assert!(snapshot.routes.is_empty());
-        assert!(snapshot.secrets.is_empty());
-    }
-
-    #[test]
-    fn the_accepted_pool_gets_one_route_on_each_api_path_for_every_host() {
-        let a = PoolId::from_raw(1);
-        let b = PoolId::from_raw(2);
-        let policy = index(
-            &[pool("prod", "chat", &["b", "a"])],
-            &[worker_set("prod", "a", a), worker_set("prod", "b", b)],
-        );
-        let snapshot = translate_on_8080(&policy, &Fleet::default());
-
-        assert_eq!(snapshot.routes.len(), 1);
-        let route = &snapshot.routes[&RouteKey::new(listener_key(), "prod/chat")];
-        assert_eq!(
-            route.key,
-            Some(pb::RouteKey {
-                bind: BIND.to_string(),
-                listener: "http".to_string(),
-                name: "prod/chat".to_string(),
-            }),
-        );
-        let matches: Vec<(&str, bool, i32, &str)> = route
-            .matches
-            .iter()
-            .map(|m| {
-                let path = m.path.as_ref().unwrap();
-                (m.host.as_str(), m.has_host, path.kind, path.value.as_str())
-            })
-            .collect();
-        let exact = pb::PathMatchKind::Exact as i32;
-        assert_eq!(
-            matches,
-            [
-                ("", false, exact, "/v1/chat/completions"),
-                ("", false, exact, "/v1/messages"),
-                ("", false, exact, "/v1/messages/count_tokens"),
-            ],
-        );
-        assert_eq!(route.filters, []);
-        assert_eq!(
-            route.inference_pool,
-            Some(pb::InferencePoolKey {
-                namespace: "prod".to_string(),
-                name: "chat".to_string(),
-            }),
-        );
-        assert!(snapshot.extensions.is_empty());
-    }
-
     /// The snapshot holds the accepted pool, its worker sets and their
     /// workers, and nothing of a conflicted pool.
     #[test]
@@ -593,15 +400,11 @@ mod tests {
             (a, "a", vec![worker(1, "pod-a", "10.0.0.1:8000")]),
             (b, "b", vec![worker(2, "pod-b", "10.0.0.2:8000")]),
         ]);
-        let snapshot = translate_on_8080(&policy, &fleet);
+        let snapshot = snapshot_of(&policy, &fleet);
 
         let key = PoolKey::namespaced("prod", "a");
         assert_eq!(snapshot.worker_sets.keys().collect::<Vec<_>>(), [&key]);
         assert_eq!(snapshot.workers.keys().collect::<Vec<_>>(), [&1]);
-        assert_eq!(
-            snapshot.routes.keys().collect::<Vec<_>>(),
-            [&RouteKey::new(listener_key(), "prod/chat")],
-        );
         let set = &snapshot.worker_sets[&key];
         assert_eq!(set.service_name, "a");
         assert_eq!(set.tokenize_mode, pb::TokenizeMode::Render as i32);
@@ -632,7 +435,7 @@ mod tests {
             &[pool("prod", "chat", &["a"])],
             &[worker_set("prod", "a", PoolId::from_raw(1))],
         );
-        let snapshot = translate_on_8080(&policy, &Fleet::default());
+        let snapshot = snapshot_of(&policy, &Fleet::default());
 
         let pool = &snapshot.inference_pools[&InferencePoolKey::new("prod", "chat")];
         assert!(pool.destinations.is_empty());
@@ -640,21 +443,29 @@ mod tests {
     }
 
     #[test]
-    fn without_an_accepted_pool_or_a_destination_there_is_no_route() {
-        // `prod/chat` lists a worker set that does not exist. `other/chat`
-        // lies outside the release namespace.
+    fn without_an_accepted_pool_the_snapshot_is_empty() {
+        // `other/chat` lies outside the release namespace.
         for policy in [
             PolicyIndex::listed_empty(),
-            index(&[pool("prod", "chat", &["gone"])], &[]),
             index(
                 &[pool("other", "chat", &["a"])],
                 &[worker_set("other", "a", PoolId::from_raw(1))],
             ),
         ] {
-            let snapshot = translate_on_8080(&policy, &Fleet::default());
-            assert_eq!(snapshot.listeners.len(), 1);
-            assert!(snapshot.routes.is_empty());
+            let snapshot = snapshot_of(&policy, &Fleet::default());
+            assert_eq!(snapshot, Snapshot::default());
         }
+    }
+
+    /// A pool whose worker set does not exist travels without a
+    /// destination.
+    #[test]
+    fn a_pool_without_a_destination_travels() {
+        let policy = index(&[pool("prod", "chat", &["gone"])], &[]);
+        let snapshot = snapshot_of(&policy, &Fleet::default());
+
+        let pool = &snapshot.inference_pools[&InferencePoolKey::new("prod", "chat")];
+        assert!(pool.destinations.is_empty());
     }
 
     const API_KEY: &str = "ApiKey";
@@ -687,12 +498,7 @@ mod tests {
             &[worker_set("prod", "a", PoolId::from_raw(1))],
             providers,
         );
-        translate(
-            &data_plane(8080),
-            &policy,
-            &Fleet::default(),
-            &SecretIndex::build(secrets),
-        )
+        translate(&policy, &Fleet::default(), &SecretIndex::build(secrets))
     }
 
     /// The provider destinations of `prod/chat`, in the pool's order.
@@ -837,14 +643,13 @@ mod tests {
     }
 
     #[test]
-    fn a_pool_with_only_providers_gets_a_route() {
+    fn a_pool_with_only_providers_travels() {
         let policy = index_with(
             &[pool_with("prod", "chat", &[], &["openai"])],
             &[],
             &[keyed_provider("openai", "openai-key", "token")],
         );
-        let snapshot = translate_on_8080(&policy, &Fleet::default());
-        assert_eq!(snapshot.routes.len(), 1);
+        let snapshot = snapshot_of(&policy, &Fleet::default());
         assert_eq!(provider_names(&snapshot), ["openai"]);
     }
 

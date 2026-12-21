@@ -27,19 +27,18 @@ fn exposition(registry: &prometheus::Registry) -> String {
 
 const PICKS_AT_ZERO: &str = "kinference_picks_total{api=\"chat_completions\",outcome=\"ok\"} 0";
 
-/// `with_picks` starts the router over an empty store, and the router's
+/// A gateway starts the router over an empty store, and the router's
 /// families then show in the registry at zero.
 #[tokio::test]
-async fn with_picks_starts_the_router_before_any_state_arrives() {
+async fn a_gateway_starts_the_router_before_any_state_arrives() {
     let registry = prometheus::Registry::new();
-    let gateway = Gateway::new(Store::new())
-        .with_picks(PickRuntime {
-            registry: registry.clone(),
-            hub_token: None,
-            settings: settings(),
-        })
-        .expect("the router starts");
+    let picks = PickRuntime {
+        registry: registry.clone(),
+        hub_token: None,
+        settings: settings(),
+    };
+    let _gateway =
+        Gateway::new(Store::new(), crate::Metrics::new(), picks).expect("the router starts");
 
-    assert!(gateway.picked.router().is_some());
     assert!(exposition(&registry).contains(PICKS_AT_ZERO));
 }

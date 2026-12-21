@@ -10,7 +10,6 @@ workspace = true
 
 [dependencies]
 gateway-cp-client.workspace = true
-gateway-extension-impls.workspace = true
 gateway-runtime.workspace = true
 gateway-state.workspace = true
 anyhow.workspace = true

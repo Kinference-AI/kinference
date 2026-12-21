@@ -50,9 +50,11 @@ lint-chart:
         --set dataPlane.bodyMaxRequestKb=64 \
         --set dataPlane.bodyMaxTotalKb=1048576 \
         --set dataPlane.renderPoolMaxIdlePerHost=0 \
+        --set dataPlane.inboundPort=9090 \
         --set config.observation_ttl_secs=900 \
         --set tokenizers.configMap=tokenizers); \
-    for flag in --body-max-request-kb=64 --body-max-total-kb=1048576 \
+    for flag in --listen-addr=0.0.0.0:9090 \
+        --body-max-request-kb=64 --body-max-total-kb=1048576 \
         --tokenizer-warmup=false --tenant-labels=acme,globex \
         --observation-ttl-secs=900 --render-pool-max-idle-per-host=0 \
         --tokenizer-mount-dir=/etc/tokenizers; do \
