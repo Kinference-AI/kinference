@@ -1,7 +1,6 @@
 //! HTTP connection acceptance and request forwarding.
 //!
-//! The HTTP and HTTPS data paths converge here (per the architecture
-//! doc): `handle_connection` wraps the accepted socket in
+//! `handle_connection` wraps the accepted socket in
 //! `hyper_util::rt::TokioIo`, hands it to `auto::Builder`, and lets
 //! hyper select the HTTP/1.1 or HTTP/2 codec by peeking the HTTP/2
 //! connection preface. From the request handler's point of view the
@@ -252,9 +251,7 @@ struct Dialable {
 
 // =================== connection + request handlers ===================
 
-/// Handle one accepted downstream connection. `io` is the byte stream —
-/// a plaintext `TcpStream`, or a `TlsStream` once the TLS bind path has
-/// terminated the handshake. Either way the HTTP serving is identical.
+/// Handle one accepted downstream connection.
 ///
 /// `auto::Builder::serve_connection_with_upgrades` peeks the first
 /// bytes for the HTTP/2 preface and wires the H2 codec on match,
