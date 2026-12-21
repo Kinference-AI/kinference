@@ -2,5 +2,4 @@
 //! and secrets.
 
 pub mod backend;
-pub mod extension;
 pub mod secret;

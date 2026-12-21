@@ -7,7 +7,6 @@
 use std::net::SocketAddr;
 
 use bytes::Bytes;
-use gateway_config::extension::FailureMode;
 use http::{HeaderMap, StatusCode};
 use http_body_util::combinators::BoxBody;
 
@@ -198,6 +197,16 @@ pub struct LocalResponse {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Bytes,
+}
+
+/// What a hook error does to the request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FailureMode {
+    /// A hook error fails the request.
+    #[default]
+    Closed,
+    /// A hook error is logged and the request continues.
+    Open,
 }
 
 /// One extension for one request: its hooks and what they declare.

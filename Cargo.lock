@@ -1228,7 +1228,6 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "bytes",
- "gateway-config",
  "http",
  "http-body-util",
 ]
