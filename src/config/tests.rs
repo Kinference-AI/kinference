@@ -381,95 +381,6 @@ fn a_workerset_without_a_profile_does_not_parse() {
     assert!(err.to_string().contains("profile"), "got: {err}");
 }
 
-/// `metrics.tenant_labels` accepts its three forms, and an absent section
-/// means `none`.
-#[test]
-fn tenant_labels_accepts_its_three_forms() {
-    let labels = |metrics: Option<Value>| -> TenantLabels {
-        let mut v = json!({});
-        if let Some(m) = metrics {
-            v["metrics"] = m;
-        }
-        parse(v).expect("parses").metrics.tenant_labels
-    };
-    assert_eq!(
-        labels(None),
-        TenantLabels::None,
-        "absent section means none"
-    );
-    assert_eq!(
-        labels(Some(json!({}))),
-        TenantLabels::None,
-        "absent key too"
-    );
-    assert_eq!(
-        labels(Some(json!({"tenant_labels": "none"}))),
-        TenantLabels::None
-    );
-    assert_eq!(
-        labels(Some(json!({"tenant_labels": "all"}))),
-        TenantLabels::All
-    );
-    assert_eq!(
-        labels(Some(json!({"tenant_labels": ["acme", "globex"]}))),
-        TenantLabels::Allow(vec!["acme".into(), "globex".into()])
-    );
-    // An empty list is how a templating tool spells "none".
-    assert_eq!(
-        labels(Some(json!({"tenant_labels": []}))),
-        TenantLabels::None
-    );
-}
-
-/// A mistyped value fails the parse, with an error naming the accepted
-/// forms, rather than falling back to the default.
-#[test]
-fn a_mistyped_tenant_labels_value_is_rejected_rather_than_defaulted() {
-    let err = parse(json!({
-        "metrics": {"tenant_labels": "sure"},
-    }))
-    .expect_err("a bogus tenant_labels value must not parse");
-    let msg = err.to_string();
-    assert!(
-        msg.contains("none") && msg.contains("all"),
-        "the error must name the accepted forms, got: {msg}"
-    );
-    assert!(
-        msg.contains("sure"),
-        "the error must quote what was actually written, got: {msg}"
-    );
-}
-
-/// The body caps are configured in KB and parse as written.
-///
-/// The default is the KB figure, and the old `_bytes` keys are rejected by
-/// `deny_unknown_fields`, so a byte value can't be read as KB.
-#[test]
-fn body_caps_are_configured_in_kb() {
-    let cfg = parse(json!({
-        "body_max_total_kb": 1024,
-        "body_max_request_kb": 64,
-    }))
-    .expect("parses");
-    assert_eq!(cfg.body_max_total_kb, Some(1024));
-    assert_eq!(cfg.body_max_request_kb, Some(64));
-
-    // The old spelling is a startup error.
-    let err = parse(json!({
-        "body_max_total_bytes": 268435456,
-    }))
-    .expect_err("the old key must not parse");
-    let msg = err.to_string();
-    assert!(
-        msg.contains("body_max_total_bytes"),
-        "the error must name the offending key, got: {msg}"
-    );
-    assert!(
-        msg.contains("body_max_total_kb"),
-        "and list the accepted ones, got: {msg}"
-    );
-}
-
 /// Helm's `toJson` writes integral numbers without a fraction (`400`, not
 /// `400.0`); float fields accept them.
 #[test]
@@ -511,66 +422,21 @@ fn minimal() -> Config {
     .expect("parses")
 }
 
-/// The pick settings' defaults: 256 MiB and 8 MiB in bytes, and 600 s.
+/// A config file with a setting that gatewayd now takes from a flag fails
+/// to load.
 #[test]
-fn pick_settings_default() {
-    let settings = minimal().pick_settings();
-    assert_eq!(settings.body_max_total_bytes, 256 * 1024 * 1024);
-    assert_eq!(settings.body_max_request_bytes, 8 * 1024 * 1024);
-    assert_eq!(settings.observation_ttl_secs, 600);
-}
-
-/// The pick settings hold the body caps of the file, in bytes.
-#[test]
-fn pick_settings_send_the_body_caps_in_bytes() {
-    let mut cfg = minimal();
-    cfg.body_max_total_kb = Some(1024);
-    cfg.body_max_request_kb = Some(64);
-    let settings = cfg.pick_settings();
-    assert_eq!(settings.body_max_total_bytes, 1024 * 1024);
-    assert_eq!(settings.body_max_request_bytes, 64 * 1024);
-}
-
-/// The pick settings hold the `tokenize` and `metrics` sections of the file.
-#[test]
-fn pick_settings_send_the_tokenize_and_metrics_sections() {
-    let cfg = parse(json!({
-        "profile": [{"name": "t"}],
-        "workerset": [workerset("p", "t", "svc")],
-        "tokenize": {
-            "pool_max_idle_per_host": 32,
-            "local": {"mount_dir": "/etc/tokenizers", "warmup": false},
-        },
-        "metrics": {"tenant_labels": ["acme"]},
-    }))
-    .expect("parses");
-    let settings = cfg.pick_settings();
-    assert_eq!(
-        settings.tokenizer_mount_dir.as_deref(),
-        Some("/etc/tokenizers")
-    );
-    assert!(!settings.tokenizer_warmup);
-    assert_eq!(settings.render_pool_max_idle_per_host, Some(32));
-    assert_eq!(
-        settings.tenant_labels,
-        StreamTenantLabels::Allow(vec!["acme".into()])
-    );
-
-    let defaults = minimal().pick_settings();
-    assert_eq!(defaults.tokenizer_mount_dir, None);
-    assert!(defaults.tokenizer_warmup);
-    assert_eq!(defaults.tenant_labels, StreamTenantLabels::None);
-}
-
-/// An absurd KB value clamps at `u64::MAX` instead of wrapping to a tiny cap.
-#[test]
-fn body_limits_saturate_instead_of_wrapping() {
-    let mut cfg = minimal();
-    cfg.body_max_total_kb = Some(u64::MAX);
-    cfg.body_max_request_kb = Some(u64::MAX / 2);
-    let settings = cfg.pick_settings();
-    assert_eq!(settings.body_max_total_bytes, u64::MAX);
-    assert_eq!(settings.body_max_request_bytes, u64::MAX);
+fn a_setting_that_moved_to_gatewayd_fails_the_load() {
+    for (key, value) in [
+        ("body_max_request_kb", json!(64)),
+        ("body_max_total_kb", json!(1024)),
+        ("metrics", json!({"tenant_labels": "all"})),
+        ("tokenize", json!({"local": {"warmup": false}})),
+    ] {
+        let mut file = json!({});
+        file[key] = value;
+        let err = parse(file).expect_err("the removed key must not parse");
+        assert!(err.to_string().contains(key), "got: {err}");
+    }
 }
 
 /// The fleet's defaults: one spec per workerset, 1000 ms, 30 s, a 30 s
@@ -596,5 +462,4 @@ fn reap_backstop_follows_a_longer_observation_ttl() {
     let fleet = cfg.fleet().expect("resolves");
     assert_eq!(fleet.workers.observation_ttl, Duration::from_secs(900));
     assert_eq!(fleet.reap.backstop, Duration::from_secs(900));
-    assert_eq!(cfg.pick_settings().observation_ttl_secs, 900);
 }

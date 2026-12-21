@@ -191,7 +191,6 @@ fn fleet_snapshot() -> Snapshot {
         InferencePoolKey::new("prod", "chat"),
         pb::InferencePoolUpsert::default(),
     );
-    s.pick_settings = Some(pb::PickSettingsUpsert::default());
     s
 }
 
@@ -218,9 +217,9 @@ fn a_new_block_size_yields_one_worker_upsert() {
 fn each_fleet_kind_yields_an_upsert_and_a_remove() {
     let s = fleet_snapshot();
 
-    assert_eq!(s.upserts().len(), 4);
+    assert_eq!(s.upserts().len(), 3);
     let added = diff(&Snapshot::default(), &s).expect("diff");
-    assert_eq!(added.upserts.len(), 4);
+    assert_eq!(added.upserts.len(), 3);
     assert!(added.removes.is_empty());
 
     let gone = diff(&s, &Snapshot::default()).expect("diff");
@@ -241,13 +240,9 @@ fn each_fleet_kind_yields_an_upsert_and_a_remove() {
                 assert_eq!((k.namespace.as_str(), k.name.as_str()), ("prod", "chat"));
                 "inference_pool"
             }
-            pb::remove::Key::PickSettings(_) => "pick_settings",
             other => panic!("unexpected remove: {other:?}"),
         })
         .collect();
     kinds.sort_unstable();
-    assert_eq!(
-        kinds,
-        ["inference_pool", "pick_settings", "worker", "worker_set"]
-    );
+    assert_eq!(kinds, ["inference_pool", "worker", "worker_set"]);
 }

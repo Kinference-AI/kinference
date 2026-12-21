@@ -216,16 +216,11 @@ mod tests {
                 worker_set: Some(set.clone()),
                 ..Default::default()
             }),
-            v1::upsert::Body::PickSettings(v1::PickSettingsUpsert {
-                tenant_label_mode: v1::TenantLabelMode::None as i32,
-                ..Default::default()
-            }),
         ];
         let removes = [
             v1::remove::Key::InferencePool(v1::InferencePoolKey::default()),
             v1::remove::Key::WorkerSet(set),
             v1::remove::Key::Worker(v1::WorkerKey { worker_id: 7 }),
-            v1::remove::Key::PickSettings(v1::PickSettingsKey {}),
         ];
         assert_eq!(upserts.len(), removes.len());
     }

@@ -62,19 +62,6 @@ fn inference_pool(name: &str, sets: &[&str]) -> InferencePool {
     }
 }
 
-fn settings(ttl: u64) -> PickSettings {
-    PickSettings {
-        tokenizer_mount_dir: None,
-        tokenizer_warmup: true,
-        render_pool_max_idle_per_host: None,
-        body_max_request_bytes: 1 << 20,
-        body_max_total_bytes: 1 << 30,
-        tenant_header: None,
-        tenant_labels: TenantLabels::None,
-        observation_ttl_secs: ttl,
-    }
-}
-
 /// The ids of the workers in the registry of the worker set's pool.
 fn registered(store: &Store, set: &str) -> Vec<u64> {
     let pools = store.fleet().handles.pools.snapshot();
@@ -226,22 +213,6 @@ async fn a_returning_worker_set_takes_its_workers_back() {
     assert_eq!(registered(&store, "h100"), vec![1]);
 }
 
-/// The pick settings reach a reader through the view, and the same
-/// settings again wake no reader.
-#[tokio::test]
-async fn pick_settings_reach_the_view() {
-    let store = Store::new();
-    let mut seen = store.fleet().pick_settings.clone();
-    assert!(seen.borrow().is_none());
-
-    store.set_pick_settings(Some(settings(600)));
-    assert!(seen.has_changed().unwrap());
-    assert_eq!(seen.borrow_and_update().as_deref(), Some(&settings(600)));
-
-    store.set_pick_settings(Some(settings(600)));
-    assert!(!seen.has_changed().unwrap());
-}
-
 /// `retain` removes every fleet kind that the keep-set omits, and keeps
 /// what the keep-set names.
 #[tokio::test]
@@ -255,7 +226,6 @@ async fn retain_purges_each_fleet_kind() {
     store.upsert_worker(worker(3, "a10", "qwen"));
     store.upsert_inference_pool(inference_pool("chat", &["h100"]));
     store.upsert_inference_pool(inference_pool("batch", &["a10"]));
-    store.set_pick_settings(Some(settings(600)));
 
     let mut keep = RegisteredKeys::default();
     keep.worker_sets.insert(key("h100"));
@@ -271,13 +241,7 @@ async fn retain_purges_each_fleet_kind() {
     );
     assert_eq!(read.registered_worker_ids().collect::<Vec<_>>(), [1]);
     assert_eq!(read.registered_inference_pool_keys().count(), 1);
-    assert!(!read.has_pick_settings());
     drop(read);
     assert_eq!(registered(&store, "h100"), vec![1]);
     assert_eq!(store.fleet().handles.pools.snapshot().len(), 1);
-
-    keep.pick_settings = true;
-    store.set_pick_settings(Some(settings(600)));
-    store.retain(&keep);
-    assert!(store.read().has_pick_settings());
 }

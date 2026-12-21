@@ -7,9 +7,7 @@
 use std::sync::Arc;
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{
-    Destination, InferencePool, InferencePoolKey, PickSettings, TenantLabels, Worker, WorkerSet,
-};
+use gateway_state::{Destination, InferencePool, InferencePoolKey, Worker, WorkerSet};
 use kinference_fleet_state::pool::PoolSpec;
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
 use kinference_fleet_state::samples::ModelEntry;
@@ -261,32 +259,6 @@ pub fn worker(msg: pb::WorkerUpsert) -> Result<Worker, Error> {
             instance_type: None,
         },
         models,
-    })
-}
-
-/// # Errors
-/// Returns [`Error::UnsupportedEnum`] for an unknown tenant label mode.
-pub fn pick_settings(msg: pb::PickSettingsUpsert) -> Result<PickSettings, Error> {
-    let tenant_labels = match pb::TenantLabelMode::try_from(msg.tenant_label_mode) {
-        Ok(pb::TenantLabelMode::None) => TenantLabels::None,
-        Ok(pb::TenantLabelMode::All) => TenantLabels::All,
-        Ok(pb::TenantLabelMode::Allow) => TenantLabels::Allow(msg.tenant_label_allow),
-        Ok(pb::TenantLabelMode::Unspecified) | Err(_) => {
-            return Err(Error::UnsupportedEnum {
-                kind: "TenantLabelMode",
-                value: msg.tenant_label_mode,
-            });
-        }
-    };
-    Ok(PickSettings {
-        tokenizer_mount_dir: msg.tokenizer_mount_dir,
-        tokenizer_warmup: msg.tokenizer_warmup,
-        render_pool_max_idle_per_host: msg.render_pool_max_idle_per_host,
-        body_max_request_bytes: msg.body_max_request_bytes,
-        body_max_total_bytes: msg.body_max_total_bytes,
-        tenant_header: msg.tenant_header,
-        tenant_labels,
-        observation_ttl_secs: msg.observation_ttl_secs,
     })
 }
 

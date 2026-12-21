@@ -178,7 +178,7 @@ cleartext bind on `data_plane.inbound_port`, one listener without a
 hostname, and a route for the pool that the release accepted. Each
 provider of the accepted pool gives one dialable backend. The snapshot
 also holds the fleet state of the accepted pool: the inference pool, its
-worker sets, the workers of those worker sets, and the settings of a pick.
+worker sets and the workers of those worker sets.
 The server sends the one snapshot to every gatewayd, and the `client_id`
 of a gatewayd only names it in the log. The publisher runs `translate`
 again on each change of the policy snapshot, of the set of worker sets, of
@@ -223,7 +223,7 @@ hold the routing state and its types, `gateway-extension` and
 `gateway-drain` coordinates shutdown.
 
 `gateway-state` also holds the fleet state that the config stream sends:
-inference pools, worker sets, workers and the settings of a pick. The
+inference pools, worker sets and workers. The
 store keeps that state in the types of `kinference-fleet-state` and
 `kinference-policy`, and `gateway-cp-client` converts the stream's
 messages into those types. `gateway-cp-client` also applies the stream's

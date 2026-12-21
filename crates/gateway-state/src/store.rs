@@ -22,7 +22,7 @@ use crate::active::{
 };
 use crate::error::{ApplyReport, StoreError};
 use crate::event::BindEvent;
-use crate::fleet::{Fleet, FleetView, InferencePool, PickSettings, Worker, WorkerSet};
+use crate::fleet::{Fleet, FleetView, InferencePool, Worker, WorkerSet};
 use crate::key::{
     BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RegisteredKeys, RouteKey,
     SecretKey,
@@ -262,10 +262,6 @@ impl Store {
         self.inner.write().fleet.remove_worker(id);
     }
 
-    pub fn set_pick_settings(&self, settings: Option<PickSettings>) {
-        self.inner.write().fleet.set_pick_settings(settings);
-    }
-
     pub fn subscribe(&self) -> broadcast::Receiver<BindEvent> {
         self.events.subscribe()
     }
@@ -403,7 +399,7 @@ impl Store {
     }
 
     fn retain_fleet(&self, keep: &RegisteredKeys) {
-        let (stale_pools, stale_workers, stale_sets, stale_settings) = {
+        let (stale_pools, stale_workers, stale_sets) = {
             let read = self.read();
             (
                 read.registered_inference_pool_keys()
@@ -415,7 +411,6 @@ impl Store {
                 read.registered_worker_set_keys()
                     .filter(|k| !keep.worker_sets.contains(k))
                     .collect::<Vec<_>>(),
-                read.has_pick_settings() && !keep.pick_settings,
             )
         };
         for k in &stale_pools {
@@ -426,9 +421,6 @@ impl Store {
         }
         for k in &stale_sets {
             self.remove_worker_set(k);
-        }
-        if stale_settings {
-            self.set_pick_settings(None);
         }
     }
 
@@ -526,10 +518,6 @@ impl StoreRead<'_> {
     /// worker set.
     pub fn registered_worker_ids(&self) -> impl Iterator<Item = u64> + '_ {
         self.guard.fleet.worker_ids()
-    }
-
-    pub fn has_pick_settings(&self) -> bool {
-        self.guard.fleet.has_pick_settings()
     }
 }
 

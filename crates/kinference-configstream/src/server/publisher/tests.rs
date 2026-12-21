@@ -163,11 +163,7 @@ fn fleet_holds_each_worker_with_its_models_and_block_size() {
         },
     );
 
-    let fleet = fleet(
-        &PoolMap::from_pools(vec![a.clone()]),
-        &scrape,
-        &PickSettings::default(),
-    );
+    let fleet = fleet(&PoolMap::from_pools(vec![a.clone()]), &scrape);
     let set = &fleet.worker_sets[&a.id];
     assert_eq!(set.key, a.key);
     assert_eq!(set.predictor, a.predictor);
@@ -177,7 +173,6 @@ fn fleet_holds_each_worker_with_its_models_and_block_size() {
     assert_eq!(worker.id, 1);
     assert_eq!(worker.score_addr, "10.0.0.1:8000");
     assert_eq!(worker.models, [("qwen".to_string(), Some(4096))]);
-    assert_eq!(fleet.pick_settings, Some(PickSettings::default()));
 }
 
 fn worker_ids(update: &pb::ConfigUpdate) -> Vec<u64> {
@@ -220,7 +215,6 @@ async fn publishes_after_the_first_list_and_on_each_worker_change() {
         membership: Membership::default(),
         secrets: listed_secrets(&[]),
         scrape: Arc::new(MetricsRegistry::new()),
-        pick_settings: PickSettings::default(),
     };
     handles.policy.publish(Arc::new(chat_over(&a)));
     let (policy, membership) = (handles.policy.clone(), handles.membership.clone());
@@ -290,7 +284,6 @@ async fn publishes_after_the_secrets_list_and_on_each_secret_change() {
         membership: Membership::default(),
         secrets: SecretStore::new(),
         scrape: Arc::new(MetricsRegistry::new()),
-        pick_settings: PickSettings::default(),
     };
     handles
         .policy
@@ -346,7 +339,6 @@ async fn publishes_a_changed_provider_backend() {
         membership: Membership::default(),
         secrets: listed_secrets(&[]),
         scrape: Arc::new(MetricsRegistry::new()),
-        pick_settings: PickSettings::default(),
     };
     let policy = handles.policy.clone();
     policy.publish(Arc::new(chat_over_a_provider(openai("old.example.com"))));

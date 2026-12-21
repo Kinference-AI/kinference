@@ -24,7 +24,7 @@ use super::ServerState;
 use crate::config::{DataPlaneConfig, GatewayConfig};
 use crate::snapshot::Snapshot;
 use crate::translate::dialable::credential;
-use crate::translate::{Fleet, PickSettings, Worker, WorkerSet, translate};
+use crate::translate::{Fleet, Worker, WorkerSet, translate};
 
 /// What the publisher reads, built by the server.
 pub struct PublisherHandles {
@@ -34,7 +34,6 @@ pub struct PublisherHandles {
     pub secrets: Arc<SecretStore>,
     /// For each model's context length.
     pub scrape: Arc<MetricsRegistry>,
-    pub pick_settings: PickSettings,
 }
 
 /// Publishes to `state` until `cancel` fires. `gateway` must have passed
@@ -70,7 +69,7 @@ async fn run(
         let secrets = handles.secrets.snapshot();
         let lists = secrets.listed() && listed(&policy, &pools);
         if synced || lists {
-            let fleet = fleet(&pools, &handles.scrape, &handles.pick_settings);
+            let fleet = fleet(&pools, &handles.scrape);
             let world = translate(&data_plane, &policy, &fleet, &secrets);
             state.publish(&world);
             // gatewayd fails the dispatch to a provider without a credential,
@@ -168,7 +167,7 @@ fn outside<'a>(cfg: &GatewayConfig, secrets: &'a BTreeSet<String>) -> BTreeSet<&
 
 /// Every worker set's tuning and registered workers. A model's context
 /// length comes from the worker's last `/v1/models` scrape.
-fn fleet(pools: &PoolMap, scrape: &MetricsRegistry, pick_settings: &PickSettings) -> Fleet {
+fn fleet(pools: &PoolMap, scrape: &MetricsRegistry) -> Fleet {
     let worker_sets = pools
         .iter()
         .map(|pool| {
@@ -213,10 +212,7 @@ fn fleet(pools: &PoolMap, scrape: &MetricsRegistry, pick_settings: &PickSettings
             (pool.id, set)
         })
         .collect();
-    Fleet {
-        worker_sets,
-        pick_settings: Some(pick_settings.clone()),
-    }
+    Fleet { worker_sets }
 }
 
 #[cfg(test)]

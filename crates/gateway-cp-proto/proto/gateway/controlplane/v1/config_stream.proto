@@ -105,7 +105,6 @@ message Upsert {
     InferencePoolUpsert inference_pool = 16;
     WorkerSetUpsert     worker_set     = 17;
     WorkerUpsert        worker         = 18;
-    PickSettingsUpsert  pick_settings  = 19;
     WorkerLoadUpsert    worker_load    = 20;
   }
 }
@@ -121,7 +120,6 @@ message Remove {
     InferencePoolKey inference_pool = 16;
     WorkerSetKey     worker_set     = 17;
     WorkerKey        worker         = 18;
-    PickSettingsKey  pick_settings  = 19;
   }
 }
 
@@ -138,8 +136,6 @@ message InferencePoolKey { string namespace = 1; string name = 2; }
 // declares.
 message WorkerSetKey { optional string namespace = 1; string name = 2; }
 message WorkerKey { uint64 worker_id = 1; }
-// A gateway has one PickSettings.
-message PickSettingsKey {}
 
 // -------- Bind --------
 
@@ -579,25 +575,3 @@ message WorkerLoadUpsert {
   uint32 age_ms = 9;
 }
 
-// -------- Pick settings --------
-
-enum TenantLabelMode {
-  TENANT_LABEL_MODE_UNSPECIFIED = 0;
-  TENANT_LABEL_MODE_NONE        = 1;
-  TENANT_LABEL_MODE_ALL         = 2;
-  TENANT_LABEL_MODE_ALLOW       = 3;
-}
-
-message PickSettingsUpsert {
-  optional string tokenizer_mount_dir = 1;
-  bool tokenizer_warmup = 2;
-  optional uint32 render_pool_max_idle_per_host = 3;
-  uint64 body_max_request_bytes = 4;
-  uint64 body_max_total_bytes = 5;
-  // The request header that names the tenant.
-  optional string tenant_header = 6;
-  TenantLabelMode tenant_label_mode = 7;
-  // The tenants that get their own label, for TENANT_LABEL_MODE_ALLOW.
-  repeated string tenant_label_allow = 8;
-  uint64 observation_ttl_secs = 9;
-}

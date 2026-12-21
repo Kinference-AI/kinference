@@ -1,5 +1,5 @@
 //! The fleet state that the control plane sends: inference pools, worker
-//! sets, workers and the settings of the pick.
+//! sets and workers.
 //!
 //! [`Fleet`] sits inside the store, so each change takes the store's lock.
 //! A reader takes a [`FleetView`] once and never takes that lock: each
@@ -25,7 +25,6 @@ use kinference_policy::resolve::{
 };
 use kinference_policy::store::PolicyStore;
 use kinference_policy::{PoolId, PoolKey};
-use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::key::InferencePoolKey;
@@ -38,7 +37,6 @@ pub struct FleetView {
     /// Rebuilt from the inference pools on each change of a pool or of a
     /// worker set.
     pub policy: Arc<PolicyStore>,
-    pub pick_settings: watch::Receiver<Option<Arc<PickSettings>>>,
 }
 
 /// An inference pool as the control plane sends it. A destination names
@@ -91,28 +89,6 @@ pub struct Worker {
     pub models: Vec<ModelEntry>,
 }
 
-/// The settings of the pick, in plain types.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PickSettings {
-    pub tokenizer_mount_dir: Option<String>,
-    pub tokenizer_warmup: bool,
-    pub render_pool_max_idle_per_host: Option<u32>,
-    pub body_max_request_bytes: u64,
-    pub body_max_total_bytes: u64,
-    /// The request header that names the tenant.
-    pub tenant_header: Option<String>,
-    pub tenant_labels: TenantLabels,
-    pub observation_ttl_secs: u64,
-}
-
-/// Which tenants get their own metric label.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TenantLabels {
-    None,
-    All,
-    Allow(Vec<String>),
-}
-
 struct HeldWorkerSet {
     pool: Arc<Pool>,
     set: WorkerSet,
@@ -120,7 +96,6 @@ struct HeldWorkerSet {
 
 pub(crate) struct Fleet {
     view: FleetView,
-    pick_settings: watch::Sender<Option<Arc<PickSettings>>>,
     /// The parent of each pool's token. Never cancelled.
     root: CancellationToken,
     worker_sets: BTreeMap<PoolKey, HeldWorkerSet>,
@@ -132,7 +107,6 @@ pub(crate) struct Fleet {
 
 impl Default for Fleet {
     fn default() -> Self {
-        let (pick_settings, pick_settings_rx) = watch::channel(None);
         let policy = PolicyStore::new();
         policy.publish(Arc::new(PolicyIndex::listed_empty()));
         Self {
@@ -145,9 +119,7 @@ impl Default for Fleet {
                     block_sinks: BlockSinks::default(),
                 },
                 policy,
-                pick_settings: pick_settings_rx,
             },
-            pick_settings,
             root: CancellationToken::new(),
             worker_sets: BTreeMap::new(),
             workers: HashMap::new(),
@@ -171,10 +143,6 @@ impl Fleet {
 
     pub(crate) fn worker_ids(&self) -> impl Iterator<Item = u64> + '_ {
         self.workers.keys().copied()
-    }
-
-    pub(crate) fn has_pick_settings(&self) -> bool {
-        self.pick_settings.borrow().is_some()
     }
 
     pub(crate) fn upsert_worker_set(&mut self, set: WorkerSet) {
@@ -243,16 +211,6 @@ impl Fleet {
         if self.inference_pools.remove(key).is_some() {
             self.publish_policy();
         }
-    }
-
-    pub(crate) fn set_pick_settings(&mut self, settings: Option<PickSettings>) {
-        self.pick_settings.send_if_modified(|current| {
-            if current.as_deref() == settings.as_ref() {
-                return false;
-            }
-            *current = settings.map(Arc::new);
-            true
-        });
     }
 
     /// Registers the worker in its worker set's pool. Does nothing while
