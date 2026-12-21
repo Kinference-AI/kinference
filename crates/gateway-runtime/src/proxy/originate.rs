@@ -1,20 +1,19 @@
-//! TLS origination to a dialable backend.
+//! TLS origination to a provider.
 //!
-//! An endpoint set is reached in the clear through the process-wide
-//! clients in [`crate::proxy::http`]. A dialable backend that carries
-//! a TLS block gets a client of its own, built here and cached per
-//! backend: the client config is compiled once from that backend's
-//! settings, and the connections it pools are only ever reused for
-//! requests to that same backend under that same config. Two backends
-//! on the same host with different roots, SNI or ALPN therefore never
-//! share a connection.
+//! A worker is reached in the clear through the process-wide clients
+//! in [`crate::proxy::http`]. A provider that has a TLS block gets a
+//! client of its own, built here and cached per provider: the client
+//! config is compiled once from that provider's settings, and the
+//! connections it pools are only ever reused for requests to that
+//! same provider under that same config. Two providers on the same
+//! host with different roots, SNI or ALPN therefore never share a
+//! connection.
 //!
 //! The HTTP version upstream is the server's choice, not the config's.
 //! The connector reports what ALPN settled on to hyper's pool, which
-//! speaks h2 or http/1.1 over the one client accordingly — the same
-//! negotiation the gateway's own listeners do on the way in.
+//! speaks h2 or http/1.1 over the one client accordingly.
 //!
-//! What it takes to reach the backend and what it takes to trust it
+//! What it takes to reach the provider and what it takes to trust it
 //! are kept apart: an unresolved CA or an unusable name fails the
 //! request rather than dialing with weaker verification than the
 //! operator asked for.
@@ -26,7 +25,7 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 
 use gateway_config::backend::AlpnProtocol;
-use gateway_state::{ActiveBackendTls, ActiveTrustRoots, BackendKey, ProviderKey};
+use gateway_state::{ActiveBackendTls, ActiveTrustRoots, ProviderKey};
 use http::Uri;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::{Connected, Connection, HttpConnector};
@@ -42,24 +41,7 @@ use tower_service::Service;
 
 use crate::proxy::body::UpstreamBody;
 
-/// What a client and a token belong to. Only a route without a pool
-/// reference dials a backend.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) enum Origin {
-    Backend(BackendKey),
-    Provider(ProviderKey),
-}
-
-impl std::fmt::Display for Origin {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Backend(key) => key.fmt(f),
-            Self::Provider(key) => key.fmt(f),
-        }
-    }
-}
-
-/// The upstream client for one dialable backend.
+/// The upstream client for one provider.
 pub(super) type TlsClient = Client<OriginateTls, UpstreamBody>;
 
 /// What each backend is dialed with, keyed by backend and validated
@@ -75,7 +57,7 @@ pub(super) type TlsClient = Client<OriginateTls, UpstreamBody>;
 /// the pool closes on its own.
 #[derive(Default)]
 pub(super) struct TlsClients {
-    clients: RwLock<HashMap<Origin, Cached>>,
+    clients: RwLock<HashMap<ProviderKey, Cached>>,
 }
 
 impl TlsClients {
@@ -87,7 +69,7 @@ impl TlsClients {
     /// once when it was cached.
     pub(super) fn client_for(
         &self,
-        backend: &Origin,
+        backend: &ProviderKey,
         revision: u64,
         tls: &ActiveBackendTls,
     ) -> ClientResult {
@@ -168,8 +150,8 @@ struct Cached {
     result: ClientResult,
 }
 
-/// Connector for one dialable backend: dial the host, then hand the
-/// socket to rustls with this backend's config.
+/// Connector for one provider: dial the host, then hand the socket
+/// to rustls with this provider's config.
 ///
 /// The name verified is the SNI override when there is one, and the
 /// dialed host otherwise. That split is the point of the override: a
@@ -463,7 +445,7 @@ mod tests {
     #[test]
     fn an_unusable_tls_block_caches_its_failure_per_revision() {
         let clients = TlsClients::default();
-        let backend = Origin::Backend(BackendKey::new("provider"));
+        let backend = ProviderKey::new("infra", "provider");
 
         assert!(clients.client_for(&backend, 1, &settings(false)).is_err());
         // Same revision, settings that would compile: still the

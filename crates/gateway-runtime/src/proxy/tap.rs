@@ -16,10 +16,9 @@ use crate::extension::{Cx, Instance, ResponseEnd, ResponseMode};
 use crate::proxy::body::BoxError;
 use crate::proxy::http::ResponseBody;
 
-/// Whether a route's instances need the response phase at all. A route
-/// whose instances only touch the request — every core filter — is
-/// handed back untouched: no wrapper, no box, no extra poll on each
-/// frame.
+/// Whether the instances need the response phase at all. A response
+/// that no instance reads is handed back untouched: no wrapper, no
+/// box, no extra poll on each frame.
 pub(super) fn wants_response_phase(instances: &[Instance]) -> bool {
     instances
         .iter()

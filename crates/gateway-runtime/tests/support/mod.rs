@@ -115,8 +115,7 @@ pub fn client() -> TestClient {
     Client::builder(TokioExecutor::new()).build_http()
 }
 
-/// A cleartext bind on `port` whose one route sends a chat completion
-/// to the pool.
+/// A cleartext bind on `port`.
 pub fn bind(name: &str, port: u16) -> Bind {
     Bind {
         name: name.into(),
@@ -161,6 +160,47 @@ pub async fn wait_for_listening(port: u16) {
     panic!("the gateway never listened on {port}");
 }
 
+/// A gateway that listens on `port` until `stop` drains.
+pub struct Serving {
+    pub port: u16,
+    pub stop: drain::Signal,
+    pub task: JoinHandle<()>,
+}
+
+/// Starts a gateway over `store` on a free port.
+pub async fn serve(
+    store: &Store,
+    metrics: Arc<Metrics>,
+    registry: prometheus::Registry,
+    settings: PickSettings,
+) -> Serving {
+    let port = free_port().await;
+    store.upsert_bind(bind("b", port)).unwrap();
+
+    let picks = PickRuntime {
+        registry,
+        hub_token: None,
+        settings,
+    };
+    let gateway = Gateway::new(store.clone(), metrics, picks).expect("the router starts");
+    let (stop, watch) = drain::channel();
+    let task = tokio::spawn(async move { gateway.run(watch).await.unwrap() });
+    wait_for_listening(port).await;
+    Serving { port, stop, task }
+}
+
+pub fn pick_settings() -> PickSettings {
+    PickSettings {
+        tokenizer_mount_dir: None,
+        tokenizer_warmup: false,
+        render_pool_max_idle_per_host: None,
+        body_max_request_bytes: 1 << 20,
+        body_max_total_bytes: 1 << 24,
+        tenant_labels: TenantLabels::None,
+        observation_ttl: Duration::from_secs(600),
+    }
+}
+
 pub struct TestGateway {
     pub port: u16,
     pub store: Store,
@@ -172,28 +212,10 @@ pub struct TestGateway {
 impl TestGateway {
     /// A gateway that serves the pool of `store` on a free port.
     pub async fn start(store: Store) -> Self {
-        let port = free_port().await;
-        store.upsert_bind(bind("b", port)).unwrap();
-
         let metrics = Metrics::new();
-        let gateway = Gateway::with_metrics(store.clone(), Arc::clone(&metrics))
-            .with_picks(PickRuntime {
-                registry: prometheus::Registry::new(),
-                hub_token: None,
-                settings: PickSettings {
-                    tokenizer_mount_dir: None,
-                    tokenizer_warmup: false,
-                    render_pool_max_idle_per_host: None,
-                    body_max_request_bytes: 1 << 20,
-                    body_max_total_bytes: 1 << 24,
-                    tenant_labels: TenantLabels::None,
-                    observation_ttl: Duration::from_secs(600),
-                },
-            })
-            .expect("the router starts");
-        let (stop, watch) = drain::channel();
-        let task = tokio::spawn(async move { gateway.run(watch).await.unwrap() });
-        wait_for_listening(port).await;
+        let registry = prometheus::Registry::new();
+        let Serving { port, stop, task } =
+            serve(&store, Arc::clone(&metrics), registry, pick_settings()).await;
         Self {
             port,
             store,

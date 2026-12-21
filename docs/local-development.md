@@ -250,8 +250,10 @@ so a profile that still sets them runs on the per-token defaults.
 
 `just up` deploys gatewayd next to Kinference, and gatewayd takes its
 config from Kinference's config stream. Once the worker set and the pool
-from "Add a worker" exist, Kinference sends gatewayd a route for the
-`smoke` pool. A second pool in the `default` namespace reports
+from "Add a worker" exist, Kinference sends gatewayd the `smoke` pool,
+and gatewayd serves the pool on `/v1/chat/completions`, `/v1/messages`
+and `/v1/messages/count_tokens`. gatewayd answers 404 on any other path,
+and 503 on these paths while no pool exists. A second pool in the `default` namespace reports
 `Accepted=False` with the reason `Conflicted`. gatewayd serves the second
 pool only after the operator deletes `smoke`. Send a request to gatewayd's
 listener:

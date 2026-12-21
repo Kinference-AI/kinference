@@ -5,7 +5,7 @@ processes do the work. gatewayd is the proxy, and it picks in its own
 process. gatewayd buffers the request body, tokenizes the prompt, matches
 the prompt's prefix against the blocks that each worker has cached, reads
 each worker's load, predicts a wait time for each worker, and dials the
-winner. The `InferencePolicy` of the route's `InferencePool` first narrows
+winner. The `InferencePolicy` of the `InferencePool` first narrows
 and ranks the candidates, and the winner may be a provider outside the
 cluster. gatewayd reads the first token and the usage from the response.
 That report closes the pick's in-flight state and leaves a row that
@@ -218,7 +218,8 @@ The CLI. It imports `kinference-policy` and nothing else of ours.
 The proxy that sits in front of the workers: `gatewayd` is its binary,
 `gateway-runtime` serves the traffic, `gateway-state` and `gateway-config`
 hold the routing state and its types, `gateway-extension` and
-`gateway-extension-impls` hook extensions into a request,
+`gateway-extension-impls` hold the extension types, of which the pick
+is the one instance that a request runs,
 `gateway-cp-client` and `gateway-cp-proto` receive the config stream, and
 `gateway-drain` coordinates shutdown.
 
@@ -239,10 +240,12 @@ process at startup, before the config stream connects. The router gets
 the pick settings from gatewayd's flags, and the store's fleet handles
 and policy store. `gateway-runtime` holds the router, and with it
 the pending observations, the health of each provider and the tokenizers.
-For a route that references an inference pool, `gateway-runtime` asks
-that router for the destination of each request, and reports the first
-token, the usage or the abort to it. Kinference sets the reference on
-every route that it sends. `gateway-runtime` dials a picked worker at the
+`gateway-runtime` serves the store's pool on `/v1/chat/completions`,
+`/v1/messages` and `/v1/messages/count_tokens`. For each request to one
+of these paths, it asks that router for the destination, and reports the
+first token, the usage or the abort to it. A request to any other path
+gets a 404, and a request to one of these paths gets a 503 while the
+store holds no pool. `gateway-runtime` dials a picked worker at the
 worker's `score_addr`. It dials a picked provider from the dial settings
 that the store holds for the provider, and keeps the provider's TLS
 client until the provider's revision changes.

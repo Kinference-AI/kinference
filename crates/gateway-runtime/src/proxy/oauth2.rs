@@ -1,9 +1,9 @@
-//! `OAuth2` client-credentials tokens for a dialable backend.
+//! `OAuth2` client-credentials tokens for a provider.
 //!
 //! An API key is the whole credential and is resolved when config is
 //! applied. A token is not: it comes from a call the gateway makes on
 //! its own account, and it expires. That call is what lives here,
-//! together with the token it produced, cached per backend.
+//! together with the token it produced, cached per provider.
 //!
 //! What the request path sees is still one header value. Everything
 //! that can be settled before a request arrives is settled when the
@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use bytes::Bytes;
 use gateway_config::backend::ClientAuthMethod;
-use gateway_state::{ActiveOAuth2, ClientSecret};
+use gateway_state::{ActiveOAuth2, ClientSecret, ProviderKey};
 use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use http::uri::Scheme;
 use http::{HeaderValue, Method, Request, Response, StatusCode, Uri};
@@ -45,7 +45,7 @@ use parking_lot::RwLock;
 use serde::Deserialize;
 
 use crate::proxy::body::{BoxError, UpstreamBody};
-use crate::proxy::originate::{self, Origin};
+use crate::proxy::originate;
 
 /// How long before expiry a token is replaced. The window is what
 /// keeps a refresh off the critical path: the old token is still
@@ -84,7 +84,7 @@ const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 /// upstream clients are: one small struct per backend that ever
 /// existed, holding a token nothing will ask for again.
 pub(super) struct TokenCaches {
-    caches: RwLock<HashMap<Origin, Entry>>,
+    caches: RwLock<HashMap<ProviderKey, Entry>>,
     /// Reaches token endpoints named with an `http` URL. Separate
     /// from the clients that carry proxied traffic: this pool is the
     /// gateway's own calls, to hosts no request chose.
@@ -102,7 +102,7 @@ impl TokenCaches {
     /// with a token, which is not.
     pub(super) async fn header(
         &self,
-        backend: &Origin,
+        backend: &ProviderKey,
         oauth: &ActiveOAuth2,
     ) -> Result<HeaderValue, TokenFailure> {
         self.cache_for(backend, oauth)?.header(self, backend).await
@@ -120,7 +120,7 @@ impl TokenCaches {
     /// backends have unrelated revisions.
     fn cache_for(
         &self,
-        backend: &Origin,
+        backend: &ProviderKey,
         oauth: &ActiveOAuth2,
     ) -> Result<Arc<TokenCache>, TokenFailure> {
         let hit = {
@@ -244,7 +244,7 @@ impl TokenCache {
     async fn header(
         &self,
         caches: &TokenCaches,
-        backend: &Origin,
+        backend: &ProviderKey,
     ) -> Result<HeaderValue, TokenFailure> {
         // Bound, not matched in place: the guard must not be held
         // across the refresh below.
@@ -284,7 +284,7 @@ impl TokenCache {
     async fn fetch(
         &self,
         caches: &TokenCaches,
-        backend: &Origin,
+        backend: &ProviderKey,
     ) -> Result<HeaderValue, TokenFailure> {
         let retry_at = self.state.read().retry_at;
         if retry_at.is_some_and(|at| Instant::now() < at) {
@@ -864,8 +864,8 @@ mod tests {
 
     // ---- which cache a backend gets ----
 
-    fn backend(name: &str) -> Origin {
-        Origin::Backend(gateway_state::BackendKey::new(name))
+    fn backend(name: &str) -> ProviderKey {
+        ProviderKey::new("infra", name)
     }
 
     /// The invariant the whole scheme rests on: a cache belongs to
@@ -877,7 +877,7 @@ mod tests {
         let gw = oauth2("gw", ClientAuthMethod::ClientSecretBasic, &[]);
         let other = oauth2("other", ClientAuthMethod::ClientSecretBasic, &[]);
 
-        let cache = |key: &Origin, oauth: &ActiveOAuth2| {
+        let cache = |key: &ProviderKey, oauth: &ActiveOAuth2| {
             caches.cache_for(key, oauth).expect("a token cache")
         };
         let first = cache(&backend("a"), &gw);

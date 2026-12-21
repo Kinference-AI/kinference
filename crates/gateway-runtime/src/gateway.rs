@@ -11,17 +11,15 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use crate::accept;
 use crate::drain;
 use crate::error::RuntimeError;
-use crate::extension::Registry;
 use crate::metrics::Metrics;
 use crate::pick::{self, PickRuntime, Picks};
-use crate::proxy::extensions::ExtensionCache;
 use crate::proxy::http::HttpClient;
 
 /// The gateway data-plane runtime. Subscribes to `BindEvent`s from a
 /// `Store` and manages one accept task per active bind.
 pub struct Gateway {
-    /// Configuration store. Source of truth for binds, listeners,
-    /// routes, and backends.
+    /// Source of truth for the binds, the pool, the workers and the
+    /// providers.
     pub(crate) store: Store,
     /// Process-wide HTTP client used to dial upstreams from HTTP binds.
     /// Hyper's connection pool lives inside the client; it is `Clone`
@@ -30,19 +28,13 @@ pub struct Gateway {
     /// TODO: replace hyper's default pool with a destination-keyed
     /// pool (see proxy/http.rs for the full rationale).
     pub(crate) http_client: HttpClient,
-    /// Metric families the request path records into. Detached
-    /// (never scraped) unless the caller registered them.
+    /// Metric families the request path records into.
     pub(crate) metrics: Arc<Metrics>,
-    /// Extension classes a route's filters resolve against. Empty
-    /// unless the caller installs a registry via `with_classes`.
-    pub(crate) classes: Arc<Registry>,
-    /// The routes' resolved extensions, cached per route revision.
-    pub(crate) extensions: Arc<ExtensionCache>,
     /// The router and the body limits, which every bind's request path
-    /// reads. Without `with_picks` it holds no router.
+    /// reads.
     pub(crate) picked: Arc<Picks>,
     /// Stops the router's sweeps when the gateway drops.
-    _stop_router: Option<DropGuard>,
+    _stop_router: DropGuard,
 }
 
 /// Everything an accepted connection needs from its bind, bundled so
@@ -55,55 +47,30 @@ pub(crate) struct ProxyCtx {
     pub(crate) bind_key: BindKey,
     pub(crate) http_client: HttpClient,
     pub(crate) metrics: Arc<Metrics>,
-    pub(crate) classes: Arc<Registry>,
-    pub(crate) extensions: Arc<ExtensionCache>,
     pub(crate) picks: Arc<Picks>,
 }
 
 impl Gateway {
-    pub fn new(store: Store) -> Self {
-        Self {
-            store,
-            http_client: HttpClient::default(),
-            metrics: Metrics::new(),
-            classes: Arc::new(Registry::new()),
-            extensions: Arc::new(ExtensionCache::default()),
-            picked: Arc::default(),
-            _stop_router: None,
-        }
-    }
-
-    /// Default gateway recording into caller-owned metric families
-    /// (register them with the scrape registry before serving).
-    pub fn with_metrics(store: Store, metrics: Arc<Metrics>) -> Self {
-        Self {
-            metrics,
-            ..Self::new(store)
-        }
-    }
-
-    /// Extensions routes may reference by name. Consuming builder
-    /// rather than another constructor: metrics and registry are
-    /// independent, and a constructor per combination does not scale.
-    /// The registry is taken as-is — callers register the built-ins
-    /// (`gateway-extension-impls`) alongside their own classes.
-    #[must_use]
-    pub fn with_classes(mut self, registry: Registry) -> Self {
-        self.classes = Arc::new(registry);
-        self
-    }
-
-    /// Pick in process for a route that names an inference pool. Starts
-    /// the router, so call it inside a Tokio runtime.
+    /// A gateway that records into `metrics`, which the caller
+    /// registers with the scrape registry. Starts the router, so call
+    /// it inside a Tokio runtime.
     ///
     /// # Errors
     /// Returns `RuntimeError::Router` when the router can't start.
-    pub fn with_picks(mut self, picks: PickRuntime) -> Result<Self, RuntimeError> {
+    pub fn new(
+        store: Store,
+        metrics: Arc<Metrics>,
+        picks: PickRuntime,
+    ) -> Result<Self, RuntimeError> {
         let cancel = CancellationToken::new();
-        let started = pick::start(self.store.fleet(), picks, cancel.clone())?;
-        self.picked = Arc::new(started);
-        self._stop_router = Some(cancel.drop_guard());
-        Ok(self)
+        let picked = pick::start(store.fleet(), picks, cancel.clone())?;
+        Ok(Self {
+            store,
+            http_client: HttpClient::default(),
+            metrics,
+            picked: Arc::new(picked),
+            _stop_router: cancel.drop_guard(),
+        })
     }
 
     /// Run until `drain` fires — the drain watch doubles as the
@@ -201,8 +168,6 @@ impl Gateway {
             bind_key: key.clone(),
             http_client: self.http_client.clone(),
             metrics: Arc::clone(&self.metrics),
-            classes: Arc::clone(&self.classes),
-            extensions: Arc::clone(&self.extensions),
             picks: Arc::clone(&self.picked),
         };
         let (bind_signal, bind_drain) = drain::channel();

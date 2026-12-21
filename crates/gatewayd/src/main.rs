@@ -174,17 +174,14 @@ async fn main() -> anyhow::Result<()> {
     };
 
     // The router starts before the stream connects.
-    let mut classes = gateway_runtime::extension::Registry::new();
-    gateway_extension_impls::register_builtins(&mut classes);
-    let gateway = gateway_runtime::Gateway::with_metrics(store.clone(), metrics)
-        .with_classes(classes)
-        .with_picks(gateway_runtime::PickRuntime {
-            registry: kinference_registry,
-            hub_token: std::env::var("HUGGING_FACE_HUB_TOKEN")
-                .ok()
-                .filter(|token| !token.is_empty()),
-            settings: args.pick_settings(),
-        })
+    let picks = gateway_runtime::PickRuntime {
+        registry: kinference_registry,
+        hub_token: std::env::var("HUGGING_FACE_HUB_TOKEN")
+            .ok()
+            .filter(|token| !token.is_empty()),
+        settings: args.pick_settings(),
+    };
+    let gateway = gateway_runtime::Gateway::new(store.clone(), metrics, picks)
         .context("starting the router")?;
 
     let client_id = args.client_id;

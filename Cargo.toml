@@ -59,7 +59,6 @@ gateway-cp-client = { path = "crates/gateway-cp-client" }
 gateway-cp-proto = { path = "crates/gateway-cp-proto" }
 gateway-drain = { path = "crates/gateway-drain" }
 gateway-extension = { path = "crates/gateway-extension" }
-gateway-extension-impls = { path = "crates/gateway-extension-impls" }
 gateway-runtime = { path = "crates/gateway-runtime" }
 gateway-state = { path = "crates/gateway-state" }
 serde = { version = "1", features = ["derive"] }

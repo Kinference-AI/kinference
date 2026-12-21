@@ -108,12 +108,23 @@ poll 60 "gatewayd serves the pick's families" \
   bash -c 'curl -sf localhost:19002/metrics \
     | grep -qF "kinference_picks_total{api=\"chat_completions\",outcome=\"ok\"} "'
 BEFORE=$(ok_picks)
-# gatewayd answers 404 until the pool's route arrives.
+# gatewayd answers 503 until the pool arrives.
 poll 60 "chat completion served through gatewayd" via_gatewayd
 AFTER=$(ok_picks)
 (( AFTER == BEFORE + 1 )) \
   || { echo "✗ gatewayd's ok picks went from $BEFORE to $AFTER, expected one more" >&2; exit 1; }
 echo "✓ gatewayd's kinference_picks_total rose by one"
+
+gatewayd_status() { # gatewayd_status <path>
+  curl -s -o /dev/null -w '%{http_code}' "localhost:18080$1" \
+    -H 'Content-Type: application/json' \
+    -d '{"model":"HuggingFaceTB/SmolLM2-135M-Instruct","max_tokens":8,
+         "messages":[{"role":"user","content":"hi"}]}'
+}
+GOT=$(gatewayd_status /v1/models)
+[[ "$GOT" == 404 ]] \
+  || { echo "✗ gatewayd answered $GOT on /v1/models, expected 404" >&2; exit 1; }
+echo "✓ gatewayd answers 404 on a path that is not an API path"
 
 # No worker set serves `smoke-provider`, so the policy sends the request to
 # the provider `vllm`, and gatewayd dials the provider's baseURL.
@@ -198,5 +209,10 @@ $K delete inferencepools.kinference.buoyant.io smoke >/dev/null
 poll 60 "pool smoke-b has Accepted=True after the delete of smoke" \
   pool_condition_is smoke-b Accepted status True
 poll 60 "chat completion served through gatewayd for smoke-b" via_gatewayd
+
+# The cleanup restores the pool `smoke`.
+$K delete inferencepools.kinference.buoyant.io smoke-b >/dev/null
+without_pool() { [[ "$(gatewayd_status /v1/chat/completions)" == 503 ]]; }
+poll 60 "gatewayd answers 503 without a pool" without_pool
 
 echo "smoke: all checks passed"

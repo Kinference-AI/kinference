@@ -72,9 +72,9 @@ struct RequestLabels {
     reason: Reason,
 }
 
-/// Why a request ended the way it did — disambiguates what a status
-/// code alone conflates (a 503 from "route has no backend" vs "no
-/// healthy endpoint"). Closed set: only failure variants fan out
+/// Why a request ended the way it did. It tells apart what a status
+/// code alone conflates, such as a 500 for an unresolved credential
+/// and a 500 for a failed hook. Closed set: only failure variants fan out
 /// into extra series, and only when they occur. `Draining` is
 /// reserved for a response-producing drain path; today draining
 /// closes connections instead.
@@ -82,14 +82,14 @@ struct RequestLabels {
 pub enum Reason {
     Ok,
     NoRoute,
-    NoBackend,
+    /// The store holds no pool.
+    NoPool,
     BackendUnresolved,
-    /// The backend names a credential the gateway cannot produce, so
+    /// The provider names a credential the gateway cannot produce, so
     /// the request was not forwarded. Distinct from
-    /// [`Reason::BackendUnresolved`]: the backend itself resolved.
+    /// [`Reason::BackendUnresolved`]: the provider itself resolved.
     CredentialUnresolved,
     TokenUnavailable,
-    NoEndpoint,
     DialFailure,
     #[allow(dead_code)]
     Draining,
@@ -105,11 +105,10 @@ impl Reason {
         match self {
             Reason::Ok => "ok",
             Reason::NoRoute => "no_route",
-            Reason::NoBackend => "no_backend",
+            Reason::NoPool => "no_pool",
             Reason::BackendUnresolved => "backend_unresolved",
             Reason::CredentialUnresolved => "credential_unresolved",
             Reason::TokenUnavailable => "token_unavailable",
-            Reason::NoEndpoint => "no_endpoint",
             Reason::DialFailure => "dial_failure",
             Reason::Draining => "draining",
             Reason::Internal => "internal",
