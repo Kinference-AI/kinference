@@ -8,33 +8,26 @@
 //! not — but what is asserted here is which credential goes where,
 //! and that is the same either way; TLS origination has its own tests.
 
+mod support;
+
 use std::convert::Infallible;
-use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
-use gateway_config::backend::{
-    Backend, BackendAuth, BackendRef, ClientAuthMethod, DialableBackend, OAuth2Auth,
-};
-use gateway_config::bind::{Bind, BindProtocol};
-use gateway_config::config::GatewayConfig;
-use gateway_config::listener::{HttpListener as SchemaHttpListener, Listener};
-use gateway_config::route::{HttpMatch, HttpRoute, PathMatch};
+use gateway_config::backend::{BackendAuth, ClientAuthMethod, OAuth2Auth};
 use gateway_config::secret::{OpaqueSecret, Secret, SecretRef, SecretValue};
-use gateway_runtime::extension::Registry;
-use gateway_runtime::{Gateway, drain};
 use gateway_state::Store;
 use http::{Request, StatusCode};
-use http_body_util::{BodyExt, Empty, Full};
+use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
-use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto;
-use tokio::net::{TcpListener, TcpStream};
+use support::{Provider, TestGateway};
+use tokio::net::TcpListener;
 
 /// Stands in for a client secret; no test may print it, and no
 /// provider may receive it.
@@ -204,32 +197,6 @@ async fn spawn_token_endpoint(issuer: Issuer) -> u16 {
 
 // =================== the gateway ===================
 
-async fn free_port() -> u16 {
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    l.local_addr().unwrap().port()
-}
-
-async fn wait_for_listening(port: u16) {
-    for _ in 0..40 {
-        if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("gateway did not start listening on port {port}");
-}
-
-fn spawn_gateway(store: Store) -> (tokio::task::JoinHandle<()>, drain::Signal) {
-    let (stop, watch) = drain::channel();
-    let mut registry = Registry::new();
-    gateway_extension_impls::register_builtins(&mut registry);
-    let gw = Gateway::new(store).with_classes(registry);
-    let handle = tokio::spawn(async move {
-        gw.run(watch).await.unwrap();
-    });
-    (handle, stop)
-}
-
 /// A credential secret under `name`, holding the client secret at
 /// `clientSecret`.
 fn credential(name: &str) -> Secret {
@@ -243,113 +210,62 @@ fn credential(name: &str) -> Secret {
     .into()
 }
 
-/// A provider backend authenticating with the client-credentials
-/// grant.
-fn oauth2_backend(
+/// A provider authenticating with the client-credentials grant.
+fn oauth2_provider(
     name: &str,
     provider_port: u16,
     token_port: u16,
     client_id: &str,
     secret: &str,
     method: ClientAuthMethod,
-) -> Backend {
-    Backend::Dialable(DialableBackend {
-        name: name.into(),
-        host: "localhost".into(),
-        port: provider_port,
-        path_prefix: None,
-        tls: None,
-        auth: Some(Box::new(BackendAuth::OAuth2(OAuth2Auth {
-            token_url: format!("http://127.0.0.1:{token_port}/oauth2/token"),
-            client_id: client_id.into(),
-            client_secret_ref: SecretRef::new("", secret, "clientSecret"),
-            scopes: vec![],
-            client_auth_method: method,
-        }))),
-    })
+) -> Provider {
+    let mut dial = support::dial("localhost", provider_port);
+    dial.auth = Some(BackendAuth::OAuth2(OAuth2Auth {
+        token_url: format!("http://127.0.0.1:{token_port}/oauth2/token"),
+        client_id: client_id.into(),
+        client_secret_ref: SecretRef::new("", secret, "clientSecret"),
+        scopes: vec![],
+        client_auth_method: method,
+    }));
+    Provider::new(name, dial)
 }
 
-/// One HTTP listener routing `/<backend name>` at each backend.
-fn config(bind_port: u16, backends: Vec<Backend>, secrets: Vec<Secret>) -> GatewayConfig {
-    let routes = backends
-        .iter()
-        .map(|b| HttpRoute {
-            name: format!("r-{}", b.name()),
-            matches: vec![HttpMatch {
-                host: None,
-                path: PathMatch::PathPrefix {
-                    value: format!("/{}", b.name()),
-                },
-                method: None,
-                headers: vec![],
-                query_params: vec![],
-            }],
-            backend_refs: vec![BackendRef {
-                name: b.name().to_string(),
-                weight: 1,
-            }],
-            filters: vec![],
-            inference_pool: None,
-        })
-        .collect();
-    GatewayConfig {
-        name: "test".into(),
-        binds: vec![Bind {
-            name: "b".into(),
-            address: IpAddr::V4(Ipv4Addr::LOCALHOST),
-            port: bind_port,
-            bind_protocol: BindProtocol::Http,
-            listeners: vec![Listener::Http(SchemaHttpListener {
-                name: "l".into(),
-                hostname: None,
-                routes,
-            })],
-        }],
-        backends,
-        secrets,
-        extensions: vec![],
-    }
-}
-
-/// A gateway serving `cfg`, and the client that drives it.
+/// A gateway whose pool holds `providers`, and the client that drives it.
 struct Harness {
-    port: u16,
-    gateway: tokio::task::JoinHandle<()>,
-    shutdown: drain::Signal,
+    gateway: TestGateway,
 }
 
 impl Harness {
-    async fn start(cfg: GatewayConfig) -> Self {
-        let port = cfg.binds[0].port;
+    async fn start(providers: Vec<Provider>, secrets: Vec<Secret>) -> Self {
         let store = Store::new();
-        let _ = store.apply(&cfg);
-        let (gateway, shutdown) = spawn_gateway(store);
-        wait_for_listening(port).await;
+        for secret in secrets {
+            store.upsert_secret(secret);
+        }
+        store.upsert_inference_pool(support::pool(providers));
         Self {
-            port,
-            gateway,
-            shutdown,
+            gateway: TestGateway::start(store).await,
         }
     }
 
-    /// One request through the gateway, carrying a credential of the
-    /// client's own — which must never reach the provider.
-    async fn get(&self, path: &str) -> StatusCode {
-        let client: Client<_, Empty<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
-        let req = Request::builder()
-            .uri(format!("http://127.0.0.1:{}{path}", self.port))
+    /// One request for `provider` through the gateway, carrying a
+    /// credential of the client's own — which must never reach the
+    /// provider.
+    async fn get(&self, provider: &str) -> StatusCode {
+        let req = self
+            .gateway
+            .request()
             .header("authorization", "Bearer client-token")
-            .body(Empty::<Bytes>::new())
+            .body(Full::new(support::chat_body(provider)))
             .unwrap();
-        client.request(req).await.expect("request failed").status()
+        support::client()
+            .request(req)
+            .await
+            .expect("request failed")
+            .status()
     }
 
     async fn stop(self) {
-        drop(self.shutdown);
-        tokio::time::timeout(Duration::from_secs(2), self.gateway)
-            .await
-            .expect("gateway did not shut down")
-            .unwrap();
+        self.gateway.shutdown().await;
     }
 }
 
@@ -363,11 +279,9 @@ async fn the_provider_receives_the_token_the_endpoint_issued() {
     let (provider_port, provider) = spawn_provider().await;
     let issuer = Issuer::default();
     let token_port = spawn_token_endpoint(issuer.clone()).await;
-    let bind_port = free_port().await;
 
-    let gw = Harness::start(config(
-        bind_port,
-        vec![oauth2_backend(
+    let gw = Harness::start(
+        vec![oauth2_provider(
             "provider",
             provider_port,
             token_port,
@@ -376,10 +290,10 @@ async fn the_provider_receives_the_token_the_endpoint_issued() {
             ClientAuthMethod::ClientSecretBasic,
         )],
         vec![credential("provider-creds")],
-    ))
+    )
     .await;
 
-    assert_eq!(gw.get("/provider/v1/chat").await, StatusCode::OK);
+    assert_eq!(gw.get("provider").await, StatusCode::OK);
     assert_eq!(provider.credentials(), vec!["Bearer token-1"]);
 
     gw.stop().await;
@@ -392,11 +306,9 @@ async fn the_token_is_fetched_once_and_reused() {
     let (provider_port, provider) = spawn_provider().await;
     let issuer = Issuer::default();
     let token_port = spawn_token_endpoint(issuer.clone()).await;
-    let bind_port = free_port().await;
 
-    let gw = Harness::start(config(
-        bind_port,
-        vec![oauth2_backend(
+    let gw = Harness::start(
+        vec![oauth2_provider(
             "provider",
             provider_port,
             token_port,
@@ -405,11 +317,11 @@ async fn the_token_is_fetched_once_and_reused() {
             ClientAuthMethod::ClientSecretBasic,
         )],
         vec![credential("provider-creds")],
-    ))
+    )
     .await;
 
     for _ in 0..5 {
-        assert_eq!(gw.get("/provider/").await, StatusCode::OK);
+        assert_eq!(gw.get("provider").await, StatusCode::OK);
     }
 
     assert_eq!(issuer.request_count(), 1, "one fetch for five requests");
@@ -429,12 +341,10 @@ async fn concurrent_first_requests_fetch_one_token_between_them() {
         ..Issuer::default()
     };
     let token_port = spawn_token_endpoint(issuer.clone()).await;
-    let bind_port = free_port().await;
 
     let gw = Arc::new(
-        Harness::start(config(
-            bind_port,
-            vec![oauth2_backend(
+        Harness::start(
+            vec![oauth2_provider(
                 "provider",
                 provider_port,
                 token_port,
@@ -443,14 +353,14 @@ async fn concurrent_first_requests_fetch_one_token_between_them() {
                 ClientAuthMethod::ClientSecretBasic,
             )],
             vec![credential("provider-creds")],
-        ))
+        )
         .await,
     );
 
     let mut requests = Vec::new();
     for _ in 0..5 {
         let gw = Arc::clone(&gw);
-        requests.push(tokio::spawn(async move { gw.get("/provider/").await }));
+        requests.push(tokio::spawn(async move { gw.get("provider").await }));
     }
     for request in requests {
         assert_eq!(request.await.unwrap(), StatusCode::OK);
@@ -480,12 +390,10 @@ async fn an_expiring_token_is_replaced_without_failing_a_request() {
         ..Issuer::default()
     };
     let token_port = spawn_token_endpoint(issuer.clone()).await;
-    let bind_port = free_port().await;
 
     let gw = Arc::new(
-        Harness::start(config(
-            bind_port,
-            vec![oauth2_backend(
+        Harness::start(
+            vec![oauth2_provider(
                 "provider",
                 provider_port,
                 token_port,
@@ -494,18 +402,18 @@ async fn an_expiring_token_is_replaced_without_failing_a_request() {
                 ClientAuthMethod::ClientSecretBasic,
             )],
             vec![credential("provider-creds")],
-        ))
+        )
         .await,
     );
 
-    assert_eq!(gw.get("/provider/").await, StatusCode::OK);
+    assert_eq!(gw.get("provider").await, StatusCode::OK);
     // Past the refresh window, and well short of expiry.
     tokio::time::sleep(Duration::from_millis(1100)).await;
 
     let mut requests = Vec::new();
     for _ in 0..5 {
         let gw = Arc::clone(&gw);
-        requests.push(tokio::spawn(async move { gw.get("/provider/").await }));
+        requests.push(tokio::spawn(async move { gw.get("provider").await }));
     }
     for request in requests {
         assert_eq!(
@@ -537,20 +445,18 @@ async fn an_expiring_token_is_replaced_without_failing_a_request() {
         .await;
 }
 
-/// Two backends, two credentials, two tokens. Sharing one would send
+/// Two providers, two credentials, two tokens. Sharing one would send
 /// a provider a token minted for someone else.
 #[tokio::test]
-async fn two_backends_with_different_credentials_never_share_a_token() {
+async fn two_providers_with_different_credentials_never_share_a_token() {
     let (first_port, first) = spawn_provider().await;
     let (second_port, second) = spawn_provider().await;
     let issuer = Issuer::default();
     let token_port = spawn_token_endpoint(issuer.clone()).await;
-    let bind_port = free_port().await;
 
-    let gw = Harness::start(config(
-        bind_port,
+    let gw = Harness::start(
         vec![
-            oauth2_backend(
+            oauth2_provider(
                 "first",
                 first_port,
                 token_port,
@@ -558,7 +464,7 @@ async fn two_backends_with_different_credentials_never_share_a_token() {
                 "first-creds",
                 ClientAuthMethod::ClientSecretBasic,
             ),
-            oauth2_backend(
+            oauth2_provider(
                 "second",
                 second_port,
                 token_port,
@@ -568,11 +474,11 @@ async fn two_backends_with_different_credentials_never_share_a_token() {
             ),
         ],
         vec![credential("first-creds"), credential("second-creds")],
-    ))
+    )
     .await;
 
-    assert_eq!(gw.get("/first/").await, StatusCode::OK);
-    assert_eq!(gw.get("/second/").await, StatusCode::OK);
+    assert_eq!(gw.get("first").await, StatusCode::OK);
+    assert_eq!(gw.get("second").await, StatusCode::OK);
 
     assert_eq!(issuer.request_count(), 2, "one fetch per credential");
     assert_eq!(first.credentials(), vec!["Bearer token-1"]);
@@ -596,11 +502,9 @@ async fn client_secret_basic_authenticates_with_a_header() {
     let (provider_port, _provider) = spawn_provider().await;
     let issuer = Issuer::default();
     let token_port = spawn_token_endpoint(issuer.clone()).await;
-    let bind_port = free_port().await;
 
-    let gw = Harness::start(config(
-        bind_port,
-        vec![oauth2_backend(
+    let gw = Harness::start(
+        vec![oauth2_provider(
             "provider",
             provider_port,
             token_port,
@@ -609,9 +513,9 @@ async fn client_secret_basic_authenticates_with_a_header() {
             ClientAuthMethod::ClientSecretBasic,
         )],
         vec![credential("provider-creds")],
-    ))
+    )
     .await;
-    assert_eq!(gw.get("/provider/").await, StatusCode::OK);
+    assert_eq!(gw.get("provider").await, StatusCode::OK);
 
     let asked = issuer.requests().pop().expect("a token request");
     assert_eq!(
@@ -631,11 +535,9 @@ async fn client_secret_post_authenticates_in_the_body() {
     let (provider_port, _provider) = spawn_provider().await;
     let issuer = Issuer::default();
     let token_port = spawn_token_endpoint(issuer.clone()).await;
-    let bind_port = free_port().await;
 
-    let gw = Harness::start(config(
-        bind_port,
-        vec![oauth2_backend(
+    let gw = Harness::start(
+        vec![oauth2_provider(
             "provider",
             provider_port,
             token_port,
@@ -644,9 +546,9 @@ async fn client_secret_post_authenticates_in_the_body() {
             ClientAuthMethod::ClientSecretPost,
         )],
         vec![credential("provider-creds")],
-    ))
+    )
     .await;
-    assert_eq!(gw.get("/provider/").await, StatusCode::OK);
+    assert_eq!(gw.get("provider").await, StatusCode::OK);
 
     let asked = issuer.requests().pop().expect("a token request");
     assert!(asked.authorization.is_none());
@@ -669,11 +571,9 @@ async fn a_refused_token_fails_the_request_and_never_dials_the_provider() {
         ..Issuer::default()
     };
     let token_port = spawn_token_endpoint(issuer.clone()).await;
-    let bind_port = free_port().await;
 
-    let gw = Harness::start(config(
-        bind_port,
-        vec![oauth2_backend(
+    let gw = Harness::start(
+        vec![oauth2_provider(
             "provider",
             provider_port,
             token_port,
@@ -682,21 +582,15 @@ async fn a_refused_token_fails_the_request_and_never_dials_the_provider() {
             ClientAuthMethod::ClientSecretBasic,
         )],
         vec![credential("provider-creds")],
-    ))
+    )
     .await;
 
-    assert_eq!(
-        gw.get("/provider/").await,
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
+    assert_eq!(gw.get("provider").await, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(provider.request_count(), 0);
 
     // And the second request does not ask again: a token endpoint
     // that is failing is backed off, not hammered once per request.
-    assert_eq!(
-        gw.get("/provider/").await,
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
+    assert_eq!(gw.get("provider").await, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(issuer.request_count(), 1);
 
     gw.stop().await;
@@ -710,11 +604,9 @@ async fn an_unresolved_client_secret_asks_for_no_token() {
     let (provider_port, provider) = spawn_provider().await;
     let issuer = Issuer::default();
     let token_port = spawn_token_endpoint(issuer.clone()).await;
-    let bind_port = free_port().await;
 
-    let gw = Harness::start(config(
-        bind_port,
-        vec![oauth2_backend(
+    let gw = Harness::start(
+        vec![oauth2_provider(
             "provider",
             provider_port,
             token_port,
@@ -722,15 +614,12 @@ async fn an_unresolved_client_secret_asks_for_no_token() {
             "provider-creds",
             ClientAuthMethod::ClientSecretBasic,
         )],
-        // The secret the backend names is not here.
+        // The secret the provider names is not here.
         vec![],
-    ))
+    )
     .await;
 
-    assert_eq!(
-        gw.get("/provider/").await,
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
+    assert_eq!(gw.get("provider").await, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(issuer.request_count(), 0);
     assert_eq!(provider.request_count(), 0);
 

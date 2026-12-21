@@ -1,36 +1,29 @@
 //! TLS origination integration tests. A plaintext client reaches a
-//! `Gateway` on an HTTP bind, which dials a real TLS server upstream
-//! as a dialable backend: verification against a locally generated CA,
-//! the SNI override, the insecure switch, and the HTTP version ALPN
-//! settles on. The failure cases assert what the client is told and
-//! what the gateway counted.
+//! `Gateway`, which dials a real TLS server upstream as a provider:
+//! verification against a locally generated CA, the SNI override, the
+//! insecure switch, and the HTTP version ALPN settles on. The failure
+//! cases assert what the client is told and what the gateway counted.
+
+mod support;
 
 use std::convert::Infallible;
-use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
-use gateway_config::backend::{
-    AlpnProtocol, Backend, BackendRef, BackendTls, DialableBackend, TrustRoots,
-};
-use gateway_config::bind::{Bind, BindProtocol};
-use gateway_config::config::GatewayConfig;
-use gateway_config::listener::{HttpListener, Listener};
-use gateway_config::route::{HttpMatch, HttpRoute, PathMatch};
+use gateway_config::backend::{AlpnProtocol, BackendTls, TrustRoots};
 use gateway_config::secret::{Secret, TlsSecret};
-use gateway_runtime::{Gateway, Metrics, drain};
 use gateway_state::Store;
 use http::{Request, StatusCode};
-use http_body_util::{BodyExt, Empty};
+use http_body_util::BodyExt;
 use hyper::body::{Frame, Incoming};
 use hyper::service::service_fn;
-use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto;
 use rustls::ServerConfig;
-use tokio::net::{TcpListener, TcpStream};
+use support::{Provider, TestGateway};
+use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 // A locally generated CA and the leaf it signed, for
@@ -206,55 +199,31 @@ impl hyper::body::Body for UpstreamBody {
 
 // =================== gateway config ===================
 
-/// One HTTP bind, one route, one dialable backend reached over TLS.
-fn tls_config(bind_port: u16, upstream: TlsBackend) -> GatewayConfig {
-    GatewayConfig {
-        name: "test".into(),
-        binds: vec![Bind {
-            name: "b".into(),
-            address: IpAddr::V4(Ipv4Addr::LOCALHOST),
-            port: bind_port,
-            bind_protocol: BindProtocol::Http,
-            listeners: vec![Listener::Http(HttpListener {
-                name: "l".into(),
-                hostname: None,
-                routes: vec![HttpRoute {
-                    name: "r".into(),
-                    matches: vec![HttpMatch {
-                        host: None,
-                        path: PathMatch::PathPrefix { value: "/".into() },
-                        method: None,
-                        headers: vec![],
-                        query_params: vec![],
-                    }],
-                    backend_refs: vec![BackendRef {
-                        name: "provider".into(),
-                        weight: 1,
-                    }],
-                    filters: vec![],
-                    inference_pool: None,
-                }],
-            })],
-        }],
-        backends: vec![Backend::Dialable(DialableBackend {
-            name: "provider".into(),
-            host: upstream.host.into(),
-            port: upstream.port,
-            path_prefix: None,
-            tls: Some(BackendTls {
-                ca: upstream.ca,
-                sni: upstream.sni.map(str::to_owned),
-                alpn: upstream.alpn,
-                insecure_skip_verify: upstream.insecure,
-            }),
-            auth: None,
-        })],
-        secrets: upstream.secrets,
-        extensions: vec![],
-    }
+/// The provider `provider`, reached over TLS. A request goes to `path`
+/// of the upstream.
+fn tls_provider(upstream: &TlsBackend, path: &str) -> Provider {
+    let mut dial = support::dial(upstream.host, upstream.port);
+    dial.tls = Some(BackendTls {
+        ca: upstream.ca.clone(),
+        sni: upstream.sni.map(str::to_owned),
+        alpn: upstream.alpn.clone(),
+        insecure_skip_verify: upstream.insecure,
+    });
+    Provider::new("provider", dial).on_path(path)
 }
 
-/// What one test wants the backend's TLS block (and the secrets
+/// A gateway whose pool holds the one provider that `upstream`
+/// describes, with the secrets of `upstream` in its store.
+async fn spawn_gateway(upstream: &TlsBackend, path: &str) -> TestGateway {
+    let store = Store::new();
+    for secret in &upstream.secrets {
+        store.upsert_secret(secret.clone());
+    }
+    store.upsert_inference_pool(support::pool(vec![tls_provider(upstream, path)]));
+    TestGateway::start(store).await
+}
+
+/// What one test wants the provider's TLS block (and the secrets
 /// behind it) to say.
 struct TlsBackend {
     host: &'static str,
@@ -289,76 +258,14 @@ impl TlsBackend {
     }
 }
 
-async fn free_port() -> u16 {
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    l.local_addr().unwrap().port()
-}
-
-async fn wait_for_listening(port: u16) {
-    for _ in 0..100 {
-        if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("gateway never started listening on {port}");
-}
-
-/// Bring up a gateway on `bind_port` with `cfg` applied, and hand back
-/// the metrics it records against.
-async fn spawn_gateway(
-    cfg: &GatewayConfig,
-    bind_port: u16,
-) -> (drain::Signal, Arc<Metrics>, tokio::task::JoinHandle<()>) {
-    let store = Store::new();
-    let _ = store.apply(cfg);
-    spawn_gateway_on(store, bind_port).await
-}
-
-/// The same, on a store the caller keeps a handle to, for a test that
-/// applies more config while the gateway is running.
-async fn spawn_gateway_on(
-    store: Store,
-    bind_port: u16,
-) -> (drain::Signal, Arc<Metrics>, tokio::task::JoinHandle<()>) {
-    let metrics = Metrics::new();
-    let gw = Gateway::with_metrics(store, Arc::clone(&metrics));
-    let (stop, watch) = drain::channel();
-    let handle = tokio::spawn(async move { gw.run(watch).await.unwrap() });
-    wait_for_listening(bind_port).await;
-    (stop, metrics, handle)
-}
-
-fn client() -> Client<hyper_util::client::legacy::connect::HttpConnector, Empty<Bytes>> {
-    Client::builder(TokioExecutor::new()).build_http()
-}
-
-/// The `requests_total` series the runtime recorded, as text.
-fn scrape(metrics: &Metrics) -> String {
-    let mut registry = prometheus_client::registry::Registry::with_prefix("gateway");
-    metrics.register(&mut registry);
-    let mut out = String::new();
-    prometheus_client::encoding::text::encode(&mut out, &registry).expect("encode");
-    out
-}
-
 // =================== tests ===================
 
 #[tokio::test]
 async fn tls_round_trip_against_a_local_ca() {
     let upstream = spawn_tls_upstream(&[AlpnProtocol::H2, AlpnProtocol::Http11]).await;
-    let bind_port = free_port().await;
-    let cfg = tls_config(bind_port, TlsBackend::trusting_the_test_ca(upstream));
-    let (stop, _metrics, gw) = spawn_gateway(&cfg, bind_port).await;
+    let gw = spawn_gateway(&TlsBackend::trusting_the_test_ca(upstream), "/chat").await;
 
-    let resp = client()
-        .get(
-            format!("http://127.0.0.1:{bind_port}/chat")
-                .parse()
-                .unwrap(),
-        )
-        .await
-        .expect("request failed");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::OK);
     // Addressed as itself. Over h2 that is `:authority`, with no
     // stale `Host` beside it to contradict it.
@@ -367,10 +274,9 @@ async fn tls_round_trip_against_a_local_ca() {
         &format!("localhost:{upstream}")
     );
     let body = resp.into_body().collect().await.unwrap().to_bytes();
-    assert_eq!(&body[..], b"GET /chat");
+    assert_eq!(&body[..], b"POST /chat");
 
-    stop.drain().await;
-    gw.await.unwrap();
+    gw.shutdown().await;
 }
 
 /// A streamed completion: the first token has to reach the client
@@ -378,18 +284,9 @@ async fn tls_round_trip_against_a_local_ca() {
 #[tokio::test]
 async fn streamed_completion_round_trips_over_tls() {
     let upstream = spawn_tls_upstream(&[AlpnProtocol::H2, AlpnProtocol::Http11]).await;
-    let bind_port = free_port().await;
-    let cfg = tls_config(bind_port, TlsBackend::trusting_the_test_ca(upstream));
-    let (stop, _metrics, gw) = spawn_gateway(&cfg, bind_port).await;
+    let gw = spawn_gateway(&TlsBackend::trusting_the_test_ca(upstream), "/stream").await;
 
-    let resp = client()
-        .get(
-            format!("http://127.0.0.1:{bind_port}/stream")
-                .parse()
-                .unwrap(),
-        )
-        .await
-        .expect("request failed");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::OK);
 
     let mut body = resp.into_body();
@@ -410,8 +307,7 @@ async fn streamed_completion_round_trips_over_tls() {
         "data: one\n\ndata: two\n\ndata: [DONE]\n\n"
     );
 
-    stop.drain().await;
-    gw.await.unwrap();
+    gw.shutdown().await;
 }
 
 /// A chain that does not descend from the configured CA fails the
@@ -419,32 +315,22 @@ async fn streamed_completion_round_trips_over_tls() {
 #[tokio::test]
 async fn untrusted_chain_fails_the_dial() {
     let upstream = spawn_tls_upstream(&[AlpnProtocol::Http11]).await;
-    let bind_port = free_port().await;
     let mut backend = TlsBackend::trusting_the_test_ca(upstream);
     backend.secrets = vec![
         TlsSecret::ca("", "provider-ca", OTHER_CA_PEM)
             .expect("valid CA")
             .into(),
     ];
-    let cfg = tls_config(bind_port, backend);
-    let (stop, metrics, gw) = spawn_gateway(&cfg, bind_port).await;
+    let gw = spawn_gateway(&backend, "/chat").await;
 
-    let resp = client()
-        .get(
-            format!("http://127.0.0.1:{bind_port}/chat")
-                .parse()
-                .unwrap(),
-        )
-        .await
-        .expect("request failed");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
     assert!(
-        scrape(&metrics).contains(r#"reason="dial_failure""#),
+        gw.scrape().contains(r#"reason="dial_failure""#),
         "a rejected chain is counted as a dial failure"
     );
 
-    stop.drain().await;
-    gw.await.unwrap();
+    gw.shutdown().await;
 }
 
 /// The certificate covers `localhost`, not the loopback address. The
@@ -452,52 +338,32 @@ async fn untrusted_chain_fails_the_dial() {
 #[tokio::test]
 async fn a_name_the_certificate_does_not_cover_fails_the_dial() {
     let upstream = spawn_tls_upstream(&[AlpnProtocol::Http11]).await;
-    let bind_port = free_port().await;
     let mut backend = TlsBackend::trusting_the_test_ca(upstream);
     backend.host = "127.0.0.1";
-    let cfg = tls_config(bind_port, backend);
-    let (stop, metrics, gw) = spawn_gateway(&cfg, bind_port).await;
+    let gw = spawn_gateway(&backend, "/chat").await;
 
-    let resp = client()
-        .get(
-            format!("http://127.0.0.1:{bind_port}/chat")
-                .parse()
-                .unwrap(),
-        )
-        .await
-        .expect("request failed");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
-    assert!(scrape(&metrics).contains(r#"reason="dial_failure""#));
+    assert!(gw.scrape().contains(r#"reason="dial_failure""#));
 
-    stop.drain().await;
-    gw.await.unwrap();
+    gw.shutdown().await;
 }
 
-/// The same backend with an SNI override succeeds: the address is
+/// The same provider with an SNI override succeeds: the address is
 /// still dialed, but the handshake asks for — and verifies — the name
 /// the certificate carries.
 #[tokio::test]
 async fn sni_override_verifies_the_overridden_name() {
     let upstream = spawn_tls_upstream(&[AlpnProtocol::Http11]).await;
-    let bind_port = free_port().await;
     let mut backend = TlsBackend::trusting_the_test_ca(upstream);
     backend.host = "127.0.0.1";
     backend.sni = Some("api.test");
-    let cfg = tls_config(bind_port, backend);
-    let (stop, _metrics, gw) = spawn_gateway(&cfg, bind_port).await;
+    let gw = spawn_gateway(&backend, "/chat").await;
 
-    let resp = client()
-        .get(
-            format!("http://127.0.0.1:{bind_port}/chat")
-                .parse()
-                .unwrap(),
-        )
-        .await
-        .expect("request failed");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::OK);
 
-    stop.drain().await;
-    gw.await.unwrap();
+    gw.shutdown().await;
 }
 
 /// The development switch: an untrusted chain and a name nothing
@@ -505,45 +371,25 @@ async fn sni_override_verifies_the_overridden_name() {
 #[tokio::test]
 async fn insecure_skip_verify_accepts_anything() {
     let upstream = spawn_tls_upstream(&[AlpnProtocol::Http11]).await;
-    let bind_port = free_port().await;
     let mut backend = TlsBackend::trusting_the_test_ca(upstream);
     backend.host = "127.0.0.1";
     backend.insecure = true;
-    let cfg = tls_config(bind_port, backend);
-    let (stop, _metrics, gw) = spawn_gateway(&cfg, bind_port).await;
+    let gw = spawn_gateway(&backend, "/chat").await;
 
-    let resp = client()
-        .get(
-            format!("http://127.0.0.1:{bind_port}/chat")
-                .parse()
-                .unwrap(),
-        )
-        .await
-        .expect("request failed");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::OK);
 
-    stop.drain().await;
-    gw.await.unwrap();
+    gw.shutdown().await;
 }
 
 /// ALPN decides the version upstream: a server that takes h2 is
-/// spoken to over h2, even though the client downstream was HTTP/1.1
-/// and the backend names no protocol.
+/// spoken to over h2, even though the client downstream was HTTP/1.1.
 #[tokio::test]
 async fn alpn_negotiates_http2_upstream() {
     let upstream = spawn_tls_upstream(&[AlpnProtocol::H2, AlpnProtocol::Http11]).await;
-    let bind_port = free_port().await;
-    let cfg = tls_config(bind_port, TlsBackend::trusting_the_test_ca(upstream));
-    let (stop, _metrics, gw) = spawn_gateway(&cfg, bind_port).await;
+    let gw = spawn_gateway(&TlsBackend::trusting_the_test_ca(upstream), "/chat").await;
 
-    let resp = client()
-        .get(
-            format!("http://127.0.0.1:{bind_port}/chat")
-                .parse()
-                .unwrap(),
-        )
-        .await
-        .expect("request failed");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(
         resp.headers().get("x-server-version").unwrap(),
@@ -551,64 +397,43 @@ async fn alpn_negotiates_http2_upstream() {
         "the server offered h2 and got h2"
     );
 
-    stop.drain().await;
-    gw.await.unwrap();
+    gw.shutdown().await;
 }
 
-/// The same gateway config against a server that only offers
-/// http/1.1 settles on HTTP/1.1 — one client per backend, the version
-/// per handshake.
+/// The same provider against a server that only offers http/1.1
+/// settles on HTTP/1.1 — one client per provider, the version per
+/// handshake.
 #[tokio::test]
 async fn alpn_settles_on_http1_when_that_is_all_the_server_offers() {
     let upstream = spawn_tls_upstream(&[AlpnProtocol::Http11]).await;
-    let bind_port = free_port().await;
-    let cfg = tls_config(bind_port, TlsBackend::trusting_the_test_ca(upstream));
-    let (stop, _metrics, gw) = spawn_gateway(&cfg, bind_port).await;
+    let gw = spawn_gateway(&TlsBackend::trusting_the_test_ca(upstream), "/chat").await;
 
-    let resp = client()
-        .get(
-            format!("http://127.0.0.1:{bind_port}/chat")
-                .parse()
-                .unwrap(),
-        )
-        .await
-        .expect("request failed");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get("x-server-version").unwrap(), "HTTP/1.1");
-    // On H1 the `Host` is the backend's own origin, filled in from
+    // On H1 the `Host` is the provider's own origin, filled in from
     // the upstream URI once the client's was dropped.
     assert_eq!(
         resp.headers().get("x-echo-host").unwrap(),
         &format!("localhost:{upstream}")
     );
 
-    stop.drain().await;
-    gw.await.unwrap();
+    gw.shutdown().await;
 }
 
 /// A control-plane resync re-sends every object, identical config
-/// included. The backend's revision does not move, so the client and
+/// included. The provider's revision does not move, so the client and
 /// its pooled connection survive: the upstream sees one connection
-/// across both requests. Changing the backend for real is what
+/// across both requests. Changing the provider for real is what
 /// replaces the client, and the upstream sees a second connection.
 #[tokio::test]
 async fn identical_config_reuses_the_connection_and_a_change_replaces_it() {
     let (upstream, accepted) = spawn_counting_tls_upstream(&[AlpnProtocol::Http11]).await;
-    let bind_port = free_port().await;
-    let cfg = tls_config(bind_port, TlsBackend::trusting_the_test_ca(upstream));
-    let store = Store::new();
-    let _ = store.apply(&cfg);
-    let (stop, _metrics, gw) = spawn_gateway_on(store.clone(), bind_port).await;
+    let mut backend = TlsBackend::trusting_the_test_ca(upstream);
+    let gw = spawn_gateway(&backend, "/chat").await;
 
     let get = || async {
-        let resp = client()
-            .get(
-                format!("http://127.0.0.1:{bind_port}/chat")
-                    .parse()
-                    .unwrap(),
-            )
-            .await
-            .expect("request failed");
+        let resp = gw.chat("provider").await;
         assert_eq!(resp.status(), StatusCode::OK);
         // Drain the body so the connection goes back to the pool.
         let _ = resp.into_body().collect().await.unwrap();
@@ -617,13 +442,12 @@ async fn identical_config_reuses_the_connection_and_a_change_replaces_it() {
     get().await;
     assert_eq!(accepted.load(Ordering::SeqCst), 1);
 
-    // What a resync looks like: the same secret and the same backend,
+    // What a resync looks like: the same secret and the same pool,
     // re-sent as new objects.
-    for backend in &cfg.backends {
-        store.upsert_backend(backend.clone());
-    }
-    for secret in &cfg.secrets {
-        store.upsert_secret(secret.clone());
+    gw.store
+        .upsert_inference_pool(support::pool(vec![tls_provider(&backend, "/chat")]));
+    for secret in &backend.secrets {
+        gw.store.upsert_secret(secret.clone());
     }
     get().await;
     assert_eq!(
@@ -633,11 +457,9 @@ async fn identical_config_reuses_the_connection_and_a_change_replaces_it() {
     );
 
     // A real change to the TLS block does.
-    let Backend::Dialable(mut dialable) = cfg.backends[0].clone() else {
-        unreachable!("built as dialable");
-    };
-    dialable.tls.as_mut().expect("tls block").sni = Some("localhost".into());
-    store.upsert_backend(Backend::Dialable(dialable));
+    backend.sni = Some("localhost");
+    gw.store
+        .upsert_inference_pool(support::pool(vec![tls_provider(&backend, "/chat")]));
     get().await;
     assert_eq!(
         accepted.load(Ordering::SeqCst),
@@ -645,8 +467,7 @@ async fn identical_config_reuses_the_connection_and_a_change_replaces_it() {
         "changed settings must rebuild the client"
     );
 
-    stop.drain().await;
-    gw.await.unwrap();
+    gw.shutdown().await;
 }
 
 /// An unregistered CA secret is a config problem, not an upstream
@@ -655,28 +476,18 @@ async fn identical_config_reuses_the_connection_and_a_change_replaces_it() {
 #[tokio::test]
 async fn an_unregistered_ca_secret_fails_the_request() {
     let upstream = spawn_tls_upstream(&[AlpnProtocol::Http11]).await;
-    let bind_port = free_port().await;
     let mut backend = TlsBackend::trusting_the_test_ca(upstream);
     backend.secrets = vec![];
-    let cfg = tls_config(bind_port, backend);
-    let (stop, metrics, gw) = spawn_gateway(&cfg, bind_port).await;
+    let gw = spawn_gateway(&backend, "/chat").await;
 
-    let resp = client()
-        .get(
-            format!("http://127.0.0.1:{bind_port}/chat")
-                .parse()
-                .unwrap(),
-        )
-        .await
-        .expect("request failed");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    let scraped = scrape(&metrics);
+    let scraped = gw.scrape();
     assert!(scraped.contains(r#"reason="backend_unresolved""#));
     assert!(
         !scraped.contains(r#"reason="dial_failure""#),
         "nothing was dialed"
     );
 
-    stop.drain().await;
-    gw.await.unwrap();
+    gw.shutdown().await;
 }

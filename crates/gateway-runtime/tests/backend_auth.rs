@@ -1,4 +1,4 @@
-//! Backend credentials, end to end: a real `Gateway` in front of a
+//! Provider credentials, end to end: a real `Gateway` in front of a
 //! recording upstream that stands in for an external provider, so
 //! what the provider receives is what is asserted rather than what
 //! the config resolved to.
@@ -8,32 +8,24 @@
 //! header the gateway attaches is the same either way, and TLS
 //! origination has its own tests.
 
+mod support;
+
 use std::convert::Infallible;
-use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
-use std::time::Duration;
 
 use bytes::Bytes;
-use gateway_config::backend::{ApiKeyAuth, Backend, BackendAuth, DialableBackend};
-use gateway_config::bind::{Bind, BindProtocol};
-use gateway_config::config::GatewayConfig;
-use gateway_config::extension::{FailureMode, Limits};
-use gateway_config::filter::{HeaderOps, HeaderPair, HttpFilter};
-use gateway_config::listener::{HttpListener as SchemaHttpListener, Listener};
-use gateway_config::route::{HttpMatch, HttpRoute, PathMatch};
+use gateway_config::backend::{ApiKeyAuth, BackendAuth};
 use gateway_config::secret::{OpaqueSecret, Secret, SecretRef, SecretValue};
-use gateway_runtime::extension::Registry;
-use gateway_runtime::{Gateway, drain};
 use gateway_state::Store;
 use http::{Request, StatusCode};
-use http_body_util::{BodyExt, Empty, Full};
+use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
-use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto;
-use tokio::net::{TcpListener, TcpStream};
+use support::{Provider, TestGateway};
+use tokio::net::TcpListener;
 
 // =================== test harness ===================
 
@@ -106,32 +98,6 @@ async fn spawn_recording_upstream() -> (u16, Received) {
     (port, received)
 }
 
-async fn free_port() -> u16 {
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    l.local_addr().unwrap().port()
-}
-
-async fn wait_for_listening(port: u16) {
-    for _ in 0..40 {
-        if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("gateway did not start listening on port {port}");
-}
-
-fn spawn_gateway(store: Store) -> (tokio::task::JoinHandle<()>, drain::Signal) {
-    let (stop, watch) = drain::channel();
-    let mut registry = Registry::new();
-    gateway_extension_impls::register_builtins(&mut registry);
-    let gw = Gateway::new(store).with_classes(registry);
-    let handle = tokio::spawn(async move {
-        gw.run(watch).await.unwrap();
-    });
-    (handle, stop)
-}
-
 /// A credential secret under `name`, holding `value` at `apiKey`.
 fn credential(name: &str, value: &str) -> Secret {
     OpaqueSecret::new(
@@ -144,92 +110,28 @@ fn credential(name: &str, value: &str) -> Secret {
     .into()
 }
 
-/// The provider backend: dialed by name, authenticating with the
-/// `apiKey` of `secret`. `header` and `prefix` are `None` for the
-/// defaults.
-fn provider_backend(
-    port: u16,
-    secret: &str,
-    header: Option<&str>,
-    prefix: Option<&str>,
-) -> Backend {
-    Backend::Dialable(DialableBackend {
-        name: "provider".into(),
-        host: "localhost".into(),
-        port,
-        path_prefix: None,
-        tls: None,
-        auth: Some(Box::new(BackendAuth::ApiKey(ApiKeyAuth {
-            secret_ref: SecretRef::new("", secret, "apiKey"),
-            header: header.map_or(http::header::AUTHORIZATION, |h| {
-                http::HeaderName::from_bytes(h.as_bytes()).expect("valid header name")
-            }),
-            prefix: prefix.unwrap_or("Bearer ").to_string(),
-        }))),
-    })
+/// The provider `provider`, authenticating with the `apiKey` of
+/// `secret`. `header` and `prefix` are `None` for the defaults.
+fn provider(port: u16, secret: &str, header: Option<&str>, prefix: Option<&str>) -> Provider {
+    let mut dial = support::dial("localhost", port);
+    dial.auth = Some(BackendAuth::ApiKey(ApiKeyAuth {
+        secret_ref: SecretRef::new("", secret, "apiKey"),
+        header: header.map_or(http::header::AUTHORIZATION, |h| {
+            http::HeaderName::from_bytes(h.as_bytes()).expect("valid header name")
+        }),
+        prefix: prefix.unwrap_or("Bearer ").to_string(),
+    }));
+    Provider::new("provider", dial)
 }
 
-/// One HTTP listener routing everything at the provider backend,
-/// through `filters`.
-fn config(
-    bind_port: u16,
-    backend: Backend,
-    secrets: Vec<Secret>,
-    filters: Vec<HttpFilter>,
-) -> GatewayConfig {
-    GatewayConfig {
-        name: "test".into(),
-        binds: vec![Bind {
-            name: "b".into(),
-            address: IpAddr::V4(Ipv4Addr::LOCALHOST),
-            port: bind_port,
-            bind_protocol: BindProtocol::Http,
-            listeners: vec![Listener::Http(SchemaHttpListener {
-                name: "l".into(),
-                hostname: None,
-                routes: vec![HttpRoute {
-                    name: "r".into(),
-                    matches: vec![HttpMatch {
-                        host: None,
-                        path: PathMatch::PathPrefix { value: "/".into() },
-                        method: None,
-                        headers: vec![],
-                        query_params: vec![],
-                    }],
-                    backend_refs: vec![gateway_config::backend::BackendRef {
-                        name: "provider".into(),
-                        weight: 1,
-                    }],
-                    filters,
-                    inference_pool: None,
-                }],
-            })],
-        }],
-        backends: vec![backend],
-        secrets,
-        extensions: vec![],
+/// A gateway whose pool holds `provider`, with `secrets` in its store.
+async fn gateway(provider: Provider, secrets: Vec<Secret>) -> TestGateway {
+    let store = Store::new();
+    for secret in secrets {
+        store.upsert_secret(secret);
     }
-}
-
-/// A `request_header_modifier` extension setting `authorization`,
-/// which is the header the credential occupies: whatever a filter
-/// puts there, the credential replaces it.
-fn authorization_setter(value: &str) -> gateway_config::extension::Extension {
-    gateway_config::extension::Extension {
-        namespace: String::new(),
-        name: "set-auth".into(),
-        class: "request_header_modifier".into(),
-        failure_mode: FailureMode::default(),
-        limits: Limits::default(),
-        config: gateway_config::extension::to_value(&HeaderOps {
-            set: vec![HeaderPair {
-                name: "authorization".into(),
-                value: value.into(),
-            }],
-            ..Default::default()
-        })
-        .expect("header ops serialize"),
-    }
+    store.upsert_inference_pool(support::pool(vec![provider]));
+    TestGateway::start(store).await
 }
 
 // =================== tests ===================
@@ -240,74 +142,28 @@ fn authorization_setter(value: &str) -> gateway_config::extension::Extension {
 #[tokio::test]
 async fn provider_receives_exactly_one_credential() {
     let (upstream_port, received) = spawn_recording_upstream().await;
-    let bind_port = free_port().await;
-    let cfg = config(
-        bind_port,
-        provider_backend(upstream_port, "provider-key", None, None),
+    let gw = gateway(
+        provider(upstream_port, "provider-key", None, None),
         vec![credential("provider-key", "sk-test")],
-        vec![],
-    );
-    let store = Store::new();
-    let _ = store.apply(&cfg);
-    let (gw_handle, shutdown_tx) = spawn_gateway(store);
-    wait_for_listening(bind_port).await;
+    )
+    .await;
 
-    let client: Client<_, Empty<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
-    let req = Request::builder()
-        .uri(format!("http://127.0.0.1:{bind_port}/v1/chat"))
+    let req = gw
+        .request()
         // The client's own credential, which must not reach the
         // provider and must not be sent beside the gateway's.
         .header("authorization", "Bearer client-token")
-        .body(Empty::<Bytes>::new())
+        .body(Full::new(support::chat_body("provider")))
         .unwrap();
-    let resp = client.request(req).await.expect("request failed");
-    assert_eq!(resp.status(), StatusCode::OK);
-
-    assert_eq!(received.values("authorization"), vec!["Bearer sk-test"]);
-
-    drop(shutdown_tx);
-    tokio::time::timeout(Duration::from_secs(2), gw_handle)
-        .await
-        .expect("gateway did not shut down")
-        .unwrap();
-}
-
-/// The credential is attached after the route's filters have run, so
-/// a filter cannot dictate what the gateway authenticates as — by
-/// accident or otherwise.
-#[tokio::test]
-async fn a_route_filter_cannot_displace_the_credential() {
-    let (upstream_port, received) = spawn_recording_upstream().await;
-    let bind_port = free_port().await;
-    let mut cfg = config(
-        bind_port,
-        provider_backend(upstream_port, "provider-key", None, None),
-        vec![credential("provider-key", "sk-test")],
-        vec![HttpFilter::ExtensionRef {
-            name: "set-auth".into(),
-            namespace: String::new(),
-        }],
-    );
-    cfg.extensions = vec![authorization_setter("Bearer filter-token")];
-    let store = Store::new();
-    let _ = store.apply(&cfg);
-    let (gw_handle, shutdown_tx) = spawn_gateway(store);
-    wait_for_listening(bind_port).await;
-
-    let client: Client<_, Empty<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
-    let resp = client
-        .get(format!("http://127.0.0.1:{bind_port}/").parse().unwrap())
+    let resp = support::client()
+        .request(req)
         .await
         .expect("request failed");
     assert_eq!(resp.status(), StatusCode::OK);
 
     assert_eq!(received.values("authorization"), vec!["Bearer sk-test"]);
 
-    drop(shutdown_tx);
-    tokio::time::timeout(Duration::from_secs(2), gw_handle)
-        .await
-        .expect("gateway did not shut down")
-        .unwrap();
+    gw.shutdown().await;
 }
 
 /// A provider that names its own header and wants the key bare gets
@@ -315,23 +171,13 @@ async fn a_route_filter_cannot_displace_the_credential() {
 #[tokio::test]
 async fn a_configured_header_and_empty_prefix_reach_the_provider() {
     let (upstream_port, received) = spawn_recording_upstream().await;
-    let bind_port = free_port().await;
-    let cfg = config(
-        bind_port,
-        provider_backend(upstream_port, "provider-key", Some("x-api-key"), Some("")),
+    let gw = gateway(
+        provider(upstream_port, "provider-key", Some("x-api-key"), Some("")),
         vec![credential("provider-key", "sk-test")],
-        vec![],
-    );
-    let store = Store::new();
-    let _ = store.apply(&cfg);
-    let (gw_handle, shutdown_tx) = spawn_gateway(store);
-    wait_for_listening(bind_port).await;
+    )
+    .await;
 
-    let client: Client<_, Empty<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
-    let resp = client
-        .get(format!("http://127.0.0.1:{bind_port}/").parse().unwrap())
-        .await
-        .expect("request failed");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::OK);
 
     assert_eq!(received.values("x-api-key"), vec!["sk-test"]);
@@ -341,11 +187,7 @@ async fn a_configured_header_and_empty_prefix_reach_the_provider() {
         received.values("authorization")
     );
 
-    drop(shutdown_tx);
-    tokio::time::timeout(Duration::from_secs(2), gw_handle)
-        .await
-        .expect("gateway did not shut down")
-        .unwrap();
+    gw.shutdown().await;
 }
 
 /// A credential the gateway does not have fails the request instead
@@ -354,24 +196,10 @@ async fn a_configured_header_and_empty_prefix_reach_the_provider() {
 #[tokio::test]
 async fn an_unresolved_credential_fails_the_request_unsent() {
     let (upstream_port, received) = spawn_recording_upstream().await;
-    let bind_port = free_port().await;
-    // The backend names a secret; no secret is registered.
-    let cfg = config(
-        bind_port,
-        provider_backend(upstream_port, "provider-key", None, None),
-        vec![],
-        vec![],
-    );
-    let store = Store::new();
-    let _ = store.apply(&cfg);
-    let (gw_handle, shutdown_tx) = spawn_gateway(store);
-    wait_for_listening(bind_port).await;
+    // The provider names a secret; no secret is registered.
+    let gw = gateway(provider(upstream_port, "provider-key", None, None), vec![]).await;
 
-    let client: Client<_, Empty<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
-    let resp = client
-        .get(format!("http://127.0.0.1:{bind_port}/").parse().unwrap())
-        .await
-        .expect("request failed");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         received.request_count(),
@@ -379,39 +207,27 @@ async fn an_unresolved_credential_fails_the_request_unsent() {
         "the provider must not be dialed"
     );
 
-    drop(shutdown_tx);
-    tokio::time::timeout(Duration::from_secs(2), gw_handle)
-        .await
-        .expect("gateway did not shut down")
-        .unwrap();
+    gw.shutdown().await;
 }
 
 /// The credential the secret carries at the time of the request, not
-/// the one that was there when the backend was applied.
+/// the one that was there when the provider was applied.
 #[tokio::test]
 async fn a_rotated_credential_is_what_the_next_request_carries() {
     let (upstream_port, received) = spawn_recording_upstream().await;
-    let bind_port = free_port().await;
-    let cfg = config(
-        bind_port,
-        provider_backend(upstream_port, "provider-key", None, None),
+    let gw = gateway(
+        provider(upstream_port, "provider-key", None, None),
         vec![credential("provider-key", "sk-old")],
-        vec![],
-    );
-    let store = Store::new();
-    let _ = store.apply(&cfg);
-    let (gw_handle, shutdown_tx) = spawn_gateway(store.clone());
-    wait_for_listening(bind_port).await;
+    )
+    .await;
 
-    let client: Client<_, Empty<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
-    let url = format!("http://127.0.0.1:{bind_port}/");
-    let resp = client.get(url.parse().unwrap()).await.expect("request");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::OK);
     resp.into_body().collect().await.expect("drain body");
 
-    store.upsert_secret(credential("provider-key", "sk-new"));
+    gw.store.upsert_secret(credential("provider-key", "sk-new"));
 
-    let resp = client.get(url.parse().unwrap()).await.expect("request");
+    let resp = gw.chat("provider").await;
     assert_eq!(resp.status(), StatusCode::OK);
 
     assert_eq!(
@@ -419,9 +235,5 @@ async fn a_rotated_credential_is_what_the_next_request_carries() {
         vec!["Bearer sk-old", "Bearer sk-new"]
     );
 
-    drop(shutdown_tx);
-    tokio::time::timeout(Duration::from_secs(2), gw_handle)
-        .await
-        .expect("gateway did not shut down")
-        .unwrap();
+    gw.shutdown().await;
 }
