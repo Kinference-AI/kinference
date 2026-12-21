@@ -162,13 +162,11 @@ pub(crate) enum PolicySelection {
 
 /// A chosen off-cluster destination, flattened for the pick response.
 ///
-/// A backend named by reference, the path to dispatch on, and the vendor's
-/// spelling of the model. No URL or credential.
+/// The provider's key, the path to dispatch on, and the vendor's spelling
+/// of the model. No URL or credential.
 #[derive(Debug, Clone)]
 pub struct ProviderPick {
     pub provider: kinference_policy::engine::ObjectKey,
-    /// The key of the backend that the caller dials.
-    pub backend_key: String,
     pub path: Option<String>,
     /// The vendor's name for the model, written into the body.
     pub upstream_model: String,
@@ -193,18 +191,14 @@ fn selection(
             group: scored.swap_remove(score_idx),
             endpoint,
         },
-        kinference_policy::engine::CandidateTarget::Provider {
-            provider,
-            backend_key,
-            path,
-            ..
-        } => PolicySelection::Provider(ProviderPick {
-            provider,
-            backend_key,
-            path,
-            upstream_model: candidate.upstream_model,
-            canonical_model: candidate.canonical_model,
-        }),
+        kinference_policy::engine::CandidateTarget::Provider { provider, path, .. } => {
+            PolicySelection::Provider(ProviderPick {
+                provider,
+                path,
+                upstream_model: candidate.upstream_model,
+                canonical_model: candidate.canonical_model,
+            })
+        }
     }
 }
 
@@ -226,12 +220,12 @@ fn log_winner(
             "",
         ),
         kinference_policy::engine::CandidateTarget::Provider {
-            backend_key,
+            provider,
             observed_ttft_ms,
             path,
             ..
         } => (
-            backend_key.clone(),
+            provider.label(),
             observed_ttft_ms
                 .map(|ms| format!("~{ms:.1}"))
                 .unwrap_or_else(|| "unobserved".to_string()),
@@ -280,7 +274,6 @@ fn provider_candidates_for(
                 labels: labels.clone(),
                 target: kinference_policy::engine::CandidateTarget::Provider {
                     provider: provider.clone(),
-                    backend_key: prov.backend_key.clone(),
                     path: prov.path.clone(),
                     // `None` until the first report; still eligible under
                     // EstimatedTTFT.

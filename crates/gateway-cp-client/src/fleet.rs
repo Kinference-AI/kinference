@@ -17,6 +17,7 @@ use kinference_policy::compile::CompiledPolicy;
 use kinference_policy::crd::{ApiFormat, InferencePolicySpec, ModelAlias, ProviderModel};
 use kinference_policy::resolve::ResolvedProvider;
 
+use crate::convert;
 use crate::error::Error;
 
 // ==================== Upserts ====================
@@ -68,15 +69,20 @@ pub fn inference_pool(msg: pb::InferencePoolUpsert) -> Result<InferencePool, Err
 fn destination(msg: pb::Destination) -> Result<Destination, Error> {
     match msg.kind.ok_or(Error::MissingField("Destination.kind"))? {
         pb::destination::Kind::WorkerSet(key) => Ok(Destination::WorkerSet(worker_set_key(key))),
-        pb::destination::Kind::Provider(p) => Ok(Destination::Provider(provider(p)?)),
+        pb::destination::Kind::Provider(mut p) => {
+            let dial = p
+                .dial
+                .take()
+                .ok_or(Error::MissingField("ProviderDestination.dial"))?;
+            Ok(Destination::Provider {
+                dial: convert::provider_dial(dial)?,
+                provider: provider(p)?,
+            })
+        }
     }
 }
 
 fn provider(msg: pb::ProviderDestination) -> Result<ResolvedProvider, Error> {
-    let backend_key = msg
-        .backend
-        .ok_or(Error::MissingField("ProviderDestination.backend"))?
-        .name;
     let api = match pb::ApiFormat::try_from(msg.api) {
         Ok(pb::ApiFormat::Openai) => ApiFormat::OpenAI,
         Ok(pb::ApiFormat::Anthropic) => ApiFormat::Anthropic,
@@ -91,7 +97,6 @@ fn provider(msg: pb::ProviderDestination) -> Result<ResolvedProvider, Error> {
         }
     };
     Ok(ResolvedProvider {
-        backend_key,
         backend: None,
         name: msg.name,
         namespace: msg.namespace,

@@ -1234,7 +1234,6 @@ dependencies = [
  "async-trait",
  "bytes",
  "gateway-config",
- "gateway-state",
  "http",
  "http-body-util",
  "thiserror",

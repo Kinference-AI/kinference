@@ -175,10 +175,10 @@ snapshots, the server of `ConfigStream.Watch`, and the `gateway` and
 section, the policy snapshot, the fleet's worker sets with their workers
 and the watched Secrets into one snapshot. The snapshot holds one
 cleartext bind on `data_plane.inbound_port`, one listener without a
-hostname, and a route for the pool that the release accepted. Each
-provider of the accepted pool gives one dialable backend. The snapshot
+hostname, and a route for the pool that the release accepted. The snapshot
 also holds the fleet state of the accepted pool: the inference pool, its
-worker sets and the workers of those worker sets.
+worker sets and the workers of those worker sets. Each provider
+destination of the inference pool holds the provider's dial settings.
 The server sends the one snapshot to every gatewayd, and the `client_id`
 of a gatewayd only names it in the log. The publisher runs `translate`
 again on each change of the policy snapshot, of the set of worker sets, of
@@ -226,7 +226,9 @@ hold the routing state and its types, `gateway-extension` and
 inference pools, worker sets and workers. The
 store keeps that state in the types of `kinference-fleet-state` and
 `kinference-policy`, and `gateway-cp-client` converts the stream's
-messages into those types. `gateway-cp-client` also applies the stream's
+messages into those types. The store also resolves the dial settings of
+each pool's providers against its Secrets. A provider gets a new revision
+only when its resolved dial settings change. `gateway-cp-client` also applies the stream's
 block batches to the indexes of the store's pools, and writes the stream's
 worker load into the fleet's store of load samples. `gateway-cp-client`
 stamps each sample with its arrival time minus the age that the stream
@@ -240,7 +242,10 @@ the pending observations, the health of each provider and the tokenizers.
 For a route that references an inference pool, `gateway-runtime` asks
 that router for the destination of each request, and reports the first
 token, the usage or the abort to it. Kinference sets the reference on
-every route that it sends.
+every route that it sends. `gateway-runtime` dials a picked worker at the
+worker's `score_addr`. It dials a picked provider from the dial settings
+that the store holds for the provider, and keeps the provider's TLS
+client until the provider's revision changes.
 `gatewayd` creates the one `prometheus` registry of the Kinference crates
 in its process, and serves the fleet's gauges and the router's families
 on its `/metrics`.

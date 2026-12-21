@@ -40,7 +40,6 @@ fn prov(name: &str, model: &str, observed: Option<f32>) -> Candidate {
         labels: Default::default(),
         target: CandidateTarget::Provider {
             provider: ObjectKey::new("infra", name),
-            backend_key: format!("infra/{name}-backend"),
             path: None,
             observed_ttft_ms: observed,
         },

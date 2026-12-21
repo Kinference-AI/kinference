@@ -12,7 +12,6 @@ use crate::accept;
 use crate::drain;
 use crate::error::RuntimeError;
 use crate::extension::Registry;
-use crate::lb::{EndpointStateConfig, LoadBalancer, P2cEwma};
 use crate::metrics::Metrics;
 use crate::pick::{self, PickRuntime, Picks};
 use crate::proxy::extensions::ExtensionCache;
@@ -24,9 +23,6 @@ pub struct Gateway {
     /// Configuration store. Source of truth for binds, listeners,
     /// routes, and backends.
     pub(crate) store: Store,
-    /// Load-balancer envelope: the picker plus its per-endpoint state.
-    /// `Arc`-cloned into every per-connection task.
-    pub(crate) lb: Arc<LoadBalancer>,
     /// Process-wide HTTP client used to dial upstreams from HTTP binds.
     /// Hyper's connection pool lives inside the client; it is `Clone`
     /// and every per-connection future shares the same pool.
@@ -57,7 +53,6 @@ pub struct Gateway {
 pub(crate) struct ProxyCtx {
     pub(crate) store: Store,
     pub(crate) bind_key: BindKey,
-    pub(crate) lb: Arc<LoadBalancer>,
     pub(crate) http_client: HttpClient,
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) classes: Arc<Registry>,
@@ -66,18 +61,9 @@ pub(crate) struct ProxyCtx {
 }
 
 impl Gateway {
-    /// Default gateway: P2C-EWMA picker with default scoring + state policy.
     pub fn new(store: Store) -> Self {
-        let lb =
-            LoadBalancer::with_picker(Arc::new(P2cEwma::default()), EndpointStateConfig::default());
-        Self::with_lb(store, lb)
-    }
-
-    /// Custom load balancer (caller-constructed picker + state policy).
-    pub fn with_lb(store: Store, lb: LoadBalancer) -> Self {
         Self {
             store,
-            lb: Arc::new(lb),
             http_client: HttpClient::default(),
             metrics: Metrics::new(),
             classes: Arc::new(Registry::new()),
@@ -97,7 +83,7 @@ impl Gateway {
     }
 
     /// Extensions routes may reference by name. Consuming builder
-    /// rather than another constructor: lb, metrics and registry are
+    /// rather than another constructor: metrics and registry are
     /// independent, and a constructor per combination does not scale.
     /// The registry is taken as-is — callers register the built-ins
     /// (`gateway-extension-impls`) alongside their own classes.
@@ -213,7 +199,6 @@ impl Gateway {
         let ctx = ProxyCtx {
             store: self.store.clone(),
             bind_key: key.clone(),
-            lb: Arc::clone(&self.lb),
             http_client: self.http_client.clone(),
             metrics: Arc::clone(&self.metrics),
             classes: Arc::clone(&self.classes),

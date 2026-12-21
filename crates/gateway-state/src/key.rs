@@ -105,6 +105,28 @@ impl fmt::Display for BackendKey {
     }
 }
 
+/// The namespace and the name of an `InferenceProvider`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ProviderKey {
+    pub namespace: String,
+    pub name: String,
+}
+
+impl ProviderKey {
+    pub fn new(namespace: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            namespace: namespace.into(),
+            name: name.into(),
+        }
+    }
+}
+
+impl fmt::Display for ProviderKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.namespace, self.name)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SecretKey {
     /// Kubernetes namespace of the Secret. Empty for secrets from a

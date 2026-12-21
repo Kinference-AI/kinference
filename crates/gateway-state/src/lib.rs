@@ -14,14 +14,14 @@ pub mod store;
 pub use active::{
     ActiveApiKey, ActiveBackend, ActiveBackendAuth, ActiveBackendKind, ActiveBackendRef,
     ActiveBackendTls, ActiveBind, ActiveDialable, ActiveEndpointSet, ActiveExtensionRef,
-    ActiveHttpRoute, ActiveInferencePoolRef, ActiveListener, ActiveOAuth2, ActiveTls,
-    ActiveTrustRoots, ClientSecret,
+    ActiveHttpRoute, ActiveInferencePoolRef, ActiveListener, ActiveOAuth2, ActiveProvider,
+    ActiveTls, ActiveTrustRoots, ClientSecret,
 };
 pub use error::{ApplyReport, StoreError};
 pub use event::BindEvent;
-pub use fleet::{Destination, FleetView, InferencePool, Worker, WorkerSet};
+pub use fleet::{Destination, FleetView, InferencePool, ProviderDial, Worker, WorkerSet};
 pub use key::{
-    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RegisteredKeys, RouteKey,
-    SecretKey,
+    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, ProviderKey, RegisteredKeys,
+    RouteKey, SecretKey,
 };
 pub use store::{Store, StoreRead};

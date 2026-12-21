@@ -187,7 +187,7 @@ impl Extension for PoolSelector {
         &mut self,
         head: &mut http::request::Parts,
         held: Held<'_>,
-        cx: &mut Cx,
+        _cx: &mut Cx,
     ) -> Result<Selected, Error> {
         let Held::Buffered(body) = held else {
             return Err("the pick needs the buffered request body".into());
@@ -226,7 +226,7 @@ impl Extension for PoolSelector {
             } => {
                 self.response_id = response_id;
                 let body = body.map_or(BodySource::Original, |b| BodySource::Replace(b.into()));
-                (worker_target(&endpoint, cx)?, body)
+                (worker_target(&endpoint)?, body)
             }
             PickResult::Provider {
                 pick,
@@ -346,38 +346,23 @@ impl Drop for PoolSelector {
     }
 }
 
-/// The worker at `endpoint`, as an address of the route's backend that
-/// lists it.
-fn worker_target(endpoint: &str, cx: &Cx) -> Result<Target, Error> {
+/// The worker at `endpoint`, which is the worker's `score_addr`.
+fn worker_target(endpoint: &str) -> Result<Target, Error> {
     let addr: SocketAddr = endpoint
         .parse()
         .map_err(|_| format!("worker endpoint `{endpoint}` is not ip:port"))?;
-    let backend = cx
-        .targets()
-        .backends()
-        .iter()
-        .find(|tb| {
-            tb.endpoints()
-                .iter()
-                .any(|e| e.address == addr.ip() && e.port == addr.port())
-        })
-        .ok_or_else(|| format!("the pick chose {addr}, which no backend of the route lists"))?;
-    Ok(Target::Endpoint {
-        backend: backend.name().to_owned(),
-        addr,
-    })
+    Ok(Target::Worker { addr })
 }
 
-/// The provider's backend, under the key that the control plane registers
-/// it with. The host checks that the route lists the key.
 fn provider_target(pick: &ProviderPick) -> Target {
-    Target::Backend {
-        name: pick.backend_key.clone(),
+    Target::Provider {
+        namespace: pick.provider.namespace.clone(),
+        name: pick.provider.name.clone(),
     }
 }
 
 /// Replace the path and the query of the request with `path`. An empty
-/// `path` keeps the client's request line. The backend's own path prefix
+/// `path` keeps the client's request line. The provider's own path prefix
 /// still goes ahead of `path` at dispatch.
 fn dispatch_on(head: &mut http::request::Parts, path: &str) -> Result<(), Error> {
     if path.is_empty() {

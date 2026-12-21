@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use super::ServerState;
 use crate::config::{DataPlaneConfig, GatewayConfig};
 use crate::snapshot::Snapshot;
-use crate::translate::dialable::credential;
+use crate::translate::dial::credential;
 use crate::translate::{Fleet, Worker, WorkerSet, translate};
 
 /// What the publisher reads, built by the server.
@@ -75,7 +75,7 @@ async fn run(
             // gatewayd fails the dispatch to a provider without a credential,
             // and tells Kinference nothing. The line is logged once for each
             // change of its set.
-            if latch(&mut credentials, missing_backend_secrets(&world)) {
+            if latch(&mut credentials, missing_provider_secrets(&world)) {
                 tracing::warn!(
                     secrets = ?credentials,
                     outside_secret_namespaces = ?outside(&gateway, &credentials),
@@ -124,20 +124,25 @@ fn latch(latched: &mut BTreeSet<String>, now: BTreeSet<String>) -> bool {
     log
 }
 
-/// Each secret that a dialable backend of `snapshot` names and `snapshot`
-/// does not hold: a credential as `{namespace}/{name}#{key}`, a CA as
+/// Each secret that a provider destination of `snapshot` names and
+/// `snapshot` does not hold: a credential as `{namespace}/{name}#{key}`, a CA as
 /// `{namespace}/{name}`.
-fn missing_backend_secrets(snapshot: &Snapshot) -> BTreeSet<String> {
+fn missing_provider_secrets(snapshot: &Snapshot) -> BTreeSet<String> {
     let mut missing = BTreeSet::new();
     let sent = |secret: &pb::SecretKey| {
         snapshot
             .secrets
             .get(&SecretKey::new(&secret.namespace, &secret.name))
     };
-    for backend in snapshot.backends.values() {
-        let Some(pb::backend_upsert::Kind::Dialable(d)) = &backend.kind else {
-            continue;
-        };
+    let dials = snapshot
+        .inference_pools
+        .values()
+        .flat_map(|pool| &pool.destinations)
+        .filter_map(|d| match &d.kind {
+            Some(pb::destination::Kind::Provider(p)) => p.dial.as_ref(),
+            _ => None,
+        });
+    for d in dials {
         if let Some((secret, data_key)) = credential(d)
             && !sent(secret).is_some_and(|s| {
                 s.r#type == pb::SecretType::Opaque as i32 && s.data.contains_key(data_key)

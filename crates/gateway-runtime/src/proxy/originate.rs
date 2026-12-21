@@ -26,7 +26,7 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 
 use gateway_config::backend::AlpnProtocol;
-use gateway_state::{ActiveBackendTls, ActiveTrustRoots, BackendKey};
+use gateway_state::{ActiveBackendTls, ActiveTrustRoots, BackendKey, ProviderKey};
 use http::Uri;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::{Connected, Connection, HttpConnector};
@@ -41,6 +41,23 @@ use tokio::net::TcpStream;
 use tower_service::Service;
 
 use crate::proxy::body::UpstreamBody;
+
+/// What a client and a token belong to. Only a route without a pool
+/// reference dials a backend.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) enum Origin {
+    Backend(BackendKey),
+    Provider(ProviderKey),
+}
+
+impl std::fmt::Display for Origin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Backend(key) => key.fmt(f),
+            Self::Provider(key) => key.fmt(f),
+        }
+    }
+}
 
 /// The upstream client for one dialable backend.
 pub(super) type TlsClient = Client<OriginateTls, UpstreamBody>;
@@ -58,7 +75,7 @@ pub(super) type TlsClient = Client<OriginateTls, UpstreamBody>;
 /// the pool closes on its own.
 #[derive(Default)]
 pub(super) struct TlsClients {
-    clients: RwLock<HashMap<BackendKey, Cached>>,
+    clients: RwLock<HashMap<Origin, Cached>>,
 }
 
 impl TlsClients {
@@ -70,7 +87,7 @@ impl TlsClients {
     /// once when it was cached.
     pub(super) fn client_for(
         &self,
-        backend: &BackendKey,
+        backend: &Origin,
         revision: u64,
         tls: &ActiveBackendTls,
     ) -> ClientResult {
@@ -446,7 +463,7 @@ mod tests {
     #[test]
     fn an_unusable_tls_block_caches_its_failure_per_revision() {
         let clients = TlsClients::default();
-        let backend = BackendKey::new("provider");
+        let backend = Origin::Backend(BackendKey::new("provider"));
 
         assert!(clients.client_for(&backend, 1, &settings(false)).is_err());
         // Same revision, settings that would compile: still the

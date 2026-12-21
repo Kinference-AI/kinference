@@ -2,7 +2,7 @@ use super::*;
 
 use std::collections::HashMap;
 
-use gateway_state::{BackendKey, BindKey, ListenerKey, RouteKey, SecretKey};
+use gateway_state::{BindKey, ListenerKey, RouteKey, SecretKey};
 
 /// A stream whose first update held no worker.
 fn idle_stream() -> BlockStream {
@@ -32,16 +32,6 @@ fn slice_with_bind(name: &str, port: u32) -> Snapshot {
 /// One resource of every kind except an extension.
 fn slice_with_every_entity() -> Snapshot {
     let mut snap = slice_with_bind("b", 443);
-    snap.backends.insert(
-        BackendKey::new("be"),
-        pb::BackendUpsert {
-            name: "be".into(),
-            kind: Some(pb::backend_upsert::Kind::EndpointSet(pb::EndpointSet {
-                endpoints: vec![],
-                protocol: pb::BackendProtocol::Http1 as i32,
-            })),
-        },
-    );
     snap.secrets.insert(
         SecretKey::new("demo", "tls"),
         pb::SecretUpsert {
@@ -75,7 +65,6 @@ fn slice_with_every_entity() -> Snapshot {
                 name: "r".into(),
             }),
             matches: vec![],
-            backend_refs: vec![],
             filters: vec![],
             inference_pool: None,
         },
@@ -108,12 +97,8 @@ fn bootstrap_carries_every_entity_in_the_slice() {
             .filter_map(|u| u.body.as_ref())
             .any(pred)
     };
-    assert_eq!(update.upserts.len(), 5, "one upsert per entity kind");
+    assert_eq!(update.upserts.len(), 4, "one upsert per entity kind");
     assert!(has(|b| matches!(b, pb::upsert::Body::Bind(_))), "bind");
-    assert!(
-        has(|b| matches!(b, pb::upsert::Body::Backend(_))),
-        "backend"
-    );
     assert!(has(|b| matches!(b, pb::upsert::Body::Secret(_))), "secret");
     assert!(
         has(|b| matches!(b, pb::upsert::Body::Listener(_))),

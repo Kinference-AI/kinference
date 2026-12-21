@@ -199,10 +199,8 @@ pub struct ResolvedProvider {
     pub uid: Option<String>,
     /// Object labels, for `backends.selector.matchLabels`.
     pub labels: BTreeMap<String, String>,
-    /// The key of the backend that the caller dials:
-    /// `provider/{namespace}/{name}` of the provider.
-    pub backend_key: String,
-    /// `None` only in gatewayd, which receives the backend as a `Dialable`.
+    /// `None` only in gatewayd, which receives the dial settings beside the
+    /// provider.
     /// Boxed to keep a destination small.
     pub backend: Option<Box<ProviderBackend>>,
     /// `spec.api`: `OpenAI` or `Anthropic`.
@@ -949,7 +947,6 @@ fn resolve_provider(prov: &Arc<InferenceProvider>) -> Result<ResolvedProvider, U
     }
 
     Ok(ResolvedProvider {
-        backend_key: provider_backend_key(&namespace, &name),
         backend: Some(Box::new(backend)),
         name,
         namespace,
@@ -971,12 +968,6 @@ fn resolve_provider(prov: &Arc<InferenceProvider>) -> Result<ResolvedProvider, U
 
 pub const POLICY_GROUP: &str = "kinference.buoyant.io";
 pub const POLICY_KIND: &str = "InferencePolicy";
-
-/// The key of a provider's backend on the config stream. The prefix keeps
-/// the key apart from a worker set's `workerset/{namespace}/{name}`.
-pub fn provider_backend_key(namespace: &str, name: &str) -> String {
-    format!("provider/{namespace}/{name}")
-}
 
 #[cfg(test)]
 mod tests;

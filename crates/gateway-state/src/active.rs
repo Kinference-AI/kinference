@@ -14,7 +14,8 @@ use http::{HeaderName, HeaderValue};
 
 use crate::fleet::InferencePool;
 use crate::key::{
-    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RouteKey, SecretKey,
+    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, ProviderKey, RouteKey,
+    SecretKey,
 };
 
 #[derive(Debug, Clone)]
@@ -175,6 +176,22 @@ pub struct ActiveDialable {
     pub tls: Option<Arc<ActiveBackendTls>>,
     /// `Some` authenticates every request the gateway sends here,
     /// with its credential resolved against the registered secrets.
+    pub auth: Option<Arc<ActiveBackendAuth>>,
+}
+
+/// A provider of an inference pool, with the Secrets of its dial settings
+/// resolved.
+#[derive(Debug, Clone)]
+pub struct ActiveProvider {
+    pub key: ProviderKey,
+    /// Changes when the resolved dial settings change, and only then.
+    pub revision: u64,
+    pub host: String,
+    pub port: u16,
+    pub path_prefix: Option<String>,
+    /// `None` dials in the clear.
+    pub tls: Option<Arc<ActiveBackendTls>>,
+    /// `None` sends no credential.
     pub auth: Option<Arc<ActiveBackendAuth>>,
 }
 

@@ -3,12 +3,12 @@ use kinference_policy::crd::InferenceProviderSpec;
 
 use super::*;
 
-fn ok(json: serde_json::Value) -> pb::Dialable {
+fn ok(json: serde_json::Value) -> pb::ProviderDial {
     let spec: InferenceProviderSpec = serde_json::from_value(json).expect("a provider spec");
-    dialable("prod", &validate(&spec).expect("a valid backend"))
+    provider_dial("prod", &validate(&spec).expect("a valid backend"))
 }
 
-fn api_key(d: &pb::Dialable) -> &pb::ApiKeyAuth {
+fn api_key(d: &pb::ProviderDial) -> &pb::ApiKeyAuth {
     match d.auth.as_ref().and_then(|a| a.kind.as_ref()) {
         Some(pb::backend_auth::Kind::ApiKey(a)) => a,
         other => panic!("expected an API key: {other:?}"),

@@ -760,7 +760,6 @@ fn a_provider_destination_resolves_to_a_backend() {
     assert!(p.unresolved.is_empty(), "{:?}", p.unresolved);
     let got = p.destinations[0].as_provider().expect("provider");
     assert_eq!(got.name, "together");
-    assert_eq!(got.backend_key, "provider/infra/together");
     let backend = got.backend.as_ref().expect("a backend");
     assert_eq!(
         (backend.host.as_str(), backend.port),
@@ -1331,7 +1330,6 @@ fn openai_and_anthropic_resolve() {
         Arc::get_mut(&mut prov).unwrap().spec.api = Some(api);
         let r = resolve_provider(&prov).expect("resolves");
         assert_eq!(r.name, "p");
-        assert_eq!(r.backend_key, "provider/infra/p");
         assert_eq!(r.api, api);
     }
 }

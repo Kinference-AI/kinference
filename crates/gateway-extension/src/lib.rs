@@ -18,7 +18,7 @@ mod registry;
 // Re-exported so extensions implemented outside this crate use the
 // same macro version the trait was defined with.
 pub use async_trait::async_trait;
-pub use cx::{Cx, TargetBackend, Targets};
+pub use cx::Cx;
 pub use registry::{
     ConfigureError, ConfiguredExtension, ExtensionClass, PreConfigured, Registry, RegistryError,
 };
@@ -117,9 +117,9 @@ pub trait Extension: Send {
     /// alone to justify.
     ///
     /// # Errors
-    /// An error fails the request. There is no fallback to the
-    /// default load balancer: a selector that cannot decide is a
-    /// failed request, not a differently routed one. Selection is
+    /// An error fails the request. There is no fallback: a selector
+    /// that cannot decide is a failed request, not a differently
+    /// routed one. Selection is
     /// always fail-closed — `failureMode: Open` has no continue path
     /// here and does not apply.
     async fn select(
@@ -255,13 +255,15 @@ pub struct Selection {
     pub body: BodySource,
 }
 
-/// The selected destination. Must name one of the rule's backendRefs.
+/// The selected destination.
 #[derive(Debug)]
 pub enum Target {
-    /// An endpoint of a Service-backed backend.
-    Endpoint { backend: String, addr: SocketAddr },
-    /// A dialable backend; the host attaches auth and dials it.
-    Backend { name: String },
+    /// A worker. The host dials the address over HTTP/1.
+    Worker { addr: SocketAddr },
+    /// A provider of an inference pool. The host dials it from the
+    /// provider's dial settings, and fails the request when it holds no
+    /// such provider.
+    Provider { namespace: String, name: String },
 }
 
 /// The request body the host forwards upstream.

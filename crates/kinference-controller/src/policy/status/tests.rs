@@ -278,7 +278,6 @@ fn provider(backend: serde_json::Value) -> ResolvedProvider {
         namespace: "prod".into(),
         uid: None,
         labels: BTreeMap::new(),
-        backend_key: "provider/prod/openai".into(),
         backend: Some(Box::new(backend)),
         api: Default::default(),
         path: None,

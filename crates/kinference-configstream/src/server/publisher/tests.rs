@@ -52,16 +52,21 @@ fn openai(host: &str) -> serde_json::Value {
     })
 }
 
-fn dialable_hosts(update: &pb::ConfigUpdate) -> Vec<(String, String)> {
+/// The name and the host of each provider destination in `update`.
+fn provider_hosts(update: &pb::ConfigUpdate) -> Vec<(String, String)> {
     update
         .upserts
         .iter()
         .filter_map(|u| match u.body.as_ref()? {
-            pb::upsert::Body::Backend(b) => match b.kind.as_ref()? {
-                pb::backend_upsert::Kind::Dialable(d) => Some((b.name.clone(), d.host.clone())),
-                pb::backend_upsert::Kind::EndpointSet(_) => None,
-            },
+            pb::upsert::Body::InferencePool(pool) => Some(&pool.destinations),
             _ => None,
+        })
+        .flatten()
+        .filter_map(|d| match d.kind.as_ref()? {
+            pb::destination::Kind::Provider(p) => {
+                Some((p.name.clone(), p.dial.as_ref()?.host.clone()))
+            }
+            pb::destination::Kind::WorkerSet(_) => None,
         })
         .collect()
 }
@@ -186,23 +191,6 @@ fn worker_ids(update: &pb::ConfigUpdate) -> Vec<u64> {
         .collect()
 }
 
-fn backend_endpoints(update: &pb::ConfigUpdate) -> Vec<(String, Vec<String>)> {
-    update
-        .upserts
-        .iter()
-        .filter_map(|u| match u.body.as_ref()? {
-            pb::upsert::Body::Backend(b) => {
-                let Some(pb::backend_upsert::Kind::EndpointSet(set)) = &b.kind else {
-                    panic!("expected an endpoint set: {b:?}");
-                };
-                let names = set.endpoints.iter().map(|e| e.name.clone()).collect();
-                Some((b.name.clone(), names))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
 /// The publisher holds the first sync until discovery has listed, and then
 /// sends a new worker to an open stream as one update.
 #[tokio::test]
@@ -236,10 +224,7 @@ async fn publishes_after_the_first_list_and_on_each_worker_change() {
         .expect("the first publish");
     let mut updates = state.subscribe();
     let first = state.bootstrap();
-    assert_eq!(
-        backend_endpoints(&first),
-        [("workerset/prod/a".to_string(), vec!["pod-a".to_string()])],
-    );
+    assert_eq!(worker_ids(&first), [1]);
 
     register(&a, 2, "pod-b", "10.0.0.2:8000");
     membership.bump();
@@ -248,16 +233,8 @@ async fn publishes_after_the_first_list_and_on_each_worker_change() {
         .expect("an update for the new worker")
         .expect("the channel is open");
     assert!(!update.sync_complete);
-    // The backend with its new endpoint, and the worker.
-    assert_eq!(update.upserts.len(), 2, "{:?}", update.upserts);
+    assert_eq!(update.upserts.len(), 1, "{:?}", update.upserts);
     assert_eq!(worker_ids(&update), [2]);
-    assert_eq!(
-        backend_endpoints(&update),
-        [(
-            "workerset/prod/a".to_string(),
-            vec!["pod-a".to_string(), "pod-b".to_string()],
-        )],
-    );
 
     // A publish of an equal policy snapshot sends nothing.
     policy.publish(Arc::new(chat_over(&a)));
@@ -329,10 +306,10 @@ async fn publishes_after_the_secrets_list_and_on_each_secret_change() {
         .expect("no panic");
 }
 
-/// The publisher sends a provider whose `baseURL` changed to an open stream
-/// as one update.
+/// The publisher sends the inference pool of a provider whose `baseURL`
+/// changed to an open stream as one update.
 #[tokio::test]
-async fn publishes_a_changed_provider_backend() {
+async fn publishes_a_changed_provider_url() {
     let handles = PublisherHandles {
         policy: PolicyStore::new(),
         pools: PoolRegistry::from_pools(vec![]),
@@ -350,9 +327,9 @@ async fn publishes_a_changed_provider_backend() {
         .await
         .expect("the first publish");
     let mut updates = state.subscribe();
-    let key = "provider/prod/gpt".to_string();
+    let key = "gpt".to_string();
     assert_eq!(
-        dialable_hosts(&state.bootstrap()),
+        provider_hosts(&state.bootstrap()),
         [(key.clone(), "old.example.com".to_string())],
     );
 
@@ -362,8 +339,9 @@ async fn publishes_a_changed_provider_backend() {
         .expect("an update for the changed provider")
         .expect("the channel is open");
     assert!(!update.sync_complete);
+    assert_eq!(update.upserts.len(), 1, "{:?}", update.upserts);
     assert_eq!(
-        dialable_hosts(&update),
+        provider_hosts(&update),
         [(key, "new.example.com".to_string())],
     );
 
@@ -385,7 +363,7 @@ fn provider_world(backend: serde_json::Value, secrets: &SecretIndex) -> Snapshot
 }
 
 #[test]
-fn missing_backend_secrets_names_each_secret_that_the_stream_does_not_hold() {
+fn missing_provider_secrets_names_each_secret_that_the_stream_does_not_hold() {
     let backend = || {
         serde_json::json!({
             "baseURL": "https://openai.example.com",
@@ -395,7 +373,8 @@ fn missing_backend_secrets_names_each_secret_that_the_stream_does_not_hold() {
             }},
         })
     };
-    let missing = missing_backend_secrets(&provider_world(backend(), &SecretIndex::listed_empty()));
+    let missing =
+        missing_provider_secrets(&provider_world(backend(), &SecretIndex::listed_empty()));
     assert_eq!(
         missing,
         BTreeSet::from([
@@ -414,7 +393,7 @@ fn missing_backend_secrets_names_each_secret_that_the_stream_does_not_hold() {
         secret("prod", "roots", &[("tls.crt", b"chain")]),
     ]);
     assert_eq!(
-        missing_backend_secrets(&provider_world(backend(), &secrets)),
+        missing_provider_secrets(&provider_world(backend(), &secrets)),
         BTreeSet::from(["prod/openai-key#token".to_string()]),
     );
 
@@ -422,7 +401,7 @@ fn missing_backend_secrets_names_each_secret_that_the_stream_does_not_hold() {
         secret("prod", "openai-key", &[("token", b"sk-1")]),
         secret("prod", "roots", &[("tls.crt", b"chain")]),
     ]);
-    assert!(missing_backend_secrets(&provider_world(backend(), &secrets)).is_empty());
+    assert!(missing_provider_secrets(&provider_world(backend(), &secrets)).is_empty());
 }
 
 #[test]

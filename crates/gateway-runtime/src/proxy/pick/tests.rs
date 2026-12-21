@@ -74,23 +74,28 @@ fn a_providers_path_replaces_the_request_line() {
     assert!(dispatch_on(&mut parts, "serving/chat").is_err());
 }
 
-/// A provider's target is the backend key of the pick, unchanged.
+/// A provider's target names the provider of the pick.
 #[test]
-fn a_provider_target_names_the_backend_key() {
-    let pick = |key: &str| ProviderPick {
+fn a_provider_target_names_the_provider() {
+    let pick = ProviderPick {
         provider: kinference_policy::engine::ObjectKey::new("infra", "vendor"),
-        backend_key: key.to_string(),
         path: None,
         upstream_model: "vendor/big".into(),
         canonical_model: "big".into(),
     };
-    let name = |target| match target {
-        Target::Backend { name } => name,
-        Target::Endpoint { .. } => unreachable!("a provider is a dialable backend"),
+    let Target::Provider { namespace, name } = provider_target(&pick) else {
+        panic!("a provider pick targets a provider");
     };
-    assert_eq!(
-        name(provider_target(&pick("infra/vendor-be"))),
-        "infra/vendor-be"
-    );
-    assert_eq!(name(provider_target(&pick("vendor-be"))), "vendor-be");
+    assert_eq!((namespace.as_str(), name.as_str()), ("infra", "vendor"));
+}
+
+/// A worker's target is the address of the pick, and anything else fails.
+#[test]
+fn a_worker_target_is_the_picked_address() {
+    let Target::Worker { addr } = worker_target("10.0.0.7:8000").unwrap() else {
+        panic!("a worker pick targets a worker");
+    };
+    assert_eq!(addr, "10.0.0.7:8000".parse().unwrap());
+
+    assert!(worker_target("worker.example:8000").is_err());
 }
