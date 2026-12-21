@@ -28,7 +28,9 @@ use gateway_config::secret::{
     OpaqueSecret, Secret, SecretError, SecretRef, SecretValue, TLS_CERT_KEY, TLS_KEY_KEY, TlsSecret,
 };
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{BackendKey, BindKey, ExtensionKey, ListenerKey, RouteKey, SecretKey};
+use gateway_state::{
+    BackendKey, BindKey, ExtensionKey, ListenerKey, ProviderDial, RouteKey, SecretKey,
+};
 use http::HeaderName;
 
 use crate::error::Error;
@@ -166,6 +168,32 @@ fn dialable(name: String, msg: pb::Dialable) -> Result<DialableBackend, Error> {
         path_prefix: non_empty(msg.path_prefix),
         tls: msg.tls.map(backend_tls).transpose()?,
         auth: msg.auth.map(backend_auth).transpose()?.map(Box::new),
+    })
+}
+
+/// # Errors
+/// Returns [`Error::InvalidValue`] for an empty host and for a port that
+/// is 0 or over 65535, and the errors of the TLS and auth blocks.
+pub fn provider_dial(msg: pb::ProviderDial) -> Result<ProviderDial, Error> {
+    if msg.host.is_empty() {
+        return Err(Error::InvalidValue {
+            field: "ProviderDial.host",
+            value: msg.host,
+        });
+    }
+    let port = u16::try_from(msg.port)
+        .ok()
+        .filter(|port| *port != 0)
+        .ok_or_else(|| Error::InvalidValue {
+            field: "ProviderDial.port",
+            value: msg.port.to_string(),
+        })?;
+    Ok(ProviderDial {
+        host: msg.host,
+        port,
+        path_prefix: non_empty(msg.path_prefix),
+        tls: msg.tls.map(backend_tls).transpose()?,
+        auth: msg.auth.map(backend_auth).transpose()?,
     })
 }
 

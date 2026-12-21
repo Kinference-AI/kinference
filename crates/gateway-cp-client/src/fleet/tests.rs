@@ -1,3 +1,5 @@
+use gateway_config::backend::{AlpnProtocol, BackendAuth, ClientAuthMethod, TrustRoots};
+use gateway_config::secret::SecretRef;
 use gateway_state::Store;
 
 use super::*;
@@ -68,6 +70,47 @@ fn worker_upsert(id: u64, set: &str) -> pb::WorkerUpsert {
     }
 }
 
+fn dial() -> pb::ProviderDial {
+    pb::ProviderDial {
+        host: "api.anthropic.com".into(),
+        port: 443,
+        path_prefix: "/edge".into(),
+        tls: Some(pb::BackendTls {
+            ca: Some(pb::SecretKey {
+                namespace: "infra".into(),
+                name: "vendor-ca".into(),
+            }),
+            sni: String::new(),
+            alpn: vec![pb::AlpnProtocol::H2 as i32],
+            insecure_skip_verify: false,
+        }),
+        auth: Some(pb::BackendAuth {
+            kind: Some(pb::backend_auth::Kind::ApiKey(pb::ApiKeyAuth {
+                secret: Some(pb::SecretKey {
+                    namespace: "infra".into(),
+                    name: "vendor-key".into(),
+                }),
+                data_key: "token".into(),
+                header: "x-api-key".into(),
+                prefix: String::new(),
+            })),
+        }),
+    }
+}
+
+/// The provider destination of `pool_upsert`, with `dial` in place of its
+/// dial settings.
+fn pool_with_dial(dial: Option<pb::ProviderDial>) -> pb::InferencePoolUpsert {
+    let mut msg = pool_upsert(pb::inference_pool_upsert::Policy::ServeAsAsked(
+        "<implicit>".into(),
+    ));
+    let Some(pb::destination::Kind::Provider(provider)) = &mut msg.destinations[1].kind else {
+        panic!("the second destination is a provider");
+    };
+    provider.dial = dial;
+    msg
+}
+
 fn pool_upsert(policy: pb::inference_pool_upsert::Policy) -> pb::InferencePoolUpsert {
     pb::InferencePoolUpsert {
         key: Some(pb::InferencePoolKey {
@@ -87,6 +130,7 @@ fn pool_upsert(policy: pb::inference_pool_upsert::Policy) -> pb::InferencePoolUp
                     backend: Some(pb::BackendKey {
                         name: "edge/anthropic".into(),
                     }),
+                    dial: Some(dial()),
                     api: pb::ApiFormat::Anthropic as i32,
                     path: Some("/v1/messages".into()),
                     models: vec![pb::ProviderModel {
@@ -220,12 +264,107 @@ fn an_inference_pool_compiles_its_policy() {
     assert_eq!(pool.policy.name, "fast");
     assert_eq!(pool.policy.rules.len(), 1);
     assert!(pool.policy_source.is_some());
-    let Destination::Provider(provider) = &pool.destinations[1] else {
+    let Destination::Provider { provider, .. } = &pool.destinations[1] else {
         panic!("the second destination is a provider");
     };
     assert_eq!(provider.backend_key, "edge/anthropic");
     assert_eq!(provider.api, ApiFormat::Anthropic);
     assert_eq!(provider.models[0].context_window, Some(200_000));
+}
+
+/// A provider destination converts its dial settings.
+#[test]
+fn a_provider_destination_converts_its_dial_settings() {
+    let pool = inference_pool(pool_with_dial(Some(dial()))).unwrap();
+
+    let Destination::Provider { dial, .. } = &pool.destinations[1] else {
+        panic!("the second destination is a provider");
+    };
+    assert_eq!(dial.host, "api.anthropic.com");
+    assert_eq!(dial.port, 443);
+    assert_eq!(dial.path_prefix.as_deref(), Some("/edge"));
+    let tls = dial.tls.as_ref().unwrap();
+    assert_eq!(
+        tls.ca,
+        TrustRoots::Secret {
+            namespace: "infra".into(),
+            name: "vendor-ca".into(),
+        }
+    );
+    assert_eq!(tls.sni, None);
+    assert_eq!(tls.alpn, [AlpnProtocol::H2]);
+    let Some(BackendAuth::ApiKey(key)) = &dial.auth else {
+        panic!("the credential is an API key");
+    };
+    assert_eq!(
+        key.secret_ref,
+        SecretRef::new("infra", "vendor-key", "token")
+    );
+    assert_eq!(key.header, "x-api-key");
+}
+
+/// An OAuth2 credential converts with its token URL and its client secret.
+#[test]
+fn a_provider_destination_converts_an_oauth2_credential() {
+    let mut msg = dial();
+    msg.auth = Some(pb::BackendAuth {
+        kind: Some(pb::backend_auth::Kind::Oauth2(pb::OAuth2Auth {
+            token_url: "https://login.example.com/token".into(),
+            client_id: "gateway".into(),
+            secret: Some(pb::SecretKey {
+                namespace: "infra".into(),
+                name: "vendor-oauth".into(),
+            }),
+            data_key: "client-secret".into(),
+            scopes: vec!["inference".into()],
+            client_auth_method: pb::ClientAuthMethod::ClientSecretPost as i32,
+        })),
+    });
+    let pool = inference_pool(pool_with_dial(Some(msg))).unwrap();
+
+    let Destination::Provider { dial, .. } = &pool.destinations[1] else {
+        panic!("the second destination is a provider");
+    };
+    let Some(BackendAuth::OAuth2(oauth)) = &dial.auth else {
+        panic!("the credential is OAuth2");
+    };
+    assert_eq!(oauth.token_url, "https://login.example.com/token");
+    assert_eq!(
+        oauth.client_secret_ref,
+        SecretRef::new("infra", "vendor-oauth", "client-secret")
+    );
+    assert_eq!(oauth.client_auth_method, ClientAuthMethod::ClientSecretPost);
+}
+
+/// A provider destination needs dial settings with a host and a port.
+#[test]
+fn a_provider_destination_without_usable_dial_settings_is_rejected() {
+    assert!(matches!(
+        inference_pool(pool_with_dial(None)),
+        Err(Error::MissingField("ProviderDestination.dial"))
+    ));
+
+    let mut no_host = dial();
+    no_host.host.clear();
+    assert!(matches!(
+        inference_pool(pool_with_dial(Some(no_host))),
+        Err(Error::InvalidValue {
+            field: "ProviderDial.host",
+            ..
+        })
+    ));
+
+    for port in [0, 65_536] {
+        let mut msg = dial();
+        msg.port = port;
+        assert!(matches!(
+            inference_pool(pool_with_dial(Some(msg))),
+            Err(Error::InvalidValue {
+                field: "ProviderDial.port",
+                ..
+            })
+        ));
+    }
 }
 
 #[test]

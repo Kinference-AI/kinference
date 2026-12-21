@@ -6,10 +6,10 @@ use kinference_policy::backend::{
     Alpn, BackendAuth, BackendTls, ClientAuthMethod, ProviderBackend, SecretKeyRef,
 };
 
-/// The dialable backend of `backend`. Each secret reference names
+/// The dial settings of `backend`. Each secret reference names
 /// `namespace`, the namespace of the backend's object.
-pub fn dialable(namespace: &str, backend: &ProviderBackend) -> pb::Dialable {
-    pb::Dialable {
+pub fn provider_dial(namespace: &str, backend: &ProviderBackend) -> pb::ProviderDial {
+    pb::ProviderDial {
         host: backend.host.clone(),
         port: u32::from(backend.port),
         path_prefix: backend.path_prefix.clone(),
@@ -18,6 +18,19 @@ pub fn dialable(namespace: &str, backend: &ProviderBackend) -> pb::Dialable {
             .auth
             .as_ref()
             .map(|auth| backend_auth(namespace, auth)),
+    }
+}
+
+/// The dialable backend of `backend`, with the same parts as its dial
+/// settings.
+pub fn dialable(namespace: &str, backend: &ProviderBackend) -> pb::Dialable {
+    let dial = provider_dial(namespace, backend);
+    pb::Dialable {
+        host: dial.host,
+        port: dial.port,
+        path_prefix: dial.path_prefix,
+        tls: dial.tls,
+        auth: dial.auth,
     }
 }
 

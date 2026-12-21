@@ -6,7 +6,9 @@ use parking_lot::{RwLock, RwLockReadGuard};
 use tokio::sync::broadcast;
 
 use gateway_config::GatewayConfig;
-use gateway_config::backend::{Backend, BackendRef, DialableBackend, TrustRoots};
+use gateway_config::backend::{
+    Backend, BackendAuth, BackendRef, BackendTls, DialableBackend, TrustRoots,
+};
 use gateway_config::bind::{Bind, BindProtocol};
 use gateway_config::extension::Extension;
 use gateway_config::filter::HttpFilter;
@@ -18,14 +20,14 @@ use kinference_policy::PoolKey;
 use crate::active::{
     ActiveBackend, ActiveBackendAuth, ActiveBackendKind, ActiveBackendRef, ActiveBackendTls,
     ActiveBind, ActiveDialable, ActiveEndpointSet, ActiveExtensionRef, ActiveHttpRoute,
-    ActiveInferencePoolRef, ActiveListener, ActiveTls, ActiveTrustRoots,
+    ActiveInferencePoolRef, ActiveListener, ActiveProvider, ActiveTls, ActiveTrustRoots,
 };
 use crate::error::{ApplyReport, StoreError};
 use crate::event::BindEvent;
-use crate::fleet::{Fleet, FleetView, InferencePool, Worker, WorkerSet};
+use crate::fleet::{Destination, Fleet, FleetView, InferencePool, ProviderDial, Worker, WorkerSet};
 use crate::key::{
-    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, RegisteredKeys, RouteKey,
-    SecretKey,
+    BackendKey, BindKey, ExtensionKey, InferencePoolKey, ListenerKey, ProviderKey, RegisteredKeys,
+    RouteKey, SecretKey,
 };
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -121,6 +123,12 @@ struct Inner {
     /// originate TLS against, and (once they carry them) the
     /// credentials they authenticate with.
     backends_by_secret: HashMap<SecretKey, HashSet<BackendKey>>,
+
+    /// The providers of the inference pools that the fleet holds, with
+    /// their Secrets resolved. They share `backend_revision`.
+    providers: HashMap<ProviderKey, Arc<ActiveProvider>>,
+    /// Index: providers naming a given Secret as their CA or credential.
+    providers_by_secret: HashMap<SecretKey, HashSet<ProviderKey>>,
 
     /// The fleet state. Only a change of an inference pool that a route
     /// names emits an event.
@@ -446,6 +454,10 @@ impl StoreRead<'_> {
 
     pub fn backend(&self, key: &BackendKey) -> Option<Arc<ActiveBackend>> {
         self.guard.backends.get(key).cloned()
+    }
+
+    pub fn provider(&self, key: &ProviderKey) -> Option<Arc<ActiveProvider>> {
+        self.guard.providers.get(key).cloned()
     }
 
     pub fn extension(&self, key: &ExtensionKey) -> Option<Arc<Extension>> {
@@ -860,30 +872,118 @@ impl Inner {
             host: d.host,
             port: d.port,
             path_prefix: d.path_prefix,
-            tls: d.tls.map(|tls| {
-                Arc::new(ActiveBackendTls {
-                    roots: match tls.ca {
-                        TrustRoots::System => ActiveTrustRoots::System,
-                        TrustRoots::Secret { namespace, name } => {
-                            let key = SecretKey::new(namespace, name);
-                            let secret = self.tls_secret(&key);
-                            ActiveTrustRoots::Secret { key, secret }
-                        }
-                    },
-                    sni: tls.sni,
-                    alpn: tls.alpn,
-                    insecure_skip_verify: tls.insecure_skip_verify,
-                })
-            }),
-            auth: d.auth.map(|auth| {
-                let secret_ref = auth.secret_ref();
-                let key = SecretKey::new(secret_ref.namespace.clone(), secret_ref.name.clone());
-                Arc::new(ActiveBackendAuth::resolve(
-                    &auth,
-                    self.opaque_secret(&key).as_ref(),
-                ))
-            }),
+            tls: d.tls.map(|tls| self.resolve_tls(tls)),
+            auth: d.auth.map(|auth| self.resolve_auth(&auth)),
         }
+    }
+
+    fn resolve_tls(&self, tls: BackendTls) -> Arc<ActiveBackendTls> {
+        Arc::new(ActiveBackendTls {
+            roots: match tls.ca {
+                TrustRoots::System => ActiveTrustRoots::System,
+                TrustRoots::Secret { namespace, name } => {
+                    let key = SecretKey::new(namespace, name);
+                    let secret = self.tls_secret(&key);
+                    ActiveTrustRoots::Secret { key, secret }
+                }
+            },
+            sni: tls.sni,
+            alpn: tls.alpn,
+            insecure_skip_verify: tls.insecure_skip_verify,
+        })
+    }
+
+    fn resolve_auth(&self, auth: &BackendAuth) -> Arc<ActiveBackendAuth> {
+        let secret_ref = auth.secret_ref();
+        let key = SecretKey::new(secret_ref.namespace.clone(), secret_ref.name.clone());
+        Arc::new(ActiveBackendAuth::resolve(
+            auth,
+            self.opaque_secret(&key).as_ref(),
+        ))
+    }
+
+    /// Resolves the providers of every inference pool again. A provider
+    /// whose resolved dial settings did not change keeps its `Arc` and
+    /// its revision, so the request path keeps the provider's client.
+    fn rebuild_providers(&mut self) {
+        let mut dials: Vec<(ProviderKey, &ProviderDial)> = self
+            .fleet
+            .inference_pools()
+            .flat_map(|pool| &pool.destinations)
+            .filter_map(|dest| match dest {
+                Destination::Provider { provider, dial } => Some((
+                    ProviderKey::new(provider.namespace.clone(), provider.name.clone()),
+                    dial,
+                )),
+                Destination::WorkerSet(_) => None,
+            })
+            .collect();
+        // Two pools may list one provider. The order decides which pool's
+        // settings win while the two differ.
+        dials.sort_by(|(a, _), (b, _)| (&a.namespace, &a.name).cmp(&(&b.namespace, &b.name)));
+        dials.dedup_by(|(a, _), (b, _)| a == b);
+
+        let mut providers = HashMap::with_capacity(dials.len());
+        let mut by_secret: HashMap<SecretKey, HashSet<ProviderKey>> = HashMap::new();
+        let mut revision = self.backend_revision;
+        for (key, dial) in dials {
+            let tls = dial.tls.clone().map(|tls| self.resolve_tls(tls));
+            let auth = dial.auth.as_ref().map(|auth| self.resolve_auth(auth));
+            if let Some(tls) = tls.as_deref()
+                && let ActiveTrustRoots::Secret { key: secret, .. } = &tls.roots
+            {
+                by_secret
+                    .entry(secret.clone())
+                    .or_default()
+                    .insert(key.clone());
+            }
+            if let Some(auth) = auth.as_deref() {
+                let secret = auth.secret();
+                by_secret
+                    .entry(SecretKey::new(
+                        secret.namespace.clone(),
+                        secret.name.clone(),
+                    ))
+                    .or_default()
+                    .insert(key.clone());
+            }
+
+            let current = self.providers.get(&key);
+            let in_the_clear = |p: &ActiveProvider| p.auth.is_some() && p.tls.is_none();
+            if auth.is_some() && tls.is_none() && !current.is_some_and(|p| in_the_clear(p)) {
+                tracing::warn!(
+                    provider = %key,
+                    "provider sends a credential over an unencrypted connection"
+                );
+            }
+            let provider = match current {
+                Some(p)
+                    if p.host == dial.host
+                        && p.port == dial.port
+                        && p.path_prefix == dial.path_prefix
+                        && p.tls == tls
+                        && p.auth == auth =>
+                {
+                    Arc::clone(p)
+                }
+                _ => {
+                    revision += 1;
+                    Arc::new(ActiveProvider {
+                        key: key.clone(),
+                        revision,
+                        host: dial.host.clone(),
+                        port: dial.port,
+                        path_prefix: dial.path_prefix.clone(),
+                        tls,
+                        auth,
+                    })
+                }
+            };
+            providers.insert(key, provider);
+        }
+        self.backend_revision = revision;
+        self.providers = providers;
+        self.providers_by_secret = by_secret;
     }
 
     /// Re-resolve the secrets one backend names, after one of them
@@ -991,12 +1091,18 @@ impl Inner {
     fn upsert_secret(&mut self, secret: Secret) -> Vec<BindEvent> {
         let key = SecretKey::new(secret.namespace(), secret.name());
         self.secrets.insert(key.clone(), secret);
+        if self.providers_by_secret.contains_key(&key) {
+            self.rebuild_providers();
+        }
         self.cascade_secret_dependents(&key)
     }
 
     fn remove_secret(&mut self, key: &SecretKey) -> Vec<BindEvent> {
         if self.secrets.remove(key).is_none() {
             return Vec::new();
+        }
+        if self.providers_by_secret.contains_key(key) {
+            self.rebuild_providers();
         }
         self.cascade_secret_dependents(key)
     }
@@ -1072,11 +1178,13 @@ impl Inner {
     fn upsert_inference_pool(&mut self, pool: InferencePool) -> Vec<BindEvent> {
         let key = pool.key.clone();
         self.fleet.upsert_inference_pool(pool);
+        self.rebuild_providers();
         self.cascade_routes_by_inference_pool(&key)
     }
 
     fn remove_inference_pool(&mut self, key: &InferencePoolKey) -> Vec<BindEvent> {
         self.fleet.remove_inference_pool(key);
+        self.rebuild_providers();
         self.cascade_routes_by_inference_pool(key)
     }
 
@@ -1147,6 +1255,8 @@ impl Inner {
             report.applied += 1;
             events.append(&mut e);
         }
+        // `clear` keeps the fleet and drops the Secrets of its providers.
+        self.rebuild_providers();
 
         let new_keys: HashSet<BindKey> = self.bind_meta.keys().cloned().collect();
         for k in prev_keys.difference(&new_keys) {
@@ -3900,5 +4010,226 @@ abIF6YlJNVR6UhS8sg==\n\
         store.remove_http_route(&rkey("b", "l", "r"));
 
         assert!(store.inner.read().routes_by_inference_pool.is_empty());
+    }
+
+    fn provider_dial(host: &str) -> ProviderDial {
+        ProviderDial {
+            host: host.into(),
+            port: 443,
+            path_prefix: Some("/v1".into()),
+            tls: None,
+            auth: None,
+        }
+    }
+
+    /// Dial settings that name the CA Secret `vendor-ca` and the
+    /// credential Secret `vendor-key`.
+    fn secured_dial() -> ProviderDial {
+        ProviderDial {
+            tls: Some(BackendTls {
+                ca: TrustRoots::Secret {
+                    namespace: String::new(),
+                    name: "vendor-ca".into(),
+                },
+                sni: None,
+                alpn: vec![],
+                insecure_skip_verify: false,
+            }),
+            auth: Some(BackendAuth::ApiKey(ApiKeyAuth {
+                secret_ref: SecretRef::new("", "vendor-key", "token"),
+                header: http::header::AUTHORIZATION,
+                prefix: "Bearer ".into(),
+            })),
+            ..provider_dial("api.vendor.example")
+        }
+    }
+
+    fn pool_with_provider(pool: &str, provider: &str, dial: ProviderDial) -> InferencePool {
+        let mut pool = inference_pool(pool, "7");
+        pool.destinations = vec![Destination::Provider {
+            provider: kinference_policy::resolve::ResolvedProvider {
+                name: provider.into(),
+                namespace: "infra".into(),
+                uid: None,
+                labels: BTreeMap::new(),
+                backend_key: format!("provider/infra/{provider}"),
+                backend: None,
+                api: kinference_policy::crd::ApiFormat::OpenAI,
+                path: None,
+                models: Vec::new(),
+            },
+            dial,
+        }];
+        pool
+    }
+
+    fn provider(store: &Store, name: &str) -> Option<Arc<ActiveProvider>> {
+        store.read().provider(&ProviderKey::new("infra", name))
+    }
+
+    fn provider_api_key(store: &Store, name: &str) -> Option<http::HeaderValue> {
+        let provider = provider(store, name).expect("provider registered");
+        match provider.auth.as_deref().expect("auth block") {
+            ActiveBackendAuth::ApiKey(key) => key.value.clone(),
+            ActiveBackendAuth::OAuth2(_) => panic!("expected an API key"),
+        }
+    }
+
+    /// The store holds the providers of a pool from the pool's upsert to
+    /// its remove.
+    #[test]
+    fn a_pool_registers_its_providers_until_its_remove() {
+        let store = Store::new();
+        store.upsert_inference_pool(pool_with_provider(
+            "chat",
+            "vendor",
+            provider_dial("api.vendor.example"),
+        ));
+
+        let vendor = provider(&store, "vendor").expect("provider registered");
+        assert_eq!(vendor.host, "api.vendor.example");
+        assert_eq!(vendor.port, 443);
+        assert_eq!(vendor.path_prefix.as_deref(), Some("/v1"));
+
+        store.remove_inference_pool(&InferencePoolKey::new("infra", "chat"));
+        assert!(provider(&store, "vendor").is_none());
+    }
+
+    /// A pool that drops a provider from its destinations drops the
+    /// provider from the store.
+    #[test]
+    fn a_pool_update_without_the_provider_drops_it() {
+        let store = Store::new();
+        store.upsert_inference_pool(pool_with_provider(
+            "chat",
+            "vendor",
+            provider_dial("api.vendor.example"),
+        ));
+
+        store.upsert_inference_pool(inference_pool("chat", "8"));
+
+        assert!(provider(&store, "vendor").is_none());
+    }
+
+    /// The same dial settings keep the provider's revision, and a changed
+    /// host gives a new one.
+    #[test]
+    fn a_provider_revision_follows_its_dial_settings() {
+        let store = Store::new();
+        let pool = || pool_with_provider("chat", "vendor", provider_dial("api.vendor.example"));
+        store.upsert_inference_pool(pool());
+        let first = provider(&store, "vendor").unwrap();
+
+        store.upsert_inference_pool(pool());
+        let again = provider(&store, "vendor").unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+
+        store.upsert_inference_pool(pool_with_provider(
+            "chat",
+            "vendor",
+            provider_dial("eu.vendor.example"),
+        ));
+        let moved = provider(&store, "vendor").unwrap();
+        assert_eq!(moved.host, "eu.vendor.example");
+        assert!(moved.revision > first.revision);
+    }
+
+    /// The CA Secret resolves when it arrives and unresolves at its remove,
+    /// each time with a new revision.
+    #[test]
+    fn a_provider_follows_its_ca_secret() {
+        let store = Store::new();
+        store.upsert_inference_pool(pool_with_provider("chat", "vendor", secured_dial()));
+        let roots = |store: &Store| {
+            let provider = provider(store, "vendor").unwrap();
+            match &provider.tls.as_deref().unwrap().roots {
+                ActiveTrustRoots::Secret { secret, .. } => (provider.revision, secret.is_some()),
+                ActiveTrustRoots::System => panic!("expected a CA Secret"),
+            }
+        };
+        let (before, resolved) = roots(&store);
+        assert!(!resolved);
+
+        store.upsert_secret(ca_secret("vendor-ca"));
+        let (with_ca, resolved) = roots(&store);
+        assert!(resolved);
+        assert!(with_ca > before);
+
+        store.remove_secret(&secretkey("vendor-ca"));
+        let (without_ca, resolved) = roots(&store);
+        assert!(!resolved);
+        assert!(without_ca > with_ca);
+    }
+
+    /// The credential Secret resolves when it arrives, follows a rotation
+    /// and unresolves at its remove, each time with a new revision.
+    #[test]
+    fn a_provider_follows_its_credential_secret() {
+        let store = Store::new();
+        store.upsert_inference_pool(pool_with_provider("chat", "vendor", secured_dial()));
+        let revision = |store: &Store| provider(store, "vendor").unwrap().revision;
+        let before = revision(&store);
+        assert_eq!(provider_api_key(&store, "vendor"), None);
+
+        store.upsert_secret(opaque_secret("vendor-key", "token", "one"));
+        let with_key = revision(&store);
+        assert_eq!(provider_api_key(&store, "vendor").unwrap(), "Bearer one");
+        assert!(with_key > before);
+
+        store.upsert_secret(opaque_secret("vendor-key", "token", "two"));
+        let rotated = revision(&store);
+        assert_eq!(provider_api_key(&store, "vendor").unwrap(), "Bearer two");
+        assert!(rotated > with_key);
+
+        store.remove_secret(&secretkey("vendor-key"));
+        assert_eq!(provider_api_key(&store, "vendor"), None);
+        assert!(revision(&store) > rotated);
+    }
+
+    /// A Secret that no provider names leaves every provider alone.
+    #[test]
+    fn a_provider_ignores_a_secret_that_it_does_not_name() {
+        let store = Store::new();
+        store.upsert_inference_pool(pool_with_provider("chat", "vendor", secured_dial()));
+        let before = provider(&store, "vendor").unwrap();
+
+        store.upsert_secret(opaque_secret("other", "token", "one"));
+
+        assert!(Arc::ptr_eq(&before, &provider(&store, "vendor").unwrap()));
+    }
+
+    /// A provider that two pools list stays while one of the pools does.
+    #[test]
+    fn a_provider_of_two_pools_outlives_one_of_them() {
+        let store = Store::new();
+        let dial = || provider_dial("api.vendor.example");
+        store.upsert_inference_pool(pool_with_provider("chat", "vendor", dial()));
+        store.upsert_inference_pool(pool_with_provider("batch", "vendor", dial()));
+        let before = provider(&store, "vendor").unwrap();
+
+        store.remove_inference_pool(&InferencePoolKey::new("infra", "chat"));
+
+        assert!(Arc::ptr_eq(&before, &provider(&store, "vendor").unwrap()));
+    }
+
+    /// `apply` drops the Secrets and keeps the pools. The providers
+    /// unresolve, and a later Secret still reaches them.
+    #[test]
+    fn a_provider_survives_apply_and_follows_a_later_secret() {
+        let store = Store::new();
+        store.upsert_inference_pool(pool_with_provider("chat", "vendor", secured_dial()));
+        store.upsert_secret(opaque_secret("vendor-key", "token", "one"));
+
+        let _ = store.apply(&GatewayConfig {
+            name: "test".into(),
+            binds: vec![],
+            backends: vec![],
+            secrets: vec![],
+            extensions: vec![],
+        });
+        assert_eq!(provider_api_key(&store, "vendor"), None);
+
+        store.upsert_secret(opaque_secret("vendor-key", "token", "two"));
+        assert_eq!(provider_api_key(&store, "vendor").unwrap(), "Bearer two");
     }
 }

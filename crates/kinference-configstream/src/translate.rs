@@ -22,7 +22,7 @@ use kinference_policy::{PoolId, PoolKey};
 
 use crate::config::DataPlaneConfig;
 use crate::snapshot::{Snapshot, worker_set_key};
-use dialable::{credential, dialable};
+use dialable::{credential, dialable, provider_dial};
 
 /// The API calls that the picker supports.
 const API_PATHS: [&str; 3] = [
@@ -303,6 +303,10 @@ fn provider_destination(p: &ResolvedProvider) -> pb::ProviderDestination {
         backend: Some(pb::BackendKey {
             name: p.backend_key.clone(),
         }),
+        dial: p
+            .backend
+            .as_deref()
+            .map(|backend| provider_dial(&p.namespace, backend)),
         api: api as i32,
         path: p.path.clone(),
         models: p
@@ -871,6 +875,32 @@ mod tests {
             _ => None,
         });
         assert_eq!(key.unwrap().name, "provider/prod/openai");
+    }
+
+    /// The provider's destination holds the same dial settings as the
+    /// provider's backend.
+    #[test]
+    fn a_provider_destination_holds_its_dial_settings() {
+        let snapshot = translate_providers(
+            &[keyed_provider("openai", "openai-key", "token")],
+            &[k8s_secret("prod", "openai-key", &[("token", b"sk-1")])],
+        );
+
+        let pool = &snapshot.inference_pools[&InferencePoolKey::new("prod", "chat")];
+        let dial = pool
+            .destinations
+            .iter()
+            .find_map(|d| match &d.kind {
+                Some(pb::destination::Kind::Provider(p)) => p.dial.as_ref(),
+                _ => None,
+            })
+            .unwrap();
+        let backend = dialable_of(&snapshot, "provider/prod/openai");
+        assert_eq!((dial.host.as_str(), dial.port), ("openai.example.com", 443));
+        assert_eq!(dial.path_prefix, "/v1");
+        assert_eq!(dial.tls, backend.tls);
+        assert_eq!(dial.auth, backend.auth);
+        assert_eq!(credential(backend).unwrap().1, "token");
     }
 
     #[test]

@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use gateway_config::backend::{BackendAuth, BackendTls};
 use kinference_fleet_state::FleetHandles;
 use kinference_fleet_state::blocks::BlockSinks;
 use kinference_fleet_state::models::ModelIndex;
@@ -50,10 +51,30 @@ pub struct InferencePool {
     pub destinations: Vec<Destination>,
 }
 
+// A pool holds a handful of destinations, so the size of the provider
+// variant costs little.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum Destination {
     WorkerSet(PoolKey),
-    Provider(ResolvedProvider),
+    Provider {
+        provider: ResolvedProvider,
+        dial: ProviderDial,
+    },
+}
+
+/// How gatewayd reaches a provider, before the store resolves the Secrets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderDial {
+    /// A hostname or a literal IP.
+    pub host: String,
+    pub port: u16,
+    /// Goes ahead of the request path.
+    pub path_prefix: Option<String>,
+    /// `None` dials in the clear.
+    pub tls: Option<BackendTls>,
+    /// `None` sends no credential.
+    pub auth: Option<BackendAuth>,
 }
 
 #[derive(Debug, Clone)]
@@ -198,6 +219,10 @@ impl Fleet {
         }
     }
 
+    pub(crate) fn inference_pools(&self) -> impl Iterator<Item = &InferencePool> + '_ {
+        self.inference_pools.values()
+    }
+
     pub(crate) fn inference_pool(&self, key: &InferencePoolKey) -> Option<&InferencePool> {
         self.inference_pools.get(key)
     }
@@ -267,7 +292,9 @@ impl Fleet {
             .destinations
             .iter()
             .filter_map(|dest| match dest {
-                Destination::Provider(p) => Some(ResolvedDestination::Provider(p.clone())),
+                Destination::Provider { provider, .. } => {
+                    Some(ResolvedDestination::Provider(provider.clone()))
+                }
                 Destination::WorkerSet(key) => {
                     let held = self.worker_sets.get(key)?;
                     Some(ResolvedDestination::Local(ResolvedWorkerSet {

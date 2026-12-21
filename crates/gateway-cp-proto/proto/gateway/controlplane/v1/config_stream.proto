@@ -466,6 +466,20 @@ message ProviderDestination {
   ApiFormat api = 5;
   optional string path = 6;
   repeated ProviderModel models = 7;
+  ProviderDial dial = 8;
+}
+
+// How the gateway reaches a provider. The CP has already parsed the
+// operator's URL into these parts.
+message ProviderDial {
+  string host = 1;  // hostname or literal IP, resolved at dial time
+  uint32 port = 2;  // u16, never 0
+  // Goes ahead of the request path. "" = unset.
+  string path_prefix = 3;
+  // Unset dials the host in the clear.
+  BackendTls  tls  = 4;
+  // Unset sends no credential.
+  BackendAuth auth = 5;
 }
 
 message ProviderModel {

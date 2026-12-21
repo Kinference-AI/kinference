@@ -20,7 +20,9 @@ use gateway_config::listener::{HttpListener, Listener};
 use gateway_config::route::{HttpMatch, HttpRoute, InferencePoolRef, PathMatch};
 use gateway_runtime::extension::{Declarations, Extension, ExtensionBuilder, Registry};
 use gateway_runtime::{Gateway, PickRuntime, PickSettings, TenantLabels, drain};
-use gateway_state::{Destination, InferencePool, InferencePoolKey, Store, Worker, WorkerSet};
+use gateway_state::{
+    Destination, InferencePool, InferencePoolKey, ProviderDial, Store, Worker, WorkerSet,
+};
 use http::{Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
@@ -203,7 +205,7 @@ fn any_destination() -> CompiledPolicy {
     CompiledPolicy::compile("any", &spec)
 }
 
-fn pool() -> InferencePool {
+fn pool(provider_port: u16) -> InferencePool {
     InferencePool {
         key: InferencePoolKey::new(NS, "pool"),
         resource_version: "7".into(),
@@ -211,7 +213,16 @@ fn pool() -> InferencePool {
         policy_source: None,
         destinations: vec![
             Destination::WorkerSet(set_key()),
-            Destination::Provider(provider()),
+            Destination::Provider {
+                provider: provider(),
+                dial: ProviderDial {
+                    host: "localhost".into(),
+                    port: provider_port,
+                    path_prefix: None,
+                    tls: None,
+                    auth: None,
+                },
+            },
         ],
     }
 }
@@ -311,7 +322,7 @@ impl Harness {
         let _ = store.apply(&cfg);
         store.upsert_worker_set(worker_set());
         store.upsert_worker(self::worker(worker_port));
-        store.upsert_inference_pool(pool());
+        store.upsert_inference_pool(pool(provider_port));
 
         let registry = prometheus::Registry::new();
         let (stop, watch) = drain::channel();
