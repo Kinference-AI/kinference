@@ -183,7 +183,7 @@ docs](https://kinference.ai/docs/reference/crds/) for more.
 |-----|-------------|
 | `InferenceWorkerSet` | A group of vLLM workers, the models they serve, and those models' aliases. |
 | `InferenceProvider` | A destination outside the cluster. |
-| `InferencePool` | The destinations a route may reach, and the policy that chooses among them. |
+| `InferencePool` | The destinations a request may reach, and the policy that chooses among them. |
 | `InferencePolicy` | The rules that match requests and select an endpoint. |
 
 ## kinfctl

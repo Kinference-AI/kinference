@@ -53,11 +53,11 @@ what it is and where its design decisions are written down.
   implements the client side of the inference extension. Designs in
   `design/`. Bears on the pick in the proxy.
 - kgateway, `kgateway-dev/kgateway`. An Envoy-based gateway with the
-  inference extension. Designs in `design/`. Bears on the route
-  attachment.
+  inference extension. Designs in `design/`. Bears on how another
+  gateway serves an inference pool.
 - Gateway API, `kubernetes-sigs/gateway-api`. The route and backend
-  model that the gateway implements. GEPs in `geps/`. Bears on the
-  CRDs and on how a route names a pool.
+  model that the inference extension builds on. GEPs in `geps/`. Bears
+  on the CRDs.
 - Envoy Gateway, `envoyproxy/gateway`. An Envoy-based implementation
   of the Gateway API. Its chart under `charts/gateway-helm/` scopes
   the controller's RBAC to watched namespaces. Bears on the config

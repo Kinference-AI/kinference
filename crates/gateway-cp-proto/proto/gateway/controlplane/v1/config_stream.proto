@@ -22,14 +22,10 @@ message ConfigRequest {
   }
 }
 
-// Sent once by the DP immediately after opening the stream. The CP uses
-// `client_id` as the routing key to filter ConfigUpdates to resources
-// attached to one specific Gateway.
+// Sent once by the DP immediately after opening the stream.
 message Hello {
-  // K8s reference of the Gateway this DP serves:
-  // "{namespace}/{gateway-name}". If the Gateway doesn't exist yet,
-  // the DP receives an empty initial snapshot (just `sync_complete = true`
-  // with no upserts) and is fed once the Gateway resource is created.
+  // Names this DP in the CP's log, such as "{namespace}/{deployment}".
+  // Every DP receives the same snapshot.
   string client_id = 1;
 }
 
