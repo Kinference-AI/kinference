@@ -39,7 +39,7 @@ pub(crate) struct RequestOutcome {
     pub(crate) reason: Reason,
     /// `{address}:{port}` of the picked upstream endpoint.
     pub(crate) endpoint: Option<String>,
-    /// Upstream dial time, as measured for the balancer's EWMA.
+    /// Upstream dial time.
     pub(crate) dial_ms: Option<f64>,
 }
 

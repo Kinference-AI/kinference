@@ -45,7 +45,6 @@ use crate::extension::{
     Action, BodyMode, Cx, Held, Instance, LocalResponse, Selected, Target, TargetBackend, Targets,
 };
 use crate::gateway::ProxyCtx;
-use crate::lb::{EndpointInfo, LoadBalancer};
 use crate::metrics::Reason;
 use crate::proxy::access::{Access, RequestOutcome};
 use crate::proxy::body::{BoxError, HeldBody, UpstreamBody, apply_body_source};
@@ -125,14 +124,10 @@ impl std::fmt::Debug for HttpClient {
     }
 }
 
-/// Where one request goes on the wire, and the runtime state its
-/// timing and failures account against.
+/// Where one request goes on the wire.
 ///
-/// An endpoint set contributes one of its endpoints; a dialable
-/// backend contributes itself, as one logical endpoint keyed by the
-/// backend's name. Either way the accounting is the same, and so is
-/// it whether the destination came from the balanced pick or from a
-/// selector.
+/// An endpoint set contributes one of its endpoints, and a dialable
+/// backend contributes itself.
 struct Destination {
     /// The authority dialed: `ip:port` for an endpoint, `host:port`
     /// for a dialable backend, where the host is resolved at dial
@@ -145,45 +140,36 @@ struct Destination {
     /// the service the client already addressed.
     dialable: Option<Dialable>,
     protocol: BackendProtocol,
-    /// In-flight count, latency estimate and eviction state.
-    info: Arc<EndpointInfo>,
 }
 
 impl Destination {
-    /// Where a request to `backend` goes: the balanced pick over an
+    /// Where a request to `backend` goes: a random endpoint of an
     /// endpoint set, or the dialable backend itself. `None` only
-    /// when an endpoint set has nothing to pick, which the caller
-    /// answers with 503.
-    fn for_backend(backend: &Arc<ActiveBackend>, lb: &LoadBalancer) -> Option<Self> {
+    /// when an endpoint set is empty, which the caller answers with
+    /// 503.
+    fn for_backend(backend: &Arc<ActiveBackend>) -> Option<Self> {
         match &backend.kind {
-            ActiveBackendKind::Endpoints(_) => {
-                let (endpoint, info) = lb.pick_endpoint(backend)?;
-                Some(Self::at_endpoint(&endpoint, backend.protocol(), info))
+            ActiveBackendKind::Endpoints(set) => {
+                let endpoints = &set.endpoints;
+                if endpoints.is_empty() {
+                    return None;
+                }
+                let endpoint = &endpoints[rand::rng().random_range(0..endpoints.len())];
+                Some(Self::at_endpoint(endpoint, backend.protocol()))
             }
-            ActiveBackendKind::Dialable(dialable) => {
-                Some(Self::at_host(backend, dialable, lb.dialable_state(backend)))
-            }
+            ActiveBackendKind::Dialable(dialable) => Some(Self::at_host(backend, dialable)),
         }
     }
 
-    fn at_endpoint(
-        endpoint: &Endpoint,
-        protocol: BackendProtocol,
-        info: Arc<EndpointInfo>,
-    ) -> Self {
+    fn at_endpoint(endpoint: &Endpoint, protocol: BackendProtocol) -> Self {
         Self {
             authority: format!("{}:{}", endpoint.address, endpoint.port),
             dialable: None,
             protocol,
-            info,
         }
     }
 
-    fn at_host(
-        backend: &Arc<ActiveBackend>,
-        dialable: &ActiveDialable,
-        info: Arc<EndpointInfo>,
-    ) -> Self {
+    fn at_host(backend: &Arc<ActiveBackend>, dialable: &ActiveDialable) -> Self {
         Self {
             authority: format!("{}:{}", dialable.host, dialable.port),
             dialable: Some(Dialable {
@@ -194,7 +180,6 @@ impl Destination {
                 auth: dialable.auth.clone(),
             }),
             protocol: backend.protocol(),
-            info,
         }
     }
 
@@ -547,7 +532,7 @@ async fn dispatch(
     };
     let req = Request::from_parts(parts, upstream_body);
 
-    let Some(dest) = Destination::for_backend(backend, &ctx.lb) else {
+    let Some(dest) = Destination::for_backend(backend) else {
         return short_circuit(
             &mut instances,
             &mut cx,
@@ -555,7 +540,6 @@ async fn dispatch(
             RequestOutcome::short_circuit(listener, route, Reason::NoEndpoint),
         );
     };
-    let _active = dest.info.acquire();
 
     let (upstream, reason, dial_ms) = forward(&ctx.http_client, req, &dest).await;
     let outcome = RequestOutcome {
@@ -581,7 +565,7 @@ async fn serve_streamed(
     backend: &Arc<ActiveBackend>,
     (listener, route): (Option<&str>, Option<&str>),
 ) -> (Response<ResponseBody>, RequestOutcome) {
-    let Some(dest) = Destination::for_backend(backend, &ctx.lb) else {
+    let Some(dest) = Destination::for_backend(backend) else {
         return short_circuit(
             &mut instances,
             &mut cx,
@@ -589,7 +573,6 @@ async fn serve_streamed(
             RequestOutcome::short_circuit(listener, route, Reason::NoEndpoint),
         );
     };
-    let _active = dest.info.acquire();
 
     let (tx, rx) = mpsc::channel(gate::BODY_PIPE_CAPACITY);
     let req = Request::from_parts(
@@ -659,7 +642,7 @@ async fn serve_selected(
                 RequestOutcome::short_circuit(listener, route_name, Reason::Ok),
             );
         }
-        // No fallback to the load balancer: a selector that cannot
+        // No fallback to the weighted pick: a selector that cannot
         // decide is a failed request, not a differently routed one.
         Err(e) => {
             tracing::warn!(error = %e, "selector failed");
@@ -672,7 +655,7 @@ async fn serve_selected(
         }
     };
 
-    let Some(dest) = validate_target(&selection.target, route, &ctx.lb) else {
+    let Some(dest) = validate_target(&selection.target, route) else {
         return short_circuit(
             &mut instances,
             &mut cx,
@@ -680,7 +663,6 @@ async fn serve_selected(
             RequestOutcome::short_circuit(listener, route_name, Reason::Internal),
         );
     };
-    let _active = dest.info.acquire();
 
     let upstream_body = match apply_body_source(selection.body, &mut parts, held_body) {
         Ok(body) => body,
@@ -757,19 +739,19 @@ fn targets_from_route(route: &Arc<ActiveHttpRoute>) -> Targets {
 /// fails the request — with better information than the picker, we
 /// would still rather fail than route somewhere the route never
 /// allowed.
-fn validate_target(
-    target: &Target,
-    route: &Arc<ActiveHttpRoute>,
-    lb: &LoadBalancer,
-) -> Option<Destination> {
+fn validate_target(target: &Target, route: &Arc<ActiveHttpRoute>) -> Option<Destination> {
     match target {
         Target::Endpoint { backend, addr } => {
             let active = named_backend(route, backend)?;
-            let Some((endpoint, info)) = lb.endpoint_by_addr(active, *addr) else {
+            let Some(endpoint) = active
+                .endpoints()
+                .iter()
+                .find(|ep| ep.address == addr.ip() && ep.port == addr.port())
+            else {
                 tracing::warn!(%backend, %addr, "selector named an address the backend does not list");
                 return None;
             };
-            Some(Destination::at_endpoint(&endpoint, active.protocol(), info))
+            Some(Destination::at_endpoint(endpoint, active.protocol()))
         }
         Target::Backend { name } => {
             let active = named_backend(route, name)?;
@@ -777,11 +759,7 @@ fn validate_target(
                 tracing::warn!(%name, "selector targeted an endpoint-set backend as dialable");
                 return None;
             };
-            Some(Destination::at_host(
-                active,
-                dialable,
-                lb.dialable_state(active),
-            ))
+            Some(Destination::at_host(active, dialable))
         }
     }
 }
@@ -1462,8 +1440,8 @@ async fn attach_credential(
             // The cached token, or a fetch. This is the one place the
             // request path waits on the gateway's own call, and only
             // when there is no token it could send instead; it is
-            // before the dial, so the wait is not counted against the
-            // backend's latency or its eviction state.
+            // before the dial, so the wait is not counted in the dial
+            // time.
             match client.tokens.header(backend, oauth).await {
                 Ok(value) => (http::header::AUTHORIZATION, value),
                 Err(failure) => {
@@ -1487,10 +1465,8 @@ async fn attach_credential(
 /// `Host` a dialable backend is addressed by — set the server-side
 /// wire version, strip hop-by-hop headers, and forward via the
 /// client that reaches this destination. The dial is timed either
-/// way: a success feeds the destination's latency estimate, a
-/// failure — a refused connection, an untrusted chain, a name the
-/// certificate does not cover — increments the counter that drives
-/// passive eviction and answers 502.
+/// way. A failure — a refused connection, an untrusted chain, a name
+/// the certificate does not cover — answers 502.
 ///
 /// The server-side protocol is fully independent of the client-side
 /// version the gateway served: an `Http2` backend gets h2c
@@ -1583,13 +1559,8 @@ async fn forward(
 
     let dial_start = Instant::now();
     let (upstream_resp, dial_ms) = match upstream.send(req).await {
-        Ok(r) => {
-            let dial_ms = dial_start.elapsed().as_secs_f64() * 1000.0;
-            dest.info.record_success(dial_ms);
-            (r, dial_ms)
-        }
+        Ok(r) => (r, dial_start.elapsed().as_secs_f64() * 1000.0),
         Err(e) => {
-            dest.info.record_failure();
             // hyper's own message says only that the connect failed;
             // the reason — refused, timed out, certificate rejected
             // — is down the cause chain.
@@ -1674,8 +1645,6 @@ fn synthesize_status(status: StatusCode) -> Response<ResponseBody> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use std::time::Duration;
 
     use gateway_state::ActiveEndpointSet;
 
@@ -2374,17 +2343,6 @@ mod tests {
         }
     }
 
-    fn test_lb() -> crate::lb::LoadBalancer {
-        crate::lb::LoadBalancer::with_picker(
-            Arc::new(crate::lb::FirstCandidate),
-            crate::lb::EndpointStateConfig {
-                ewma_alpha: 0.5,
-                failure_threshold: 1,
-                eviction_duration: std::time::Duration::from_secs(30),
-            },
-        )
-    }
-
     #[test]
     fn targets_mirror_the_routes_refs_including_unresolved_ones() {
         let route = selection_route(vec![
@@ -2409,7 +2367,6 @@ mod tests {
     #[test]
     fn targets_outside_the_refs_are_rejected() {
         let route = selection_route(vec![ref_with_endpoint("be-a", 8080)]);
-        let lb = test_lb();
         let addr = "127.0.0.1:8080".parse().unwrap();
 
         // In the refs, at a listed address: accepted.
@@ -2417,21 +2374,21 @@ mod tests {
             backend: "be-a".into(),
             addr,
         };
-        assert!(validate_target(&target, &route, &lb).is_some());
+        assert!(validate_target(&target, &route).is_some());
 
         // A backend the route never named.
         let target = Target::Endpoint {
             backend: "elsewhere".into(),
             addr,
         };
-        assert!(validate_target(&target, &route, &lb).is_none());
+        assert!(validate_target(&target, &route).is_none());
 
         // The right backend, an address it does not list.
         let target = Target::Endpoint {
             backend: "be-a".into(),
             addr: "127.0.0.1:9999".parse().unwrap(),
         };
-        assert!(validate_target(&target, &route, &lb).is_none());
+        assert!(validate_target(&target, &route).is_none());
 
         // A ref whose backend never registered.
         let route = selection_route(vec![backend_ref("ghost", false, 1)]);
@@ -2439,14 +2396,14 @@ mod tests {
             backend: "ghost".into(),
             addr,
         };
-        assert!(validate_target(&target, &route, &lb).is_none());
+        assert!(validate_target(&target, &route).is_none());
 
         // Dialable backends do not exist yet.
         let route = selection_route(vec![ref_with_endpoint("be-a", 8080)]);
         let target = Target::Backend {
             name: "be-a".into(),
         };
-        assert!(validate_target(&target, &route, &lb).is_none());
+        assert!(validate_target(&target, &route).is_none());
     }
 
     #[test]
@@ -2476,10 +2433,6 @@ mod tests {
     }
 
     // ----- upstream destination -----
-
-    fn info() -> Arc<EndpointInfo> {
-        Arc::new(EndpointInfo::new(0.5, 1, Duration::from_secs(1)))
-    }
 
     fn dialable(port: u16, path_prefix: Option<&str>) -> ActiveDialable {
         ActiveDialable {
@@ -2516,7 +2469,7 @@ mod tests {
             address: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             port: 8080,
         };
-        let dest = Destination::at_endpoint(&endpoint, BackendProtocol::Http1, info());
+        let dest = Destination::at_endpoint(&endpoint, BackendProtocol::Http1);
         assert_eq!(dest.authority, "127.0.0.1:8080");
         assert!(dest.dialable.is_none());
         assert!(dest.path_prefix().is_none());
@@ -2529,7 +2482,7 @@ mod tests {
         let ActiveBackendKind::Dialable(d) = &backend.kind else {
             unreachable!("built as dialable");
         };
-        let dest = Destination::at_host(&backend, d, info());
+        let dest = Destination::at_host(&backend, d);
         assert_eq!(dest.authority, "api.example.com:8443");
         assert_eq!(dest.path_prefix(), Some("/v1"));
         // A dialable backend answers for its own origin, so the
@@ -2548,7 +2501,7 @@ mod tests {
         d.tls = Some(backend_tls(Some("edge.example.com")));
         let mut backend = dialable_backend(d.clone());
         Arc::get_mut(&mut backend).expect("sole owner").revision = 7;
-        let dest = Destination::at_host(&backend, &d, info());
+        let dest = Destination::at_host(&backend, &d);
         let (key, revision, tls) = dest.tls().expect("tls settings");
         assert_eq!(key, &BackendKey::new("provider"));
         assert_eq!(revision, 7);

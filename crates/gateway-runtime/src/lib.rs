@@ -5,7 +5,6 @@
 mod accept;
 mod error;
 mod gateway;
-pub mod lb;
 pub mod metrics;
 mod pick;
 mod proxy;
