@@ -1,5 +1,6 @@
 ---
-status: accepted
+status: superseded
+superseded_by: design/2026-12-18-discovered-resources-only.md
 date: 2026-12-14
 author: Zahari Dichev
 issue: 319
