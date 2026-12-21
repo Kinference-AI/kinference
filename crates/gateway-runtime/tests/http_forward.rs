@@ -27,7 +27,7 @@ use gateway_runtime::extension::{
     Selected, Selection, Target, async_trait,
 };
 use gateway_runtime::{Gateway, drain};
-use gateway_state::Store;
+use gateway_state::{Destination, InferencePool, InferencePoolKey, ProviderDial, Store};
 use http::{Request, Response, StatusCode};
 use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::Incoming;
@@ -35,6 +35,9 @@ use hyper::service::service_fn;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto;
+use kinference_policy::compile::CompiledPolicy;
+use kinference_policy::crd::ApiFormat;
+use kinference_policy::resolve::ResolvedProvider;
 use tokio::net::{TcpListener, TcpStream};
 
 // =================== test harness ===================
@@ -1572,7 +1575,7 @@ async fn failure_mode_decides_what_a_hook_error_does() {
 async fn an_open_selector_that_fails_still_fails_the_request() {
     let (be, _hits) = spawn_port_echo().await;
     let bind_port = free_port().await;
-    let mut cfg = selection_config(bind_port, be, static_backend("be-b", be));
+    let mut cfg = selection_config(bind_port, be);
     cfg.extensions[0].failure_mode = FailureMode::Open;
     let store = Store::new();
     let _ = store.apply(&cfg);
@@ -1584,7 +1587,6 @@ async fn an_open_selector_that_fails_still_fails_the_request() {
             Arc::new(PickerBuilder {
                 mode: BodyMode::None,
                 plan: Arc::new(PickPlan::Fail),
-                backend: "be-b",
                 buffer_at_select: Arc::new(StdMutex::new(HeldSeen::NotCalled)),
             }),
         )
@@ -2370,11 +2372,11 @@ enum HeldSeen {
 
 /// What the test picker does once the body has settled.
 enum PickPlan {
-    /// Pick this endpoint and forward this body source.
+    /// Pick the worker at this address and forward this body source.
     Target(SocketAddr, PickBody),
-    /// Pick the rule's ref by name, as a dialable backend, first
-    /// rewriting the request line to this one if it is given.
-    Backend(PickBody, Option<&'static str>),
+    /// Pick the provider `infra/vendor`, first rewriting the request
+    /// line to this one if it is given.
+    Provider(PickBody, Option<&'static str>),
     Respond,
     Fail,
 }
@@ -2388,13 +2390,11 @@ enum PickBody {
 struct PickerBuilder {
     mode: BodyMode,
     plan: Arc<PickPlan>,
-    backend: &'static str,
     buffer_at_select: Arc<StdMutex<HeldSeen>>,
 }
 
 struct Picker {
     plan: Arc<PickPlan>,
-    backend: &'static str,
     buffer_at_select: Arc<StdMutex<HeldSeen>>,
 }
 
@@ -2410,7 +2410,6 @@ impl ExtensionBuilder for PickerBuilder {
     fn build(&self) -> Box<dyn Extension> {
         Box::new(Picker {
             plan: Arc::clone(&self.plan),
-            backend: self.backend,
             buffer_at_select: Arc::clone(&self.buffer_at_select),
         })
     }
@@ -2430,13 +2429,10 @@ impl Extension for Picker {
         };
         match &*self.plan {
             PickPlan::Target(addr, body) => Ok(Selected::Target(Selection {
-                target: Target::Endpoint {
-                    backend: self.backend.to_owned(),
-                    addr: *addr,
-                },
+                target: Target::Worker { addr: *addr },
                 body: pick_body(body, &held)?,
             })),
-            PickPlan::Backend(body, path) => {
+            PickPlan::Provider(body, path) => {
                 if let Some(path) = path {
                     // What a selector that dispatches elsewhere does
                     // to the head, done by hand.
@@ -2445,8 +2441,9 @@ impl Extension for Picker {
                     parts.uri = http::Uri::from_parts(uri).expect("a request target applies");
                 }
                 Ok(Selected::Target(Selection {
-                    target: Target::Backend {
-                        name: self.backend.to_owned(),
+                    target: Target::Provider {
+                        namespace: "infra".into(),
+                        name: "vendor".into(),
                     },
                     body: pick_body(body, &held)?,
                 }))
@@ -2476,14 +2473,10 @@ fn pick_body(body: &PickBody, held: &Held<'_>) -> Result<BodySource, ExtensionEr
     })
 }
 
-/// Two-backend route with a picker attached by ref. `be_b` is the
-/// backend the picker names, of either kind.
-fn selection_config(bind_port: u16, be_a: u16, be_b: Backend) -> GatewayConfig {
+/// A route with a picker attached by ref. The weighted pick would send
+/// every request to `be_a`.
+fn selection_config(bind_port: u16, be_a: u16) -> GatewayConfig {
     let mut route = http_route("picked", "/", "be-a");
-    route.backend_refs.push(BackendRef {
-        name: "be-b".into(),
-        weight: 1,
-    });
     route.filters.push(HttpFilter::ExtensionRef {
         name: "picker".into(),
         namespace: String::new(),
@@ -2497,7 +2490,7 @@ fn selection_config(bind_port: u16, be_a: u16, be_b: Backend) -> GatewayConfig {
             bind_protocol: BindProtocol::Http,
             listeners: vec![http_listener("l", None, vec![route])],
         }],
-        backends: vec![static_backend("be-a", be_a), be_b],
+        backends: vec![static_backend("be-a", be_a)],
         secrets: vec![],
         extensions: vec![extension_object("picker")],
     }
@@ -2510,28 +2503,59 @@ struct PickedRoute {
     _stop: drain::Signal,
 }
 
-async fn spawn_picked_route(be_a: u16, be_b: u16, mode: BodyMode, plan: PickPlan) -> PickedRoute {
-    let bind_port = free_port().await;
-    let cfg = selection_config(bind_port, be_a, static_backend("be-b", be_b));
-    spawn_picker_on(cfg, bind_port, mode, plan).await
+async fn spawn_picked_route(be_a: u16, mode: BodyMode, plan: PickPlan) -> PickedRoute {
+    spawn_picker_on(be_a, None, mode, plan).await
 }
 
-/// As [`spawn_picked_route`], with the picked backend dialed by host
-/// under a `/v1` prefix instead of listed as an endpoint set.
-async fn spawn_picked_dialable_route(be_a: u16, be_b: u16, plan: PickPlan) -> PickedRoute {
-    let bind_port = free_port().await;
-    let cfg = selection_config(bind_port, be_a, dialable_backend("be-b", be_b, Some("/v1")));
-    spawn_picker_on(cfg, bind_port, BodyMode::None, plan).await
+/// As [`spawn_picked_route`], with the provider `infra/vendor` in the
+/// store. The provider's dial settings name `localhost` at `port`,
+/// under a `/v1` prefix.
+async fn spawn_picked_provider_route(be_a: u16, port: u16, plan: PickPlan) -> PickedRoute {
+    spawn_picker_on(be_a, Some(vendor_pool(port)), BodyMode::None, plan).await
+}
+
+/// A pool whose one destination is the provider `infra/vendor`.
+fn vendor_pool(port: u16) -> InferencePool {
+    InferencePool {
+        key: InferencePoolKey::new("infra", "pool"),
+        resource_version: "1".into(),
+        policy: Arc::new(CompiledPolicy::serve_as_asked("<implicit>")),
+        policy_source: None,
+        destinations: vec![Destination::Provider {
+            provider: ResolvedProvider {
+                name: "vendor".into(),
+                namespace: "infra".into(),
+                uid: None,
+                labels: Default::default(),
+                backend_key: "provider/infra/vendor".into(),
+                backend: None,
+                api: ApiFormat::OpenAI,
+                path: None,
+                models: vec![],
+            },
+            dial: ProviderDial {
+                host: "localhost".into(),
+                port,
+                path_prefix: Some("/v1".into()),
+                tls: None,
+                auth: None,
+            },
+        }],
+    }
 }
 
 async fn spawn_picker_on(
-    cfg: GatewayConfig,
-    bind_port: u16,
+    be_a: u16,
+    pool: Option<InferencePool>,
     mode: BodyMode,
     plan: PickPlan,
 ) -> PickedRoute {
+    let bind_port = free_port().await;
     let store = Store::new();
-    let _ = store.apply(&cfg);
+    let _ = store.apply(&selection_config(bind_port, be_a));
+    if let Some(pool) = pool {
+        store.upsert_inference_pool(pool);
+    }
 
     let buffer_at_select = Arc::new(StdMutex::new(HeldSeen::NotCalled));
     let mut registry = Registry::new();
@@ -2541,7 +2565,6 @@ async fn spawn_picker_on(
             Arc::new(PickerBuilder {
                 mode,
                 plan: Arc::new(plan),
-                backend: "be-b",
                 buffer_at_select: Arc::clone(&buffer_at_select),
             }),
         )
@@ -2569,10 +2592,10 @@ fn ep(port: u16) -> SocketAddr {
 async fn the_picker_beats_the_weighted_pick() {
     let (be_a, hits_a) = spawn_port_echo().await;
     let (be_b, hits_b) = spawn_port_echo().await;
-    // Headers-only picker: always be-b. Weights alone would split.
+    // Headers-only picker: always `be_b`. The weighted pick would send
+    // every request to `be_a`.
     let picked = spawn_picked_route(
         be_a,
-        be_b,
         BodyMode::None,
         PickPlan::Target(ep(be_b), PickBody::Forward),
     )
@@ -2601,7 +2624,6 @@ async fn the_picker_beats_the_weighted_pick() {
 async fn a_buffering_picker_can_replace_the_body() {
     let upstream = spawn_framing_echo().await;
     let picked = spawn_picked_route(
-        upstream,
         upstream,
         BodyMode::Buffer,
         PickPlan::Target(ep(upstream), PickBody::Replace(b"rewritten payload")),
@@ -2633,7 +2655,6 @@ async fn a_streaming_picker_supplies_the_forwarded_body() {
     let upstream = spawn_framing_echo().await;
     let picked = spawn_picked_route(
         upstream,
-        upstream,
         BodyMode::Stream,
         PickPlan::Target(ep(upstream), PickBody::Supply(b"from the picker")),
     )
@@ -2657,7 +2678,7 @@ async fn a_streaming_picker_supplies_the_forwarded_body() {
 #[tokio::test]
 async fn a_picker_that_responds_reaches_the_client() {
     let (be, hits) = spawn_port_echo().await;
-    let picked = spawn_picked_route(be, be, BodyMode::None, PickPlan::Respond).await;
+    let picked = spawn_picked_route(be, BodyMode::None, PickPlan::Respond).await;
 
     let client: Client<_, Empty<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
     let resp = client
@@ -2675,7 +2696,7 @@ async fn a_picker_that_responds_reaches_the_client() {
 #[tokio::test]
 async fn a_failing_picker_fails_the_request_without_falling_back() {
     let (be, hits) = spawn_port_echo().await;
-    let picked = spawn_picked_route(be, be, BodyMode::None, PickPlan::Fail).await;
+    let picked = spawn_picked_route(be, BodyMode::None, PickPlan::Fail).await;
 
     let client: Client<_, Empty<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
     let resp = client
@@ -2687,35 +2708,8 @@ async fn a_failing_picker_fails_the_request_without_falling_back() {
         .await
         .expect("request failed");
     assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    // The load balancer did not quietly route it anywhere.
+    // The weighted pick did not quietly route it anywhere.
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn a_target_outside_the_rules_refs_fails_the_request() {
-    let (be, hits) = spawn_port_echo().await;
-    let (outside, outside_hits) = spawn_port_echo().await;
-    // The picker names an address the route's backends do not list.
-    let picked = spawn_picked_route(
-        be,
-        be,
-        BodyMode::None,
-        PickPlan::Target(ep(outside), PickBody::Forward),
-    )
-    .await;
-
-    let client: Client<_, Empty<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
-    let resp = client
-        .get(
-            format!("http://127.0.0.1:{}/", picked.bind_port)
-                .parse()
-                .unwrap(),
-        )
-        .await
-        .expect("request failed");
-    assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert_eq!(outside_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -2759,7 +2753,6 @@ async fn two_selectors_on_one_rule_fail_the_request() {
                 Arc::new(PickerBuilder {
                     mode: BodyMode::None,
                     plan: Arc::new(PickPlan::Target(ep(be), PickBody::Forward)),
-                    backend: "be-a",
                     buffer_at_select: Arc::new(StdMutex::new(HeldSeen::NotCalled)),
                 }),
             )
@@ -2945,11 +2938,11 @@ async fn weighted_refs_split_across_backend_kinds() {
 }
 
 #[tokio::test]
-async fn a_selector_can_target_a_dialable_backend() {
+async fn a_selector_can_target_a_provider() {
     let (be_a, hits_a) = spawn_port_echo().await;
     let be_b = spawn_http_echo().await;
     let picked =
-        spawn_picked_dialable_route(be_a, be_b, PickPlan::Backend(PickBody::Forward, None)).await;
+        spawn_picked_provider_route(be_a, be_b, PickPlan::Provider(PickBody::Forward, None)).await;
 
     let client: Client<_, Empty<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
     let req = Request::builder()
@@ -2960,8 +2953,7 @@ async fn a_selector_can_target_a_dialable_backend() {
         .unwrap();
     let resp = client.request(req).await.expect("request failed");
     assert_eq!(resp.status(), StatusCode::OK);
-    // Dialed by host, under the backend's prefix — the same rewrite
-    // the weighted pick performs.
+    // Dialed by host, under the provider's prefix.
     assert_eq!(
         resp.headers().get("x-echo-host").unwrap(),
         &format!("localhost:{be_b}")
@@ -2973,16 +2965,16 @@ async fn a_selector_can_target_a_dialable_backend() {
 
 /// A picker routes to a provider that spells the same operation
 /// somewhere else, so it dispatches on a request line of its own.
-/// The backend's prefix is still joined ahead of it: what the
-/// selector replaces is the client's path, not the backend's.
+/// The provider's prefix is still joined ahead of it: what the
+/// selector replaces is the client's path, not the provider's.
 #[tokio::test]
 async fn a_selector_can_replace_the_request_line() {
     let (be_a, hits_a) = spawn_port_echo().await;
     let be_b = spawn_http_echo().await;
-    let picked = spawn_picked_dialable_route(
+    let picked = spawn_picked_provider_route(
         be_a,
         be_b,
-        PickPlan::Backend(PickBody::Forward, Some("/messages?beta=true")),
+        PickPlan::Provider(PickBody::Forward, Some("/messages?beta=true")),
     )
     .await;
 
@@ -3012,10 +3004,10 @@ async fn a_selector_can_replace_the_request_line() {
 async fn a_replaced_request_line_drops_the_client_query() {
     let (be_a, _hits_a) = spawn_port_echo().await;
     let be_b = spawn_http_echo().await;
-    let picked = spawn_picked_dialable_route(
+    let picked = spawn_picked_provider_route(
         be_a,
         be_b,
-        PickPlan::Backend(PickBody::Forward, Some("/messages")),
+        PickPlan::Provider(PickBody::Forward, Some("/messages")),
     )
     .await;
 
@@ -3034,17 +3026,15 @@ async fn a_replaced_request_line_drops_the_client_query() {
     assert_eq!(resp.headers().get("x-echo-target").unwrap(), "/v1/messages");
 }
 
+/// The store holds no pool, so it holds no provider for the selector's
+/// target.
 #[tokio::test]
-async fn targeting_an_endpoint_set_as_dialable_fails_the_request() {
+async fn a_provider_that_the_store_lacks_fails_the_request() {
     let (be_a, hits_a) = spawn_port_echo().await;
-    let (be_b, hits_b) = spawn_port_echo().await;
-    // `be-b` is an endpoint set, so naming it as a dialable backend
-    // is a selector bug, not a route the gateway improvises.
     let picked = spawn_picked_route(
         be_a,
-        be_b,
         BodyMode::None,
-        PickPlan::Backend(PickBody::Forward, None),
+        PickPlan::Provider(PickBody::Forward, None),
     )
     .await;
 
@@ -3059,7 +3049,6 @@ async fn targeting_an_endpoint_set_as_dialable_fails_the_request() {
         .expect("request failed");
     assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(hits_a.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert_eq!(hits_b.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

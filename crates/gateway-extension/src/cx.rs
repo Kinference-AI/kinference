@@ -4,13 +4,10 @@
 use std::sync::Arc;
 
 use bytes::BytesMut;
-use gateway_config::backend::Endpoint;
-use gateway_state::ActiveBackend;
 
 /// Per-request context: host-populated state extensions read through
 /// the accessors.
 pub struct Cx {
-    targets: Targets,
     request_buffer: Option<BytesMut>,
     matched_path_prefix: Option<Arc<str>>,
     request_host: Option<Arc<str>>,
@@ -19,25 +16,10 @@ pub struct Cx {
 impl Cx {
     pub fn new() -> Self {
         Self {
-            targets: Targets {
-                backends: Vec::new(),
-            },
             request_buffer: None,
             matched_path_prefix: None,
             request_host: None,
         }
-    }
-
-    /// The rule's backendRefs. Populated only for requests whose
-    /// instances include a selector; empty otherwise.
-    pub fn targets(&self) -> &Targets {
-        &self.targets
-    }
-
-    /// Install the rule's resolved refs. Host-side, selector rules
-    /// only.
-    pub fn set_targets(&mut self, targets: Targets) {
-        self.targets = targets;
     }
 
     /// The request body accumulated so far. `Some` exactly when a
@@ -93,64 +75,5 @@ impl Cx {
 impl Default for Cx {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// The rule's backendRefs, resolved. Selections are validated against
-/// this set: it is the allowlist.
-pub struct Targets {
-    backends: Vec<TargetBackend>,
-}
-
-impl Targets {
-    pub fn new(backends: Vec<TargetBackend>) -> Self {
-        Self { backends }
-    }
-
-    pub fn backends(&self) -> &[TargetBackend] {
-        &self.backends
-    }
-
-    /// The ref named `name`, when the rule has one.
-    pub fn backend(&self, name: &str) -> Option<&TargetBackend> {
-        self.backends.iter().find(|b| b.name() == name)
-    }
-}
-
-/// One of the rule's backendRefs: the name and weight from the route,
-/// plus the backend it resolved to. Holds the backend by `Arc`, so
-/// building this costs one reference count per ref and no endpoint
-/// copies.
-pub struct TargetBackend {
-    name: String,
-    weight: u32,
-    backend: Option<Arc<ActiveBackend>>,
-}
-
-impl TargetBackend {
-    pub fn new(name: String, weight: u32, backend: Option<Arc<ActiveBackend>>) -> Self {
-        Self {
-            name,
-            weight,
-            backend,
-        }
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn weight(&self) -> u32 {
-        self.weight
-    }
-
-    /// The endpoints behind this ref. Empty when the ref names a
-    /// backend that is not registered, or one that is dialable
-    /// rather than a set of endpoints — a selector must treat such a
-    /// ref as having nothing to offer.
-    pub fn endpoints(&self) -> &[Endpoint] {
-        self.backend
-            .as_deref()
-            .map_or(&[], ActiveBackend::endpoints)
     }
 }

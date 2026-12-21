@@ -185,9 +185,10 @@ that the policy rejects gets a 403.
 
 ### Dispatch
 
-For a worker, gatewayd dials the endpoint that the pick chose, which must
-be an endpoint of a backend of the route. For a provider, gatewayd dials
-the provider's backend on the provider's path.
+For a worker, gatewayd dials the worker's `score_addr`, which the pick
+returns. For a provider, gatewayd dials the provider's host on the
+provider's path, with the TLS settings and the credential that the
+provider's destination in the inference pool holds.
 gatewayd sends the rewritten body when the pick rewrote it, and the
 client's body otherwise.
 

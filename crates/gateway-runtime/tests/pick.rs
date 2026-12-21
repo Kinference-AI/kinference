@@ -9,15 +9,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use gateway_config::backend::{
-    Backend, BackendProtocol, BackendRef, DialableBackend, Endpoint, StaticBackend,
-};
+use gateway_config::backend::{ApiKeyAuth, BackendAuth};
 use gateway_config::bind::{Bind, BindProtocol};
 use gateway_config::config::GatewayConfig;
 use gateway_config::extension::{ConfigValue, FailureMode, Limits};
 use gateway_config::filter::HttpFilter;
 use gateway_config::listener::{HttpListener, Listener};
 use gateway_config::route::{HttpMatch, HttpRoute, InferencePoolRef, PathMatch};
+use gateway_config::secret::{OpaqueSecret, SecretRef, SecretValue};
 use gateway_runtime::extension::{Declarations, Extension, ExtensionBuilder, Registry};
 use gateway_runtime::{Gateway, PickRuntime, PickSettings, TenantLabels, drain};
 use gateway_state::{
@@ -62,10 +61,10 @@ enum Upstream {
     Hang,
 }
 
-type Seen = Arc<Mutex<Vec<(String, Bytes)>>>;
+type Seen = Arc<Mutex<Vec<(String, Bytes, Option<String>)>>>;
 
-/// A fake worker. It records the path and the body of each request that
-/// is not a render call.
+/// A fake worker. It records the path, the body and the `authorization`
+/// header of each request that is not a render call.
 async fn spawn_upstream(mode: Upstream) -> (u16, Seen) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -82,11 +81,15 @@ async fn spawn_upstream(mode: Upstream) -> (u16, Seen) {
                     let record = Arc::clone(&record);
                     async move {
                         let path = req.uri().path().to_owned();
+                        let authorization = req
+                            .headers()
+                            .get(http::header::AUTHORIZATION)
+                            .map(|v| v.to_str().unwrap().to_owned());
                         let body = req.into_body().collect().await.unwrap().to_bytes();
                         if path.ends_with("/render") {
                             return Ok::<_, Infallible>(status(StatusCode::NOT_FOUND));
                         }
-                        record.lock().unwrap().push((path, body));
+                        record.lock().unwrap().push((path, body, authorization));
                         if matches!(mode, Upstream::Hang) {
                             std::future::pending::<()>().await;
                         }
@@ -205,7 +208,17 @@ fn any_destination() -> CompiledPolicy {
     CompiledPolicy::compile("any", &spec)
 }
 
-fn pool(provider_port: u16) -> InferencePool {
+fn provider_dial(port: u16) -> ProviderDial {
+    ProviderDial {
+        host: "localhost".into(),
+        port,
+        path_prefix: None,
+        tls: None,
+        auth: None,
+    }
+}
+
+fn pool(dial: ProviderDial) -> InferencePool {
     InferencePool {
         key: InferencePoolKey::new(NS, "pool"),
         resource_version: "7".into(),
@@ -215,28 +228,14 @@ fn pool(provider_port: u16) -> InferencePool {
             Destination::WorkerSet(set_key()),
             Destination::Provider {
                 provider: provider(),
-                dial: ProviderDial {
-                    host: "localhost".into(),
-                    port: provider_port,
-                    path_prefix: None,
-                    tls: None,
-                    auth: None,
-                },
+                dial,
             },
         ],
     }
 }
 
-fn backend_ref(name: &str) -> BackendRef {
-    BackendRef {
-        name: name.into(),
-        weight: 1,
-    }
-}
-
-/// One route with a pool reference. Its backends are the worker set's
-/// endpoints and the provider's backend.
-fn config(bind_port: u16, worker_port: u16, provider_port: u16) -> GatewayConfig {
+/// One route with a pool reference, and no backend.
+fn config(bind_port: u16) -> GatewayConfig {
     GatewayConfig {
         name: "test".into(),
         binds: vec![Bind {
@@ -256,7 +255,7 @@ fn config(bind_port: u16, worker_port: u16, provider_port: u16) -> GatewayConfig
                         headers: vec![],
                         query_params: vec![],
                     }],
-                    backend_refs: vec![backend_ref("workers"), backend_ref("infra/vendor-be")],
+                    backend_refs: vec![],
                     filters: vec![],
                     inference_pool: Some(InferencePoolRef {
                         namespace: NS.into(),
@@ -265,25 +264,7 @@ fn config(bind_port: u16, worker_port: u16, provider_port: u16) -> GatewayConfig
                 }],
             })],
         }],
-        backends: vec![
-            Backend::Static(StaticBackend {
-                name: "workers".into(),
-                endpoints: vec![Endpoint {
-                    name: "w-1".into(),
-                    address: IpAddr::V4(Ipv4Addr::LOCALHOST),
-                    port: worker_port,
-                }],
-                protocol: BackendProtocol::Http1,
-            }),
-            Backend::Dialable(DialableBackend {
-                name: "infra/vendor-be".into(),
-                host: "localhost".into(),
-                port: provider_port,
-                path_prefix: None,
-                tls: None,
-                auth: None,
-            }),
-        ],
+        backends: vec![],
         secrets: vec![],
         extensions: vec![],
     }
@@ -296,6 +277,7 @@ struct Harness {
     worker_seen: Seen,
     provider_seen: Seen,
     worker_port: u16,
+    provider_port: u16,
     _stop: drain::Signal,
 }
 
@@ -315,14 +297,14 @@ impl Harness {
         let (worker_port, worker_seen) = spawn_upstream(worker_mode).await;
         let (provider_port, provider_seen) = spawn_upstream(Upstream::Answer).await;
         let bind_port = free_port().await;
-        let mut cfg = config(bind_port, worker_port, provider_port);
+        let mut cfg = config(bind_port);
         edit(&mut cfg);
 
         let store = Store::new();
         let _ = store.apply(&cfg);
         store.upsert_worker_set(worker_set());
         store.upsert_worker(self::worker(worker_port));
-        store.upsert_inference_pool(pool(provider_port));
+        store.upsert_inference_pool(pool(provider_dial(provider_port)));
 
         let registry = prometheus::Registry::new();
         let (stop, watch) = drain::channel();
@@ -350,6 +332,7 @@ impl Harness {
             worker_seen,
             provider_seen,
             worker_port,
+            provider_port,
             _stop: stop,
         }
     }
@@ -422,8 +405,8 @@ async fn a_pool_route_sends_the_picked_body_to_the_worker() {
     assert_eq!(h.in_flight(), 0);
 }
 
-/// A provider pick reaches the provider's backend on the provider's path,
-/// with the provider's name for the model.
+/// A provider pick reaches the provider on the provider's path, with the
+/// provider's name for the model.
 #[tokio::test]
 async fn a_provider_pick_dispatches_on_the_providers_path() {
     let h = Harness::start(Upstream::Answer, settings()).await;
@@ -435,7 +418,41 @@ async fn a_provider_pick_dispatches_on_the_providers_path() {
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].0, PROVIDER_PATH);
     assert_eq!(model_of(&seen[0].1), PROVIDER_MODEL);
+    assert_eq!(seen[0].2, None);
     assert!(h.worker_seen.lock().unwrap().is_empty());
+}
+
+/// A provider pick dials from the dial settings of the pool's destination:
+/// the path prefix goes ahead of the provider's path, and the credential
+/// comes from the provider's Secret.
+#[tokio::test]
+async fn a_provider_pick_sends_the_providers_prefix_and_credential() {
+    let h = Harness::start(Upstream::Answer, settings()).await;
+    h.store.upsert_secret(
+        OpaqueSecret::new(
+            NS,
+            "vendor-key",
+            BTreeMap::from([("token".to_string(), SecretValue::new("sk-1"))]),
+        )
+        .into(),
+    );
+    h.store.upsert_inference_pool(pool(ProviderDial {
+        path_prefix: Some("/edge".into()),
+        auth: Some(BackendAuth::ApiKey(ApiKeyAuth {
+            secret_ref: SecretRef::new(NS, "vendor-key", "token"),
+            header: http::header::AUTHORIZATION,
+            prefix: "Bearer ".into(),
+        })),
+        ..provider_dial(h.provider_port)
+    }));
+
+    let (status, _) = h.post(chat(PROVIDER_ALIAS)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let seen = h.provider_seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, format!("/edge{PROVIDER_PATH}"));
+    assert_eq!(seen[0].2.as_deref(), Some("Bearer sk-1"));
 }
 
 /// A body over `body_max_request_bytes` gets a 413.
@@ -565,7 +582,6 @@ async fn a_failed_dial_aborts_the_pick() {
     let h = Harness::start(Upstream::Answer, settings()).await;
     // The worker that the fleet state names listens nowhere.
     let closed = free_port().await;
-    let _ = h.store.apply(&config(h.bind_port, closed, closed));
     h.store.upsert_worker(worker(closed));
 
     let (status, _) = h.post(chat(ALIAS)).await;

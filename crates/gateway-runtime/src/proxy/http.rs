@@ -27,7 +27,7 @@ use gateway_config::route::{
 };
 use gateway_state::{
     ActiveBackend, ActiveBackendAuth, ActiveBackendKind, ActiveBackendRef, ActiveBackendTls,
-    ActiveDialable, ActiveHttpRoute, ActiveListener, BackendKey, BindKey, Store,
+    ActiveDialable, ActiveHttpRoute, ActiveListener, ActiveProvider, BindKey, ProviderKey, Store,
 };
 use http::{Method, Request, Response, StatusCode, Uri};
 use http_body_util::{BodyExt, Full, StreamBody, combinators::UnsyncBoxBody};
@@ -41,16 +41,14 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::drain;
-use crate::extension::{
-    Action, BodyMode, Cx, Held, Instance, LocalResponse, Selected, Target, TargetBackend, Targets,
-};
+use crate::extension::{Action, BodyMode, Cx, Held, Instance, LocalResponse, Selected, Target};
 use crate::gateway::ProxyCtx;
 use crate::metrics::Reason;
 use crate::proxy::access::{Access, RequestOutcome};
 use crate::proxy::body::{BoxError, HeldBody, UpstreamBody, apply_body_source};
 use crate::proxy::gate;
 use crate::proxy::oauth2::{TokenCaches, TokenFailure};
-use crate::proxy::originate::{TlsClient, TlsClients};
+use crate::proxy::originate::{Origin, TlsClient, TlsClients};
 use crate::proxy::pick;
 use crate::proxy::tap;
 
@@ -126,18 +124,20 @@ impl std::fmt::Debug for HttpClient {
 
 /// Where one request goes on the wire.
 ///
-/// An endpoint set contributes one of its endpoints, and a dialable
-/// backend contributes itself.
+/// A pick contributes a worker's address or a provider. On a route
+/// without a pool reference, an endpoint set contributes one of its
+/// endpoints, and a dialable backend contributes itself.
 struct Destination {
-    /// The authority dialed: `ip:port` for an endpoint, `host:port`
-    /// for a dialable backend, where the host is resolved at dial
-    /// time. Also the `endpoint` label the access log and metrics
-    /// carry.
+    /// The authority dialed: `ip:port` for a worker or an endpoint,
+    /// `host:port` for a provider or a dialable backend, where the
+    /// host is resolved at dial time. Also the `endpoint` label the
+    /// access log and metrics carry.
     authority: String,
-    /// `Some` for a dialable backend — a host that answers for its
-    /// own origin, with its own path prefix and, when configured,
-    /// its own TLS. `None` for an endpoint, which is one member of
-    /// the service the client already addressed.
+    /// `Some` for a provider and for a dialable backend — a host that
+    /// answers for its own origin, with its own path prefix and, when
+    /// configured, its own TLS. `None` for a worker and for an
+    /// endpoint, which is one member of the service the client
+    /// already addressed.
     dialable: Option<Dialable>,
     protocol: BackendProtocol,
 }
@@ -169,11 +169,34 @@ impl Destination {
         }
     }
 
+    /// A worker at `addr`, over HTTP/1.
+    fn at_addr(addr: SocketAddr) -> Self {
+        Self {
+            authority: addr.to_string(),
+            dialable: None,
+            protocol: BackendProtocol::Http1,
+        }
+    }
+
+    fn at_provider(provider: &ActiveProvider) -> Self {
+        Self {
+            authority: format!("{}:{}", provider.host, provider.port),
+            dialable: Some(Dialable {
+                origin: Origin::Provider(provider.key.clone()),
+                revision: provider.revision,
+                path_prefix: provider.path_prefix.clone(),
+                tls: provider.tls.clone(),
+                auth: provider.auth.clone(),
+            }),
+            protocol: BackendProtocol::Http1,
+        }
+    }
+
     fn at_host(backend: &Arc<ActiveBackend>, dialable: &ActiveDialable) -> Self {
         Self {
             authority: format!("{}:{}", dialable.host, dialable.port),
             dialable: Some(Dialable {
-                backend: backend.key.clone(),
+                origin: Origin::Backend(backend.key.clone()),
                 revision: backend.revision,
                 path_prefix: dialable.path_prefix.clone(),
                 tls: dialable.tls.clone(),
@@ -191,34 +214,33 @@ impl Destination {
             .and_then(|d| d.path_prefix.as_deref())
     }
 
-    /// A destination reached over TLS: the backend's cache identity
-    /// (name and revision) and the settings its client is built from.
-    fn tls(&self) -> Option<(&BackendKey, u64, &ActiveBackendTls)> {
+    /// A destination reached over TLS: its cache identity (origin and
+    /// revision) and the settings its client is built from.
+    fn tls(&self) -> Option<(&Origin, u64, &ActiveBackendTls)> {
         let dialable = self.dialable.as_ref()?;
         Some((
-            &dialable.backend,
+            &dialable.origin,
             dialable.revision,
             dialable.tls.as_deref()?,
         ))
     }
 
     /// The credential this destination authenticates with, and the
-    /// backend it belongs to — which is what a token is cached
+    /// origin it belongs to — which is what a token is cached
     /// under. `None` for a destination that authenticates with
-    /// nothing, which is every endpoint and every dialable backend
-    /// without an auth block.
-    fn auth(&self) -> Option<(&BackendKey, &ActiveBackendAuth)> {
+    /// nothing.
+    fn auth(&self) -> Option<(&Origin, &ActiveBackendAuth)> {
         let dialable = self.dialable.as_ref()?;
-        Some((&dialable.backend, dialable.auth.as_deref()?))
+        Some((&dialable.origin, dialable.auth.as_deref()?))
     }
 }
 
-/// The dialable-backend half of a destination.
+/// The half of a destination that a provider or a dialable backend
+/// fills.
 struct Dialable {
-    /// The backend's own name: what its upstream client is cached
-    /// under.
-    backend: BackendKey,
-    /// The applied version of the backend, which is what says whether
+    /// What the upstream client is cached under.
+    origin: Origin,
+    /// The applied version of the origin, which is what says whether
     /// a cached client is still the right one.
     revision: u64,
     path_prefix: Option<String>,
@@ -397,11 +419,8 @@ async fn serve_request_inner(
     }
 
     // Selector rules route by the selector's decision: the weighted
-    // pick above is not consulted, and the full ref set becomes the
-    // selection allowlist. Built only here — plain routes never pay
-    // for it.
+    // pick above is not consulted.
     if extensions.iter().any(|m| m.decl.selects_targets) {
-        cx.set_targets(targets_from_route(&resolved.route));
         return serve_selected(
             ctx,
             parts,
@@ -655,12 +674,12 @@ async fn serve_selected(
         }
     };
 
-    let Some(dest) = validate_target(&selection.target, route) else {
+    let Some(dest) = destination_of(&selection.target, &ctx.store) else {
         return short_circuit(
             &mut instances,
             &mut cx,
             synthesize_status(StatusCode::INTERNAL_SERVER_ERROR),
-            RequestOutcome::short_circuit(listener, route_name, Reason::Internal),
+            RequestOutcome::short_circuit(listener, route_name, Reason::BackendUnresolved),
         );
     };
 
@@ -721,65 +740,21 @@ async fn settle_body(
     }
 }
 
-/// The rule's refs as the selector sees them: name, weight, and the
-/// backend each resolved to.
-fn targets_from_route(route: &Arc<ActiveHttpRoute>) -> Targets {
-    Targets::new(
-        route
-            .backends
-            .iter()
-            .map(|br| TargetBackend::new(br.key.0.clone(), br.weight, br.backend.clone()))
-            .collect(),
-    )
-}
-
-/// A selection is valid only within the rule's backendRefs, and only
-/// as the kind the named backend actually is: an address an endpoint
-/// set lists, or the host of a dialable backend. Everything else
-/// fails the request — with better information than the picker, we
-/// would still rather fail than route somewhere the route never
-/// allowed.
-fn validate_target(target: &Target, route: &Arc<ActiveHttpRoute>) -> Option<Destination> {
+/// Where a selected target goes. `None` when the store holds no
+/// provider under the target's key, which a pool change between the
+/// selection and the dial causes.
+fn destination_of(target: &Target, store: &Store) -> Option<Destination> {
     match target {
-        Target::Endpoint { backend, addr } => {
-            let active = named_backend(route, backend)?;
-            let Some(endpoint) = active
-                .endpoints()
-                .iter()
-                .find(|ep| ep.address == addr.ip() && ep.port == addr.port())
-            else {
-                tracing::warn!(%backend, %addr, "selector named an address the backend does not list");
+        Target::Worker { addr } => Some(Destination::at_addr(*addr)),
+        Target::Provider { namespace, name } => {
+            let key = ProviderKey::new(namespace.clone(), name.clone());
+            let Some(provider) = store.read().provider(&key) else {
+                tracing::debug!(provider = %key, "selected provider is not in the store");
                 return None;
             };
-            Some(Destination::at_endpoint(endpoint, active.protocol()))
-        }
-        Target::Backend { name } => {
-            let active = named_backend(route, name)?;
-            let ActiveBackendKind::Dialable(dialable) = &active.kind else {
-                tracing::warn!(%name, "selector targeted an endpoint-set backend as dialable");
-                return None;
-            };
-            Some(Destination::at_host(active, dialable))
+            Some(Destination::at_provider(&provider))
         }
     }
-}
-
-/// The backend one of the rule's refs names, or `None` with the
-/// reason logged: a target may only name a ref the route carries,
-/// and only one that currently resolves.
-fn named_backend<'a>(
-    route: &'a Arc<ActiveHttpRoute>,
-    name: &str,
-) -> Option<&'a Arc<ActiveBackend>> {
-    let Some(br) = route.backends.iter().find(|br| br.key.0 == *name) else {
-        tracing::warn!(%name, "selector named a backend outside the rule's refs");
-        return None;
-    };
-    let Some(active) = &br.backend else {
-        tracing::warn!(%name, "selector named a ref whose backend is not registered");
-        return None;
-    };
-    Some(active)
 }
 
 /// Response hooks run in **reverse** order per Area 03
@@ -2305,105 +2280,90 @@ mod tests {
 
     // --- pick_backend_ref ---
 
-    fn selection_route(refs: Vec<ActiveBackendRef>) -> Arc<ActiveHttpRoute> {
-        Arc::new(ActiveHttpRoute {
-            revision: 0,
-            extensions: vec![],
-            key: gateway_state::RouteKey {
-                listener: gateway_state::ListenerKey {
-                    bind: BindKey("b".into()),
-                    name: "l".into(),
+    /// A store whose one pool lists the provider `infra/vendor`.
+    fn store_with_provider(tls: bool) -> Store {
+        let store = Store::new();
+        store.upsert_inference_pool(gateway_state::InferencePool {
+            key: gateway_state::InferencePoolKey::new("infra", "pool"),
+            resource_version: "1".into(),
+            policy: Arc::new(kinference_policy::compile::CompiledPolicy::serve_as_asked(
+                "<implicit>",
+            )),
+            policy_source: None,
+            destinations: vec![gateway_state::Destination::Provider {
+                provider: kinference_policy::resolve::ResolvedProvider {
+                    name: "vendor".into(),
+                    namespace: "infra".into(),
+                    uid: None,
+                    labels: std::collections::BTreeMap::new(),
+                    backend_key: "provider/infra/vendor".into(),
+                    backend: None,
+                    api: kinference_policy::crd::ApiFormat::OpenAI,
+                    path: None,
+                    models: vec![],
                 },
-                name: "r".into(),
-            },
-            matches: vec![],
-            filters: vec![],
-            backends: refs,
-            inference_pool: None,
-        })
+                dial: gateway_state::ProviderDial {
+                    host: "api.example.com".into(),
+                    port: 8443,
+                    path_prefix: Some("/v1".into()),
+                    tls: tls.then(|| gateway_config::backend::BackendTls {
+                        ca: gateway_config::backend::TrustRoots::System,
+                        sni: Some("edge.example.com".into()),
+                        alpn: vec![],
+                        insecure_skip_verify: false,
+                    }),
+                    auth: None,
+                },
+            }],
+        });
+        store
     }
 
-    fn ref_with_endpoint(name: &str, port: u16) -> ActiveBackendRef {
-        let key = gateway_state::BackendKey::new(name);
-        ActiveBackendRef {
-            key: key.clone(),
-            backend: Some(Arc::new(ActiveBackend {
-                key,
-                revision: 0,
-                kind: ActiveBackendKind::Endpoints(ActiveEndpointSet {
-                    endpoints: vec![Endpoint {
-                        name: "e0".into(),
-                        address: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-                        port,
-                    }],
-                    protocol: BackendProtocol::Http1,
-                }),
-            })),
-            weight: 1,
+    fn vendor() -> Target {
+        Target::Provider {
+            namespace: "infra".into(),
+            name: "vendor".into(),
         }
     }
 
     #[test]
-    fn targets_mirror_the_routes_refs_including_unresolved_ones() {
-        let route = selection_route(vec![
-            ref_with_endpoint("be-a", 8080),
-            backend_ref("ghost", false, 3),
-        ]);
-        let targets = targets_from_route(&route);
-
-        let named: Vec<&str> = targets.backends().iter().map(TargetBackend::name).collect();
-        assert_eq!(named, vec!["be-a", "ghost"]);
-        assert_eq!(targets.backend("be-a").unwrap().endpoints().len(), 1);
-        assert_eq!(targets.backend("be-a").unwrap().weight(), 1);
-        // An unresolved ref is visible but offers nothing to pick.
-        assert!(
-            targets.backend("ghost").unwrap().endpoints().is_empty(),
-            "{:?}",
-            targets.backend("ghost").unwrap().endpoints()
-        );
-        assert!(targets.backend("absent").is_none());
+    fn a_worker_target_dials_its_address_without_a_lookup() {
+        let target = Target::Worker {
+            addr: "127.0.0.1:8080".parse().unwrap(),
+        };
+        let dest = destination_of(&target, &Store::new()).unwrap();
+        assert_eq!(dest.authority, "127.0.0.1:8080");
+        assert_eq!(dest.protocol, BackendProtocol::Http1);
+        assert!(dest.dialable.is_none());
     }
 
     #[test]
-    fn targets_outside_the_refs_are_rejected() {
-        let route = selection_route(vec![ref_with_endpoint("be-a", 8080)]);
-        let addr = "127.0.0.1:8080".parse().unwrap();
+    fn a_provider_target_dials_the_providers_own_settings() {
+        let dest = destination_of(&vendor(), &store_with_provider(false)).unwrap();
+        assert_eq!(dest.authority, "api.example.com:8443");
+        assert_eq!(dest.path_prefix(), Some("/v1"));
+        assert!(dest.tls().is_none());
+        assert!(dest.auth().is_none());
+    }
 
-        // In the refs, at a listed address: accepted.
-        let target = Target::Endpoint {
-            backend: "be-a".into(),
-            addr,
-        };
-        assert!(validate_target(&target, &route).is_some());
+    /// The client of a provider is cached under the provider's key and
+    /// the revision that the store stamped.
+    #[test]
+    fn a_tls_provider_carries_its_key_and_its_revision() {
+        let store = store_with_provider(true);
+        let key = ProviderKey::new("infra", "vendor");
+        let stamped = store.read().provider(&key).unwrap().revision;
 
-        // A backend the route never named.
-        let target = Target::Endpoint {
-            backend: "elsewhere".into(),
-            addr,
-        };
-        assert!(validate_target(&target, &route).is_none());
+        let dest = destination_of(&vendor(), &store).unwrap();
+        let (origin, revision, tls) = dest.tls().expect("tls settings");
+        assert_eq!(origin, &Origin::Provider(key));
+        assert_eq!(revision, stamped);
+        assert_eq!(tls.sni.as_deref(), Some("edge.example.com"));
+    }
 
-        // The right backend, an address it does not list.
-        let target = Target::Endpoint {
-            backend: "be-a".into(),
-            addr: "127.0.0.1:9999".parse().unwrap(),
-        };
-        assert!(validate_target(&target, &route).is_none());
-
-        // A ref whose backend never registered.
-        let route = selection_route(vec![backend_ref("ghost", false, 1)]);
-        let target = Target::Endpoint {
-            backend: "ghost".into(),
-            addr,
-        };
-        assert!(validate_target(&target, &route).is_none());
-
-        // Dialable backends do not exist yet.
-        let route = selection_route(vec![ref_with_endpoint("be-a", 8080)]);
-        let target = Target::Backend {
-            name: "be-a".into(),
-        };
-        assert!(validate_target(&target, &route).is_none());
+    #[test]
+    fn a_provider_that_the_store_lacks_gives_no_destination() {
+        assert!(destination_of(&vendor(), &Store::new()).is_none());
     }
 
     #[test]
@@ -2447,7 +2407,7 @@ mod tests {
     /// The registered backend a dialable destination is built from.
     fn dialable_backend(dialable: ActiveDialable) -> Arc<ActiveBackend> {
         Arc::new(ActiveBackend {
-            key: BackendKey::new("provider"),
+            key: gateway_state::BackendKey::new("provider"),
             revision: 0,
             kind: ActiveBackendKind::Dialable(dialable),
         })
@@ -2503,7 +2463,10 @@ mod tests {
         Arc::get_mut(&mut backend).expect("sole owner").revision = 7;
         let dest = Destination::at_host(&backend, &d);
         let (key, revision, tls) = dest.tls().expect("tls settings");
-        assert_eq!(key, &BackendKey::new("provider"));
+        assert_eq!(
+            key,
+            &Origin::Backend(gateway_state::BackendKey::new("provider"))
+        );
         assert_eq!(revision, 7);
         assert_eq!(tls.sni.as_deref(), Some("edge.example.com"));
     }

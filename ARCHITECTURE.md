@@ -226,7 +226,9 @@ hold the routing state and its types, `gateway-extension` and
 inference pools, worker sets and workers. The
 store keeps that state in the types of `kinference-fleet-state` and
 `kinference-policy`, and `gateway-cp-client` converts the stream's
-messages into those types. `gateway-cp-client` also applies the stream's
+messages into those types. The store also resolves the dial settings of
+each pool's providers against its Secrets. A provider gets a new revision
+only when its resolved dial settings change. `gateway-cp-client` also applies the stream's
 block batches to the indexes of the store's pools, and writes the stream's
 worker load into the fleet's store of load samples. `gateway-cp-client`
 stamps each sample with its arrival time minus the age that the stream
@@ -240,7 +242,10 @@ the pending observations, the health of each provider and the tokenizers.
 For a route that references an inference pool, `gateway-runtime` asks
 that router for the destination of each request, and reports the first
 token, the usage or the abort to it. Kinference sets the reference on
-every route that it sends.
+every route that it sends. `gateway-runtime` dials a picked worker at the
+worker's `score_addr`. It dials a picked provider from the dial settings
+that the store holds for the provider, and keeps the provider's TLS
+client until the provider's revision changes.
 `gatewayd` creates the one `prometheus` registry of the Kinference crates
 in its process, and serves the fleet's gauges and the router's families
 on its `/metrics`.

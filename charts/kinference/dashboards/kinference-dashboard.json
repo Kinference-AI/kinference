@@ -4643,7 +4643,7 @@
           "id": 64,
           "type": "timeseries",
           "title": "Aborted requests",
-          "description": "Requests that gatewayd aborted after the pick, by reason. `backend_unresolved` is a routing or config bug: gatewayd could not resolve the provider's backend. `not_dispatched` means that gatewayd never sent the request to the destination, for example because the client went away.",
+          "description": "Requests that gatewayd aborted after the pick, by reason. `backend_unresolved` is a routing or config bug: gatewayd could not dial the provider from the provider's dial settings. `not_dispatched` means that gatewayd never sent the request to the destination, for example because the client went away.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
