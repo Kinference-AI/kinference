@@ -14,4 +14,3 @@ bytes.workspace = true
 gateway-config.workspace = true
 http.workspace = true
 http-body-util.workspace = true
-thiserror.workspace = true

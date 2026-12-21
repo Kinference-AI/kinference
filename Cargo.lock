@@ -1234,7 +1234,6 @@ dependencies = [
  "gateway-config",
  "http",
  "http-body-util",
- "thiserror",
 ]
 
 [[package]]

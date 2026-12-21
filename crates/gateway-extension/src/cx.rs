@@ -25,7 +25,7 @@ impl Cx {
     /// The request body accumulated so far. `Some` exactly when a
     /// instance declared `Buffer`: during body hooks it includes the
     /// current chunk, and it is complete once `end_of_stream` was
-    /// delivered. `None` on rules whose instances stream — nothing is
+    /// delivered. `None` on requests whose instances stream — nothing is
     /// retained for them. A borrow, not an owned handle: the buffer
     /// is still growing while hooks run, so an extension that wants
     /// to keep bytes copies them.
