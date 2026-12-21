@@ -3,5 +3,4 @@
 
 pub mod backend;
 pub mod extension;
-pub mod filter;
 pub mod secret;

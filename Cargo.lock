@@ -1238,19 +1238,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gateway-extension-impls"
-version = "0.0.0"
-dependencies = [
- "bytes",
- "gateway-config",
- "gateway-extension",
- "http",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "gateway-runtime"
 version = "0.0.0"
 dependencies = [
