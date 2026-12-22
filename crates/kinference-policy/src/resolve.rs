@@ -446,6 +446,22 @@ impl PolicyIndex {
         self.pools.get(self.accepted.as_ref()?)
     }
 
+    /// A listed snapshot of what `resolve` produced. The policies and the
+    /// worker sets keep the caller's order.
+    pub fn new(
+        pools: impl IntoIterator<Item = Arc<ResolvedPool>>,
+        policies: Vec<Arc<ResolvedPolicy>>,
+        worker_sets: Vec<Arc<ResolvedWorkerSetEntry>>,
+        accepted: Option<ObjKey>,
+    ) -> Self {
+        Self {
+            policies,
+            worker_sets,
+            accepted,
+            ..Self::from_pools(pools)
+        }
+    }
+
     /// A listed snapshot with nothing in it, as in a cluster with no
     /// `InferencePool`s.
     pub fn listed_empty() -> Self {
@@ -545,12 +561,7 @@ pub fn resolve(
     pools_by_key: &PoolIndex,
     rejections: &RejectionIndex,
 ) -> PolicyIndex {
-    // The caller only resolves once every store has listed.
-    let mut index = PolicyIndex {
-        listed: true,
-        ..Default::default()
-    };
-    index.accepted = release_namespace.and_then(|release| {
+    let accepted: Option<ObjKey> = release_namespace.and_then(|release| {
         pools
             .iter()
             .filter(|p| p.namespace().as_deref() == Some(release))
@@ -560,6 +571,8 @@ pub fn resolve(
             })
             .map(|p| (release.to_string(), p.name_any()))
     });
+
+    let mut resolved_pools: HashMap<ObjKey, Arc<ResolvedPool>> = HashMap::new();
 
     // Compile every policy up front, so shared policies compile once and
     // unreferenced ones still report status and warnings.
@@ -762,7 +775,7 @@ pub fn resolve(
                 .push(name.clone());
         }
 
-        let acceptance = match (release_namespace, &index.accepted) {
+        let acceptance = match (release_namespace, &accepted) {
             (None, _) => Acceptance::Accepted,
             (Some(release), _) if release != ns => Acceptance::OutsideReleaseNamespace,
             (Some(_), Some((_, accepted))) if *accepted == name => Acceptance::Accepted,
@@ -782,12 +795,12 @@ pub fn resolve(
             destinations,
             unresolved,
         };
-        index.pools.insert((ns, name), Arc::new(resolved));
+        resolved_pools.insert((ns, name), Arc::new(resolved));
     }
 
     // Publish every policy, referenced or not, sorted so the snapshot is stable
     // for the status writer's last-written comparison.
-    let resolved_policies: Vec<Arc<ResolvedPolicy>> = policies
+    let mut resolved_policies: Vec<Arc<ResolvedPolicy>> = policies
         .iter()
         .filter_map(|p| {
             let namespace = p.namespace()?;
@@ -799,7 +812,7 @@ pub fn resolve(
             // Names are checked against the pools that use this policy.
             let attached: Vec<&ResolvedPool> = referenced_by
                 .iter()
-                .filter_map(|pool| index.pools.get(&(namespace.clone(), pool.clone())))
+                .filter_map(|pool| resolved_pools.get(&(namespace.clone(), pool.clone())))
                 .map(Arc::as_ref)
                 .collect();
             let reference_warnings = crate::lint::reference_warnings(&p.spec, &attached).warnings;
@@ -815,14 +828,11 @@ pub fn resolve(
             }))
         })
         .collect();
-    index.policies = resolved_policies;
-    index
-        .policies
-        .sort_by(|a, b| (&a.namespace, &a.name).cmp(&(&b.namespace, &b.name)));
+    resolved_policies.sort_by(|a, b| (&a.namespace, &a.name).cmp(&(&b.namespace, &b.name)));
 
     // Publish every worker set, bound or not, referenced or not, sorted like
     // the policies.
-    index.worker_sets = worker_sets
+    let mut entries: Vec<Arc<ResolvedWorkerSetEntry>> = worker_sets
         .iter()
         .filter_map(|w| {
             let namespace = w.namespace()?;
@@ -841,10 +851,14 @@ pub fn resolve(
             }))
         })
         .collect();
-    index
-        .worker_sets
-        .sort_by(|a, b| (&a.namespace, &a.name).cmp(&(&b.namespace, &b.name)));
-    index
+    entries.sort_by(|a, b| (&a.namespace, &a.name).cmp(&(&b.namespace, &b.name)));
+    // The caller only resolves once every store has listed.
+    PolicyIndex::new(
+        resolved_pools.into_values(),
+        resolved_policies,
+        entries,
+        accepted,
+    )
 }
 
 /// Find the pool a worker set became.
