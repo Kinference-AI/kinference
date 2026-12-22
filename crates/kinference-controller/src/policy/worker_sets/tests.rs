@@ -2,7 +2,7 @@ use super::*;
 use kinference_fleet_state::profile::{
     PickerConfig, PredictorConfig, ProfileTokenizeConfig, TokenizeMode,
 };
-use kinference_policy::crd::{InferenceWorkerSetSpec, KvEvents, ServiceRef};
+use kinference_resources::crd::{InferenceWorkerSetSpec, KvEvents, ServiceRef};
 
 fn profile(name: &str) -> ProfileConfig {
     ProfileConfig {
@@ -238,9 +238,9 @@ fn a_kv_events_block_with_no_port_is_rejected() {
 /// `rejection_index` projects the reason, and `bind` returns `Incomplete`.
 #[test]
 fn a_portless_kv_events_block_binds_as_incomplete() {
-    use kinference_policy::crd::{Destination, InferencePool, InferencePoolSpec};
-    use kinference_policy::resolve::{PoolIndex, rejection_index, resolve};
     use kinference_policy::resolved::UnresolvedReason;
+    use kinference_resources::crd::{Destination, InferencePool, InferencePoolSpec};
+    use kinference_resources::resolve::{PoolIndex, rejection_index, resolve};
 
     let mut spec = full_spec();
     spec.kv_events = Some(KvEvents {
@@ -383,7 +383,7 @@ fn model_discovery_sets_the_interval_and_the_static_list() {
             aliases: vec!["chat".into()],
         },
     ];
-    spec.model_discovery = Some(kinference_policy::crd::ModelDiscovery {
+    spec.model_discovery = Some(kinference_resources::crd::ModelDiscovery {
         mode: ModelDiscoveryMode::Static,
         interval: "2m".into(),
     });
@@ -411,7 +411,7 @@ fn model_discovery_sets_the_interval_and_the_static_list() {
 #[test]
 fn endpoint_mode_leaves_discovery_on() {
     let mut spec = full_spec();
-    spec.model_discovery = Some(kinference_policy::crd::ModelDiscovery::default());
+    spec.model_discovery = Some(kinference_resources::crd::ModelDiscovery::default());
     let (out, _) = desired_pools(
         &[iws("infra", "ws", spec)],
         &[profile("h100")],
@@ -425,7 +425,7 @@ fn endpoint_mode_leaves_discovery_on() {
 #[test]
 fn an_unparseable_interval_falls_back_instead_of_rejecting() {
     let mut spec = full_spec();
-    spec.model_discovery = Some(kinference_policy::crd::ModelDiscovery {
+    spec.model_discovery = Some(kinference_resources::crd::ModelDiscovery {
         mode: ModelDiscoveryMode::Endpoint,
         interval: "soon".into(),
     });

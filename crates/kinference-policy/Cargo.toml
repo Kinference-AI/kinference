@@ -1,6 +1,6 @@
 [package]
 name = "kinference-policy"
-description = "The kinference.buoyant.io CRD types and the policy logic that needs no cluster"
+description = "The policy engine and the resolved types that both processes use"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,13 +15,6 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 getrandom = { workspace = true, features = ["std"] }
-# Types only: the URL and the header name of a backend.
-http.workspace = true
-# Only `derive`: nothing here talks to a cluster.
-kube = { workspace = true, features = ["derive"] }
-k8s-openapi.workspace = true
-serde-saphyr.workspace = true
-serde_path_to_error = "0.1"
 # Only `sync`: the change signal of the published snapshot.
 tokio = { workspace = true, features = ["sync"] }
 

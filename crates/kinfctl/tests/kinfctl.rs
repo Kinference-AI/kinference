@@ -1,6 +1,6 @@
 //! `kinfctl` end to end: the real binary, real files, real exit statuses.
 //!
-//! The checks are unit-tested in `kinference-policy`'s `check/tests.rs`. These
+//! The checks are unit-tested in `kinference-resources`'s `check/tests.rs`. These
 //! cover the contract scripts rely on: which inputs are read, stdout versus
 //! stderr, and the exit statuses for "clean", "findings" and "could not check".
 

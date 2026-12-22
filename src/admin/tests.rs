@@ -266,8 +266,8 @@ async fn simulate_rejects_an_unnamespaced_policy() {
 /// An index holding one unattached policy, which needs no pool or worker set.
 fn index_with_policy(name: &str, spec: serde_json::Value) -> Arc<PolicyIndex> {
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-    use kinference_policy::crd::InferencePolicy;
     use kinference_policy::spec::InferencePolicySpec;
+    use kinference_resources::crd::InferencePolicy;
     let p = Arc::new(InferencePolicy {
         metadata: ObjectMeta {
             name: Some(name.into()),
@@ -277,7 +277,7 @@ fn index_with_policy(name: &str, spec: serde_json::Value) -> Arc<PolicyIndex> {
         spec: serde_json::from_value::<InferencePolicySpec>(spec).expect("valid spec"),
         status: None,
     });
-    Arc::new(kinference_policy::resolve::resolve(
+    Arc::new(kinference_resources::resolve::resolve(
         &[],
         &[p],
         &[],
@@ -289,7 +289,7 @@ fn index_with_policy(name: &str, spec: serde_json::Value) -> Arc<PolicyIndex> {
 }
 
 fn policy_5() -> serde_json::Value {
-    // policy-5 of the demo fleet in `crates/kinference-policy/src/check/tests.rs`.
+    // policy-5 of the demo fleet in `crates/kinference-resources/src/check/tests.rs`.
     serde_json::json!({
         "rules": [{
             "name": "batch-only-where-nothing-is-queued",
@@ -529,7 +529,7 @@ async fn an_uncomputable_prediction_is_disclosed_rather_than_shown_as_zero() {
 #[tokio::test]
 async fn a_local_worker_is_seeded_under_every_declared_alias() {
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-    use kinference_policy::crd::{
+    use kinference_resources::crd::{
         InferencePool, InferencePoolSpec, InferenceWorkerSet, InferenceWorkerSetSpec,
     };
 
@@ -544,7 +544,7 @@ async fn a_local_worker_is_seeded_under_every_declared_alias() {
         spec: serde_json::from_value::<InferenceWorkerSetSpec>(serde_json::json!({
             "serviceRef": { "name": "gemma-4-12b-vllm", "port": "http" },
             "profile": "default",
-            // the gemma-4 worker set of the demo fleet in `crates/kinference-policy/src/check/tests.rs`.
+            // the gemma-4 worker set of the demo fleet in `crates/kinference-resources/src/check/tests.rs`.
             "models": [{ "name": "google/gemma-4-12B-it", "aliases": ["gemma-4"] }],
         }))
         .expect("valid worker set spec"),
@@ -581,7 +581,7 @@ async fn a_local_worker_is_seeded_under_every_declared_alias() {
     );
 
     let store = kinference_policy::store::PolicyStore::new();
-    store.publish(Arc::new(kinference_policy::resolve::resolve(
+    store.publish(Arc::new(kinference_resources::resolve::resolve(
         &[ip],
         &[],
         &[ws],
@@ -631,7 +631,7 @@ async fn a_local_worker_is_seeded_under_every_declared_alias() {
 #[tokio::test]
 async fn a_model_term_matches_any_sibling_alias_of_the_same_upstream_model() {
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-    use kinference_policy::crd::{
+    use kinference_resources::crd::{
         InferencePool, InferencePoolSpec, InferenceWorkerSet, InferenceWorkerSetSpec,
     };
 
@@ -645,7 +645,7 @@ async fn a_model_term_matches_any_sibling_alias_of_the_same_upstream_model() {
         spec: serde_json::from_value::<InferenceWorkerSetSpec>(serde_json::json!({
             "serviceRef": { "name": "qwen-vllm", "port": "http" },
             "profile": "default",
-            // the qwen-2.5 worker set of the demo fleet in `crates/kinference-policy/src/check/tests.rs`.
+            // the qwen-2.5 worker set of the demo fleet in `crates/kinference-resources/src/check/tests.rs`.
             "models": [{
                 "name": "Qwen/Qwen2.5-32B-Instruct-AWQ",
                 "aliases": ["qwen-2.5", "qwen-simple"],
@@ -663,7 +663,7 @@ async fn a_model_term_matches_any_sibling_alias_of_the_same_upstream_model() {
         .expect("valid pool spec"),
         status: None,
     });
-    let pol = Arc::new(kinference_policy::crd::InferencePolicy {
+    let pol = Arc::new(kinference_resources::crd::InferencePolicy {
         metadata: meta("alias-policy"),
         spec: serde_json::from_value::<kinference_policy::spec::InferencePolicySpec>(
             serde_json::json!({
@@ -703,7 +703,7 @@ async fn a_model_term_matches_any_sibling_alias_of_the_same_upstream_model() {
         pool_id,
     );
     let store = kinference_policy::store::PolicyStore::new();
-    store.publish(Arc::new(kinference_policy::resolve::resolve(
+    store.publish(Arc::new(kinference_resources::resolve::resolve(
         &[ip],
         &[pol],
         &[ws],
@@ -783,7 +783,7 @@ async fn a_model_term_matches_any_sibling_alias_of_the_same_upstream_model() {
 #[tokio::test]
 async fn each_candidate_is_predicted_with_its_own_worker_sets_model() {
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-    use kinference_policy::crd::{
+    use kinference_resources::crd::{
         InferencePool, InferencePoolSpec, InferenceWorkerSet, InferenceWorkerSetSpec,
     };
 
@@ -859,9 +859,9 @@ async fn each_candidate_is_predicted_with_its_own_worker_sets_model() {
         );
     }
     let store = kinference_policy::store::PolicyStore::new();
-    store.publish(Arc::new(kinference_policy::resolve::resolve(
+    store.publish(Arc::new(kinference_resources::resolve::resolve(
         &[ip],
-        &[Arc::new(kinference_policy::crd::InferencePolicy {
+        &[Arc::new(kinference_resources::crd::InferencePolicy {
             metadata: meta("passthrough"),
             spec: serde_json::from_value(serde_json::json!({
                 "rules": [], "unmatched": "ServeLocal"
@@ -1151,7 +1151,7 @@ async fn a_backed_up_local_worker_fails_over_to_the_provider() {
 #[tokio::test]
 async fn simulate_drops_a_provider_that_does_not_speak_the_api_call() {
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-    use kinference_policy::crd::{InferencePolicy, InferencePool, InferenceProvider};
+    use kinference_resources::crd::{InferencePolicy, InferencePool, InferenceProvider};
     let meta = |name: &str| ObjectMeta {
         name: Some(name.into()),
         namespace: Some("default".into()),
@@ -1186,7 +1186,7 @@ async fn simulate_drops_a_provider_that_does_not_speak_the_api_call() {
         status: None,
     });
     let store = kinference_policy::store::PolicyStore::new();
-    store.publish(Arc::new(kinference_policy::resolve::resolve(
+    store.publish(Arc::new(kinference_resources::resolve::resolve(
         &[pool],
         &[policy],
         &[],
@@ -1546,11 +1546,11 @@ fn gemma_fleet(policy: serde_json::Value) -> axum::Router {
 /// [`gemma_fleet`], with labels on the worker set.
 fn gemma_fleet_labelled(policy: serde_json::Value, labels: &[(&str, &str)]) -> axum::Router {
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-    use kinference_policy::crd::{
+    use kinference_policy::spec::InferencePolicySpec;
+    use kinference_resources::crd::{
         InferencePolicy, InferencePool, InferencePoolSpec, InferenceWorkerSet,
         InferenceWorkerSetSpec,
     };
-    use kinference_policy::spec::InferencePolicySpec;
     let meta = |name: &str| ObjectMeta {
         name: Some(name.into()),
         namespace: Some("default".into()),
@@ -1604,7 +1604,7 @@ fn gemma_fleet_labelled(policy: serde_json::Value, labels: &[(&str, &str)]) -> a
         pool_id,
     );
     let store = kinference_policy::store::PolicyStore::new();
-    store.publish(Arc::new(kinference_policy::resolve::resolve(
+    store.publish(Arc::new(kinference_resources::resolve::resolve(
         &[ip],
         &[pol],
         &[ws],

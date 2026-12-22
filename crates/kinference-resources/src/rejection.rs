@@ -3,7 +3,7 @@
 //! The router's `worker_sets::desired_pools` produces these; `resolve`
 //! projects them into the reasons status reports.
 
-use super::PoolKey;
+use kinference_policy::PoolKey;
 
 /// Why a worker set could not be materialized.
 ///

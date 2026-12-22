@@ -14,18 +14,18 @@ use std::error::Error as StdError;
 use std::sync::{Arc, Mutex};
 
 use kinference_policy::PoolId;
-use kinference_policy::crd::{
-    Condition, ContextWindow, EndpointCounts, InferencePolicy, InferencePolicyStatus,
-    InferencePool, InferencePoolStatus, InferenceProvider, InferenceProviderStatus,
-    InferenceWorkerSet, InferenceWorkerSetStatus, KvEventsStatus, PoolModelStatus,
-    UnresolvedDestination, WorkerSetModelStatus,
-};
 use kinference_policy::resolved::SecretRef;
 use kinference_policy::resolved::{
     Acceptance, DanglingPolicy, ResolvedPolicy, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
     UnresolvedReason,
 };
-use kinference_policy::secrets::{SecretIndex, SecretStore, TLS_CERT_KEY};
+use kinference_resources::crd::{
+    Condition, ContextWindow, EndpointCounts, InferencePolicy, InferencePolicyStatus,
+    InferencePool, InferencePoolStatus, InferenceProvider, InferenceProviderStatus,
+    InferenceWorkerSet, InferenceWorkerSetStatus, KvEventsStatus, PoolModelStatus,
+    UnresolvedDestination, WorkerSetModelStatus,
+};
+use kinference_resources::secrets::{SecretIndex, SecretStore, TLS_CERT_KEY};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -277,8 +277,8 @@ pub fn desired_pool_status(
         }
         (Some(DanglingPolicy::WrongKind { name, group, kind }), _) => format!(
             "policyRef `{name}` names {group}/{kind}, not {}/{}; serving without policy",
-            kinference_policy::resolve::POLICY_GROUP,
-            kinference_policy::resolve::POLICY_KIND
+            kinference_resources::resolve::POLICY_GROUP,
+            kinference_resources::resolve::POLICY_KIND
         ),
         (None, 0) => "all destinations and the policyRef resolved".to_string(),
         (None, n) => format!("{n} destination(s) did not resolve"),
@@ -366,7 +366,7 @@ pub fn desired_pool_status(
 /// Everything derived from a pool is cleared rather than omitted, so stale
 /// counts from before the rejection don't linger.
 pub fn rejected_worker_set_status(
-    reason: &kinference_policy::rejection::RejectReason,
+    reason: &kinference_resources::rejection::RejectReason,
     referenced_by: &[String],
     previous: Option<&InferenceWorkerSetStatus>,
 ) -> InferenceWorkerSetStatus {

@@ -2,8 +2,8 @@ use super::*;
 use crate::api::recorded::{Key, Recorded, Write, key};
 use kinference_policy::compile::CompiledPolicy;
 use kinference_policy::resolved::{Unresolved, UnresolvedReason};
-use kinference_policy::secrets::{SecretIndex, SecretStore};
 use kinference_policy::spec::{InferencePolicySpec, ModelAlias};
+use kinference_resources::secrets::{SecretIndex, SecretStore};
 
 fn dest(name: &str, aliases: &[(&str, &str)]) -> ResolvedWorkerSet {
     ResolvedWorkerSet {
@@ -115,7 +115,7 @@ fn no_condition_message_has_a_double_space() {
     );
     collect(
         &rejected_worker_set_status(
-            &kinference_policy::rejection::RejectReason::MissingProfile,
+            &kinference_resources::rejection::RejectReason::MissingProfile,
             &[],
             None,
         )
@@ -183,7 +183,7 @@ fn state_tokens_compose_across_the_kinds() {
 
     // A rejection stands alone, without `NotReady`.
     let broken = rejected_worker_set_status(
-        &kinference_policy::rejection::RejectReason::MissingProfile,
+        &kinference_resources::rejection::RejectReason::MissingProfile,
         &[],
         None,
     );
@@ -272,7 +272,7 @@ fn provider(backend: serde_json::Value) -> ResolvedProvider {
         spec["baseURL"] = "https://api.example.com".into();
     }
     let spec = serde_json::from_value(spec).expect("a provider spec");
-    let backend = kinference_policy::backend::validate(&spec).expect("a backend");
+    let backend = kinference_resources::backend::validate(&spec).expect("a backend");
     ResolvedProvider {
         name: "openai".into(),
         namespace: "prod".into(),
@@ -561,7 +561,7 @@ fn an_unbound_worker_set_reports_the_reason_it_did_not_bind() {
 /// A rejected set keeps `referencedBy`.
 #[test]
 fn a_rejected_worker_set_still_reports_who_named_it() {
-    let reason = kinference_policy::rejection::RejectReason::MissingProfile;
+    let reason = kinference_resources::rejection::RejectReason::MissingProfile;
     let s = rejected_worker_set_status(&reason, &["chat".to_string()], None);
     assert_eq!(s.referenced_by, vec!["chat".to_string()]);
     assert_eq!(cond(&s, "Accepted").status, "False");
@@ -582,7 +582,7 @@ fn unreferenced_status_is_stable_across_reconciles() {
 
 #[test]
 fn a_rejected_worker_set_reports_why_and_clears_its_counts() {
-    let reason = kinference_policy::rejection::RejectReason::UnknownProfile {
+    let reason = kinference_resources::rejection::RejectReason::UnknownProfile {
         defined: vec!["h100".into(), "a100".into()],
     };
     let st = rejected_worker_set_status(&reason, &[], None);
@@ -609,7 +609,7 @@ fn a_rejected_worker_set_reports_why_and_clears_its_counts() {
 /// A persistent rejection keeps its `lastTransitionTime`.
 #[test]
 fn a_persistent_rejection_does_not_rewrite_its_transition_time() {
-    let reason = kinference_policy::rejection::RejectReason::MissingProfile;
+    let reason = kinference_resources::rejection::RejectReason::MissingProfile;
     let first = rejected_worker_set_status(&reason, &[], None);
     let second = rejected_worker_set_status(&reason, &[], Some(&first));
     assert_eq!(
@@ -910,7 +910,7 @@ fn recorded_cluster() -> (Recorded, Arc<kinference_policy::resolved::PolicyIndex
 fn recorded_cluster_with(
     provider_spec: serde_json::Value,
 ) -> (Recorded, Arc<kinference_policy::resolved::PolicyIndex>) {
-    use kinference_policy::crd::{
+    use kinference_resources::crd::{
         Destination, InferencePoolSpec, InferenceWorkerSetSpec, PolicyRef, ServiceRef,
     };
     let pool = InferencePool {
@@ -958,7 +958,7 @@ fn recorded_cluster_with(
         spec: Default::default(),
         status: None,
     };
-    let index = kinference_policy::resolve::resolve(
+    let index = kinference_resources::resolve::resolve(
         &[Arc::new(pool.clone())],
         &[Arc::new(policy.clone())],
         &[Arc::new(set.clone())],

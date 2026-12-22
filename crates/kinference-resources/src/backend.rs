@@ -5,7 +5,7 @@
 //! every such spec is an [`InvalidBackend`] here.
 
 use crate::crd::{InferenceProviderSpec, ProviderAuth, ProviderTls, SecretKeyReference};
-use crate::resolved::{
+use kinference_policy::resolved::{
     API_KEY_SECRET_FIELD, Alpn, BackendAuth, BackendTls, ClientAuthMethod, InvalidBackend,
     OAUTH2_SECRET_FIELD, ProviderBackend, SecretKeyRef,
 };

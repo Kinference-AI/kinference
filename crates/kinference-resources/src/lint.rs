@@ -10,10 +10,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::predicate::{AttrKind, Matcher};
-use super::resolved::{ResolvedDestination, ResolvedPool};
-use super::spec::{BackendType, InferencePolicySpec};
-use super::warning::{PolicyWarning, WarningCode, did_you_mean};
+use kinference_policy::predicate::{AttrKind, Matcher};
+use kinference_policy::resolved::{ResolvedDestination, ResolvedPool};
+use kinference_policy::spec::{BackendType, InferencePolicySpec};
+use kinference_policy::warning::{PolicyWarning, WarningCode, did_you_mean};
 
 /// The result of checking one policy's names against a set of pools.
 #[derive(Debug, Default)]
@@ -357,7 +357,7 @@ impl Checker<'_, '_> {
     }
 
     fn model(&mut self, name: &str, path: &str, rule: &str) {
-        if name == super::AUTO_MODEL {
+        if name == kinference_policy::AUTO_MODEL {
             self.out.push(PolicyWarning::new(
                 WarningCode::UnknownModel,
                 path,

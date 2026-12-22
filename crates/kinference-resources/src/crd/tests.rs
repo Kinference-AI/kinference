@@ -1,5 +1,5 @@
 use super::*;
-use crate::spec::Unmatched;
+use kinference_policy::spec::Unmatched;
 
 /// The YAML in `charts/kinference-crds/templates/` is the contract; these check
 /// that our types deserialize its examples.

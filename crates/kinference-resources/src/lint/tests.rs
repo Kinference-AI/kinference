@@ -1,8 +1,8 @@
 use super::*;
-use crate::PoolId;
-use crate::PoolKey;
 use crate::crd::{InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet};
 use crate::resolve::{PoolIndex, resolve};
+use kinference_policy::PoolId;
+use kinference_policy::PoolKey;
 use serde_json::json;
 use std::sync::Arc;
 

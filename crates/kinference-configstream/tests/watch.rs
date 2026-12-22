@@ -12,10 +12,10 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kinference_configstream::server::{BlockSource, Listener, LoadSource, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
 use kinference_configstream::translate::{Fleet, translate};
-use kinference_policy::crd::{InferencePool, InferenceProvider};
-use kinference_policy::resolve::{PoolIndex, RejectionIndex, resolve};
 use kinference_policy::resolved::PolicyIndex;
-use kinference_policy::secrets::SecretIndex;
+use kinference_resources::crd::{InferencePool, InferenceProvider};
+use kinference_resources::resolve::{PoolIndex, RejectionIndex, resolve};
+use kinference_resources::secrets::SecretIndex;
 use tokio_util::sync::CancellationToken;
 
 fn hello(client_id: &str) -> pb::ConfigRequest {

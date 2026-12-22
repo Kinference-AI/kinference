@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 kinference-policy.workspace = true
+kinference-resources.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 

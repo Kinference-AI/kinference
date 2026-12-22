@@ -4,7 +4,7 @@ use gateway_cp_proto::v1 as pb;
 use kinference_fleet::discovery::WorkerConfig;
 use kinference_fleet_state::pool::{Pool, test_pool};
 use kinference_fleet_state::samples::{ModelEntry, ModelsInfo};
-use kinference_policy::secrets::SecretIndex;
+use kinference_resources::secrets::SecretIndex;
 
 use super::*;
 use crate::fixtures::{index, index_with, pool, pool_with, provider, secret, worker_set};

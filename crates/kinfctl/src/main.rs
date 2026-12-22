@@ -6,7 +6,7 @@
 //! code, `-o json` is a documented schema, and the exit status alone says
 //! whether there is anything to fix.
 //!
-//! All the judgement lives in [`kinference_policy::check`]; this crate reads
+//! All the judgement lives in [`kinference_resources::check`]; this crate reads
 //! files and prints.
 
 mod version;
@@ -16,8 +16,8 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use kinference_policy::check::{self, Input, NameCheckSkip, Options, Report};
 use kinference_policy::warning::WarningCode;
+use kinference_resources::check::{self, Input, NameCheckSkip, Options, Report};
 
 /// Exit statuses. "Found problems" and "could not look" differ, so a script
 /// never mistakes an unreadable file for a clean one.

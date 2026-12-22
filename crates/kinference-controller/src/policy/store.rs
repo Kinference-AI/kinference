@@ -9,11 +9,11 @@ use std::error::Error as StdError;
 use std::sync::Arc;
 
 use futures::TryStreamExt;
-use kinference_policy::crd::{
+use kinference_policy::store::PolicyStore;
+use kinference_resources::crd::{
     InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet,
 };
-use kinference_policy::resolve::{PoolIndex, rejection_index, resolve};
-use kinference_policy::store::PolicyStore;
+use kinference_resources::resolve::{PoolIndex, rejection_index, resolve};
 use kube::runtime::WatchStreamExt;
 use kube::runtime::reflector;
 use kube::runtime::watcher;

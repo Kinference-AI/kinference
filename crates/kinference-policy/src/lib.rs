@@ -20,14 +20,10 @@
 //!   provider's health comes from the caller (see [`provider_health`]).
 //!   Only the config stream reads the backend.
 //!
-//! This crate holds the resource types and everything that can be computed
-//! without a cluster. `kinfctl` builds on it, and the router imports it; the
-//! controller holds the watchers and status writers.
+//! This crate holds the part of routing policy that both processes use, and
+//! names no Kubernetes type. The resource types, `resolve` and the manifest
+//! checks live in `kinference-resources`.
 //!
-//! - `backend`: the checks of a backend's URL, TLS settings and credential
-//!   settings.
-//! - [`crd`]: the resource types. `charts/kinference-crds/templates/*.yaml` is
-//!   the source of truth.
 //! - [`spec`]: the spec of an `InferencePolicy` and the spec types that the
 //!   data plane reads.
 //! - `predicate`: the predicate grammar, compiled to a typed AST once per
@@ -36,31 +32,18 @@
 //! - `engine`: candidate generation, exclusion, selection.
 //! - `explain`: a rendered trace of what `engine` decided and why.
 //! - [`key`]: the keys of an `InferencePool` and of a Secret.
-//! - `resolve`: the CRDs to the resolved snapshot, as a pure function.
 //! - [`resolved`]: the types of the resolved snapshot.
-//! - `secrets`: the Secrets that the config stream reads, and their store.
 //! - `store`: the holder of the resolved snapshot the controller publishes.
-//! - `rejection`: why a worker set produced no pool.
 //! - `provider_health`: what callers report about off-cluster destinations.
-//! - `lint` and `warning`: name checks against the pools a policy serves, and
-//!   the warnings they and `compile` produce.
-//! - `check`: validation of manifests before they are applied, behind
-//!   `kinfctl check`.
+//! - `warning`: the warnings that `compile` and the name checks produce.
 
-pub mod backend;
-pub mod check;
 pub mod compile;
-pub mod crd;
 pub mod engine;
 pub mod explain;
 pub mod key;
-pub mod lint;
 pub mod predicate;
 pub mod provider_health;
-pub mod rejection;
-pub mod resolve;
 pub mod resolved;
-pub mod secrets;
 pub mod spec;
 pub mod store;
 pub mod warning;

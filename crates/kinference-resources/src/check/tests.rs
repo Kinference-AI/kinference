@@ -1,5 +1,5 @@
 use super::*;
-use crate::warning::WarningCode;
+use kinference_policy::warning::WarningCode;
 
 fn input(source: &str, text: &str) -> Input {
     Input {

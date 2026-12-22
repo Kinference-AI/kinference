@@ -1,0 +1,27 @@
+[package]
+name = "kinference-resources"
+description = "The kinference.buoyant.io resource types, and the checks and the resolution that read them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+kinference-policy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Types only: the URL and the header name of a backend.
+http.workspace = true
+# Only `derive`: nothing here talks to a cluster.
+kube = { workspace = true, features = ["derive"] }
+k8s-openapi.workspace = true
+serde-saphyr.workspace = true
+serde_path_to_error = "0.1"
+# Only `sync`: the change signal of the Secret store.
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+kinference-policy = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

@@ -15,24 +15,24 @@ use std::sync::Arc;
 
 use kube::{Resource, ResourceExt};
 
-use super::PoolId;
 use super::backend;
-use super::compile::CompiledPolicy;
 use super::crd::{InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet};
-use super::resolved::{
+use kinference_policy::PoolId;
+use kinference_policy::compile::CompiledPolicy;
+use kinference_policy::resolved::{
     Acceptance, DanglingPolicy, ObjKey, PolicyIndex, ResolvedDestination, ResolvedPolicy,
     ResolvedPool, ResolvedProvider, ResolvedWorkerSet, ResolvedWorkerSetEntry, Unresolved,
     UnresolvedReason,
 };
-use super::spec::{ApiFormat, InferencePolicySpec, ProviderModel};
+use kinference_policy::spec::{ApiFormat, InferencePolicySpec, ProviderModel};
 
 /// Which pool each worker set became, keyed by namespaced identity. Built from
 /// the current pool set on every resolve.
-pub type PoolIndex = BTreeMap<super::PoolKey, PoolId>;
+pub type PoolIndex = BTreeMap<kinference_policy::PoolKey, PoolId>;
 
 /// Why each worker set that produced no pool was refused, as recorded by the
 /// router's `worker_sets::desired_pools`.
-pub type RejectionIndex = BTreeMap<super::PoolKey, UnresolvedReason>;
+pub type RejectionIndex = BTreeMap<kinference_policy::PoolKey, UnresolvedReason>;
 
 /// Project the resolver's rejections into the reasons status reports.
 pub fn rejection_index(rejections: &[super::rejection::Rejection]) -> RejectionIndex {
@@ -384,7 +384,7 @@ fn bind(
     rejections: &RejectionIndex,
 ) -> Result<ResolvedWorkerSet, UnresolvedReason> {
     let namespace = ws.namespace().unwrap_or_default();
-    let key = super::PoolKey::namespaced(&namespace, ws.name_any());
+    let key = kinference_policy::PoolKey::namespaced(&namespace, ws.name_any());
     let pool_id = *pools_by_key.get(&key).ok_or_else(|| {
         rejections
             .get(&key)
