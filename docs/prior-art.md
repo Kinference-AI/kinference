@@ -147,3 +147,20 @@ what it is and where its design decisions are written down.
 - kube-rs, `kube-rs/kube`. The client, the runtime and the controller
   patterns that `kinference-controller` uses. Bears on the watch, the
   reconcile and leader election.
+
+## Workspace layout
+
+- Cargo, `rust-lang/cargo`. The reference page on the resolver says
+  how one build unifies the features of several packages. Bears on a
+  feature flag for a dependency of one binary.
+- rust-analyzer, `rust-lang/rust-analyzer`. A flat `crates/` directory
+  in which the folder name is the crate name. The post "Large Rust
+  Workspaces" on `matklad.github.io` gives the reasons. Bears on how
+  the workspace groups its crates.
+- Neon, `neondatabase/neon`. A control plane, storage nodes and a
+  proxy in one workspace, with one directory for each process and
+  shared crates under `libs/`. Bears on the same question.
+- Deno, `denoland/deno`. Directories by role and one product prefix in
+  every crate name. Bears on the same question.
+- Rust compiler, `rust-lang/rust`. Pull request 74862 moved every
+  compiler crate in one change. Bears on the cost of a move.
