@@ -50,6 +50,12 @@ service:
   # The config stream, which gatewayd reads.
   gatewayPort: 8443
 
+admin:
+  # A headless Service named <fullname>-admin on service.adminPort, so a
+  # client can find every replica's admin listener in its EndpointSlices.
+  headlessService:
+    enabled: true
+
 rbac:
   create: true
 

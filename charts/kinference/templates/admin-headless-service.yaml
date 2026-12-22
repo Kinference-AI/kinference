@@ -1,0 +1,20 @@
+{{- if .Values.admin.headlessService.enabled }}
+# Headless, so the EndpointSlices list every replica's own address. A
+# client that needs each replica's /api/fleet discovers the pods here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kinference.fullname" . }}-admin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kinference.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "kinference.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: admin
+      port: {{ .Values.service.adminPort }}
+      targetPort: admin
+      protocol: TCP
+{{- end }}
