@@ -13,10 +13,11 @@ use super::*;
 pub(crate) use crate::tokenizer::test_support::Render;
 use crate::tokenizer::test_support::{FakeRender, worker};
 use kinference_fleet_state::pool::{PoolMap, PoolRegistry, test_spec};
-use kinference_policy::crd::{
-    InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet,
+use kinference_policy::compile::CompiledPolicy;
+use kinference_policy::resolved::{
+    Acceptance, PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
 };
-use kinference_policy::resolved::PolicyIndex;
+use kinference_policy::spec::{ApiFormat, InferencePolicySpec, ModelAlias, ProviderModel};
 use kinference_policy::store::PolicyStore;
 use kinference_policy::{PoolId, PoolKey, PoolRef, RequestIdentity};
 
@@ -42,7 +43,7 @@ enum Policy {
 
 pub(crate) struct ServiceBuilder {
     pools: Vec<PoolFixture>,
-    providers: Vec<(String, &'static str, serde_json::Value)>,
+    providers: Vec<(String, ApiFormat, serde_json::Value)>,
     provider_path: Option<String>,
     policy: Policy,
     render: Render,
@@ -105,13 +106,15 @@ impl ServiceBuilder {
     /// An `InferenceProvider` among the pool's destinations; `models` is its
     /// `spec.models`.
     pub(crate) fn provider(mut self, name: &str, models: serde_json::Value) -> Self {
-        self.providers.push((name.into(), "OpenAI", models));
+        self.providers
+            .push((name.into(), ApiFormat::OpenAI, models));
         self
     }
 
     /// [`Self::provider`], with `api: Anthropic`.
     pub(crate) fn anthropic_provider(mut self, name: &str, models: serde_json::Value) -> Self {
-        self.providers.push((name.into(), "Anthropic", models));
+        self.providers
+            .push((name.into(), ApiFormat::Anthropic, models));
         self
     }
 
@@ -142,8 +145,7 @@ impl ServiceBuilder {
         ));
         let pool_registry = PoolRegistry::new();
         let models = Arc::new(ModelIndex::new());
-        let (mut pools, mut worker_sets, mut dests) = (Vec::new(), Vec::new(), Vec::new());
-        let mut bound = BTreeMap::new();
+        let (mut pools, mut dests) = (Vec::new(), Vec::new());
         // Numbered across pools, so the first worker of the first pool is 1.
         let mut id = 0;
         for f in &self.pools {
@@ -163,18 +165,23 @@ impl ServiceBuilder {
                     .register(id, worker(&f.model, addr, f.ready, http_url.clone()));
             }
             models.associate(p.id, &f.name, std::slice::from_ref(&f.model));
-            bound.insert(spec.key.clone(), p.id);
-            let aliases: Vec<serde_json::Value> = f
+            let aliases = f
                 .aliases
                 .iter()
-                .map(|(u, a)| serde_json::json!({"name": u, "aliases": a}))
+                .map(|(upstream, aliases)| ModelAlias {
+                    name: Some(upstream.clone()),
+                    aliases: aliases.clone(),
+                })
                 .collect();
-            worker_sets.push(cr::<InferenceWorkerSet>(serde_json::json!({
-                "apiVersion": "kinference.buoyant.io/v1alpha1", "kind": "InferenceWorkerSet",
-                "metadata": {"name": f.name, "namespace": "default"},
-                "spec": {"serviceRef": {"name": f.name}, "models": aliases}
-            })));
-            dests.push(serde_json::json!({"kind": "InferenceWorkerSet", "name": f.name}));
+            dests.push(ResolvedDestination::Local(ResolvedWorkerSet {
+                name: f.name.clone(),
+                namespace: "default".into(),
+                labels: BTreeMap::new(),
+                pool_id: p.id,
+                service_name: f.name.clone(),
+                kv_events_declared: false,
+                aliases,
+            }));
             pools.push(p);
         }
         pool_registry.publish(Arc::new(PoolMap::from_pools(pools.clone())));
@@ -196,40 +203,37 @@ impl ServiceBuilder {
                 Some(store)
             }
             Policy::Spec(spec) => {
-                let mut provs = Vec::new();
-                for (name, api, models) in &self.providers {
-                    let mut provider = serde_json::json!({
-                        "apiVersion": "kinference.buoyant.io/v1alpha1", "kind": "InferenceProvider",
-                        "metadata": {"name": name, "namespace": "default"},
-                        "spec": {"baseURL": format!("https://{name}.example.com"), "api": api,
-                                 "models": models}
-                    });
-                    if let Some(path) = &self.provider_path {
-                        provider["spec"]["path"] = path.as_str().into();
-                    }
-                    provs.push(cr::<InferenceProvider>(provider));
-                    dests.push(serde_json::json!({"kind": "InferenceProvider", "name": name}));
+                for (name, api, models) in self.providers {
+                    let models: Vec<ProviderModel> =
+                        serde_json::from_value(models).expect("valid provider models");
+                    dests.push(ResolvedDestination::Provider(ResolvedProvider {
+                        name,
+                        namespace: "default".into(),
+                        uid: None,
+                        labels: BTreeMap::new(),
+                        backend: None,
+                        api,
+                        path: self.provider_path.clone(),
+                        models,
+                    }));
                 }
-                let pool = cr::<InferencePool>(serde_json::json!({
-                    "apiVersion": "kinference.buoyant.io/v1alpha1", "kind": "InferencePool",
-                    "metadata": {"name": "pool", "namespace": "default"},
-                    "spec": {"destinations": dests, "policyRef": {"name": "p"}}
-                }));
-                let policy = cr::<InferencePolicy>(serde_json::json!({
-                    "apiVersion": "kinference.buoyant.io/v1alpha1", "kind": "InferencePolicy",
-                    "metadata": {"name": "p", "namespace": "default"},
-                    "spec": spec
-                }));
+                let spec: InferencePolicySpec =
+                    serde_json::from_value(spec).expect("a valid policy spec");
+                let pool = ResolvedPool {
+                    namespace: "default".into(),
+                    name: "pool".into(),
+                    acceptance: Acceptance::Accepted,
+                    uid: None,
+                    resource_version: String::new(),
+                    generation: None,
+                    policy: Arc::new(CompiledPolicy::compile("p", &spec)),
+                    policy_source: Some(Arc::new(spec)),
+                    dangling_policy: None,
+                    destinations: dests,
+                    unresolved: Vec::new(),
+                };
                 let store = PolicyStore::new();
-                store.publish(Arc::new(kinference_policy::resolve::resolve(
-                    &[pool],
-                    &[policy],
-                    &worker_sets,
-                    &provs,
-                    None,
-                    &bound,
-                    &Default::default(),
-                )));
+                store.publish(Arc::new(PolicyIndex::from_pools([Arc::new(pool)])));
                 Some(store)
             }
         };
@@ -341,8 +345,4 @@ impl TestService {
     pub(crate) fn render_peak_concurrency(&self) -> usize {
         self.render.as_ref().map_or(0, FakeRender::peak_concurrency)
     }
-}
-
-fn cr<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> Arc<T> {
-    Arc::new(serde_json::from_value(v).expect("valid fixture"))
 }
