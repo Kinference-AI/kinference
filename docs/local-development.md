@@ -181,6 +181,10 @@ newest `observed_at`. A value is `null` when it is unknown, such as
 `kv_cache_usage` before the first scrape. `aliases` stays empty when policy
 is off, since only an `InferenceWorkerSet` declares aliases.
 
+The chart's headless Service lists every replica's admin port in its
+EndpointSlices. The chart names that Service after the release, with an
+`-admin` suffix: `kinference-admin` for a release named `kinference`.
+
 ## Iterate
 
 A code change means a new image, which you load into the cluster, and a
