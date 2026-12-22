@@ -258,6 +258,32 @@ fn policy_spec_json_is_pinned() {
     );
 }
 
+/// The hand-written root names the resource that the chart's CRD declares.
+#[test]
+fn policy_root_names_the_resource() {
+    use kube::Resource;
+    assert_eq!(InferencePolicy::kind(&()), "InferencePolicy");
+    assert_eq!(
+        InferencePolicy::api_version(&()),
+        "kinference.buoyant.io/v1alpha1"
+    );
+    assert_eq!(
+        InferencePolicy::url_path(&(), Some("ns")),
+        "/apis/kinference.buoyant.io/v1alpha1/namespaces/ns/inferencepolicies"
+    );
+
+    let policy: InferencePolicy = serde_json::from_value(serde_json::json!({
+        "apiVersion": "kinference.buoyant.io/v1alpha1",
+        "kind": "InferencePolicy",
+        "metadata": {"name": "p", "namespace": "ns"},
+        "spec": {"unmatched": "Reject"}
+    }))
+    .unwrap();
+    assert_eq!(policy.meta().name.as_deref(), Some("p"));
+    assert_eq!(policy.spec.unmatched, Unmatched::Reject);
+    assert!(policy.status.is_none());
+}
+
 /// An absent provider `path` means "dispatch on whatever the client sent", so
 /// it stays `None`.
 #[test]

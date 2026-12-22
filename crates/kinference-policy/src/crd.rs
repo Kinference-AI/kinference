@@ -24,9 +24,11 @@
 //! `[*]` printer column renders only the first array element, and it is never
 //! empty once written, so a blank column means no status was written.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use kube::CustomResource;
+use kube::core::{NamespaceResourceScope, ObjectMeta};
 use serde::{Deserialize, Serialize};
 
 /// Untyped predicate payload, compiled by `super::predicate`.
@@ -480,17 +482,7 @@ pub struct Condition {
 /// How to choose, given the worker sets an `InferencePool` allows. The only
 /// object a tenant needs write access to. Rules are first-match-wins in list
 /// order.
-#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize)]
-#[kube(
-    group = "kinference.buoyant.io",
-    version = "v1alpha1",
-    kind = "InferencePolicy",
-    plural = "inferencepolicies",
-    shortname = "infpol",
-    namespaced,
-    status = "InferencePolicyStatus",
-    schema = "disabled"
-)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InferencePolicySpec {
     /// `ServeLocal` (default) is fail-open. A rule set meant to enumerate must
@@ -789,6 +781,46 @@ pub struct InferencePolicyStatus {
     pub warnings: Vec<String>,
     #[serde(default)]
     pub conditions: Vec<Condition>,
+}
+
+/// The `InferencePolicy` resource. Written by hand, because the data plane
+/// reads [`InferencePolicySpec`] and a derive on the spec would give the
+/// data plane `kube`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct InferencePolicy {
+    pub metadata: ObjectMeta,
+    pub spec: InferencePolicySpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<InferencePolicyStatus>,
+}
+
+impl kube::Resource for InferencePolicy {
+    type DynamicType = ();
+    type Scope = NamespaceResourceScope;
+
+    fn kind(_: &()) -> Cow<'_, str> {
+        "InferencePolicy".into()
+    }
+
+    fn group(_: &()) -> Cow<'_, str> {
+        "kinference.buoyant.io".into()
+    }
+
+    fn version(_: &()) -> Cow<'_, str> {
+        "v1alpha1".into()
+    }
+
+    fn plural(_: &()) -> Cow<'_, str> {
+        "inferencepolicies".into()
+    }
+
+    fn meta(&self) -> &ObjectMeta {
+        &self.metadata
+    }
+
+    fn meta_mut(&mut self) -> &mut ObjectMeta {
+        &mut self.metadata
+    }
 }
 
 // ---------------------------------------------------------------------------
