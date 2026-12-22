@@ -1260,12 +1260,19 @@ fn app_with(
 ) -> (axum::Router, prometheus::Registry) {
     let metrics = Arc::new(kinference_fleet_state::samples::MetricsRegistry::new());
     let registry = metrics::registry();
+    let fleet_api = fleet_api::FleetApiState {
+        instance: test_instance(),
+        pools: pools.clone(),
+        metrics: metrics.clone(),
+        policy: policy.clone(),
+    };
     let state = AppState {
         pools: pools.clone(),
         policy: policy.clone(),
         registry: registry.clone(),
         gauges: FleetGauges::new(pools.clone(), metrics.clone(), &registry),
         policy_api: policy_api::PolicyApiState::new(policy, pools, metrics),
+        fleet_api,
     };
     (router(state), registry)
 }
@@ -1753,10 +1760,12 @@ async fn the_policy_api_changes_no_metric() {
         assert_eq!(v["verdict"], "chosen", "the burst must really run: {v}");
     }
     let _ = call(&app, "GET", "/api/nope", None, Body::empty()).await;
+    let (s, _, _) = call(&app, "GET", "/api/fleet", None, Body::empty()).await;
+    assert_eq!(s, StatusCode::OK);
     assert_eq!(
         before,
         scrape(app).await,
-        "the policy API must not move a metric"
+        "the policy and fleet APIs must not move a metric"
     );
 }
 
@@ -1782,5 +1791,302 @@ async fn simulation_gives_candidates_their_destination_labels() {
     assert_eq!(
         v["verdict"], "chosen",
         "the label tier must admit the set: {v}"
+    );
+}
+
+// ── Fleet API ─────────────────────────────────────────────────────────────
+
+fn test_instance() -> Instance {
+    Instance {
+        pod: "kinference-0".into(),
+        boot_id: "0123456789abcdef0123456789abcdef".into(),
+    }
+}
+
+/// The JSON keys and value types are the contract that a client parses.
+#[test]
+fn the_fleet_view_serializes_with_stable_snake_case_keys() {
+    use fleet_api::{ContextWindow, FleetView, ModelView, WorkerState, WorkerView};
+    let view = FleetView {
+        instance: test_instance(),
+        observed_at: "2026-11-08T12:00:00.000Z".into(),
+        models: vec![ModelView {
+            name: "google/gemma-4-12B-it".into(),
+            aliases: vec!["gemma-4".into()],
+            context_window: Some(ContextWindow {
+                min: 8192,
+                max: 8192,
+            }),
+            endpoints_ready: 1,
+            endpoints_not_ready: 0,
+            served_by: vec!["gemma-4-12b".into()],
+        }],
+        workers: vec![WorkerView {
+            endpoint: "10.0.0.1:8000".into(),
+            worker_id: "w-1".into(),
+            pod: None,
+            workerset: "gemma-4-12b".into(),
+            models: vec!["google/gemma-4-12B-it".into()],
+            ready: true,
+            state: WorkerState::Unresponsive,
+            kv_cache_usage: Some(0.5),
+            queued_prompts: None,
+            observed_at: Some("2026-11-08T11:59:59.000Z".into()),
+        }],
+    };
+    assert_eq!(
+        serde_json::to_value(&view).unwrap(),
+        serde_json::json!({
+            "instance": {"pod": "kinference-0", "boot_id": "0123456789abcdef0123456789abcdef"},
+            "observed_at": "2026-11-08T12:00:00.000Z",
+            "models": [{
+                "name": "google/gemma-4-12B-it",
+                "aliases": ["gemma-4"],
+                "context_window": {"min": 8192, "max": 8192},
+                "endpoints_ready": 1,
+                "endpoints_not_ready": 0,
+                "served_by": ["gemma-4-12b"],
+            }],
+            "workers": [{
+                "endpoint": "10.0.0.1:8000",
+                "worker_id": "w-1",
+                "pod": null,
+                "workerset": "gemma-4-12b",
+                "models": ["google/gemma-4-12B-it"],
+                "ready": true,
+                "state": "unresponsive",
+                "kv_cache_usage": 0.5,
+                "queued_prompts": null,
+                "observed_at": "2026-11-08T11:59:59.000Z",
+            }],
+        })
+    );
+}
+
+#[test]
+fn a_boot_id_is_32_hex_digits_and_differs_per_instance() {
+    let a = Instance::new("p".into());
+    let b = Instance::new("p".into());
+    assert_eq!(a.boot_id.len(), 32);
+    assert!(a.boot_id.chars().all(|c| c.is_ascii_hexdigit()), "{a:?}");
+    assert_ne!(a.boot_id, b.boot_id);
+}
+
+/// A gemma-4 worker set with an alias, one ready worker that has been
+/// scraped and one cold worker that has not, and the policy snapshot that
+/// declares the alias.
+fn aliased_fleet() -> (
+    Arc<PoolRegistry>,
+    Arc<kinference_fleet_state::samples::MetricsRegistry>,
+    Arc<kinference_policy::store::PolicyStore>,
+) {
+    use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+    use kinference_fleet_state::samples::{ModelEntry, ModelsInfo};
+    use kinference_resources::crd::{
+        InferencePool, InferencePoolSpec, InferenceWorkerSet, InferenceWorkerSetSpec,
+    };
+    let meta = |name: &str| ObjectMeta {
+        name: Some(name.into()),
+        namespace: Some("default".into()),
+        ..Default::default()
+    };
+    let ws = Arc::new(InferenceWorkerSet {
+        metadata: meta("gemma-4-12b"),
+        spec: serde_json::from_value::<InferenceWorkerSetSpec>(serde_json::json!({
+            "serviceRef": { "name": "gemma-4-12b-vllm", "port": "http" },
+            "profile": "default",
+            "models": [{ "name": "google/gemma-4-12B-it", "aliases": ["gemma-4"] }],
+        }))
+        .unwrap(),
+        status: None,
+    });
+    let ip = Arc::new(InferencePool {
+        metadata: meta("inference-local"),
+        spec: serde_json::from_value::<InferencePoolSpec>(serde_json::json!({
+            "destinations": [{ "kind": "InferenceWorkerSet", "name": "gemma-4-12b" }],
+        }))
+        .unwrap(),
+        status: None,
+    });
+
+    let upstream = "google/gemma-4-12B-it";
+    let live = pool("gemma-4-12b");
+    let mut warm = ready_entry();
+    warm.current_models = vec![upstream.into()];
+    warm.model_name_hint = Some(upstream.into());
+    warm.pod_name = Some("gemma-4-12b-0".into());
+    live.registry.register(1, warm);
+    let mut cold = ready_entry();
+    cold.worker_id_str = "w-2".into();
+    cold.score_addr = "10.0.0.2:8000".into();
+    cold.current_models = vec![];
+    cold.model_name_hint = Some(upstream.into());
+    cold.initial_sync_complete = false;
+    live.registry.register(2, cold);
+
+    let metrics = Arc::new(kinference_fleet_state::samples::MetricsRegistry::new());
+    metrics.record_sample_for_test(
+        1,
+        kinference_fleet_state::samples::MetricsSample {
+            waiting_mean: 1.5,
+            kv_cache_usage_mean: 0.25,
+            scraped_at: Some(std::time::Instant::now()),
+            ..Default::default()
+        },
+    );
+    for (id, len) in [(1, 8192), (2, 4096)] {
+        metrics.record_models(
+            id,
+            ModelsInfo {
+                models: vec![ModelEntry {
+                    name: upstream.into(),
+                    max_model_len: Some(len),
+                }],
+            },
+        );
+    }
+
+    let pools = PoolRegistry::new();
+    pools.publish(Arc::new(kinference_fleet_state::pool::PoolMap::from_pools(
+        vec![live.clone()],
+    )));
+    let mut by_key = std::collections::BTreeMap::new();
+    by_key.insert(
+        kinference_policy::PoolKey {
+            namespace: Some("default".into()),
+            name: "gemma-4-12b".into(),
+        },
+        live.id,
+    );
+    let store = kinference_policy::store::PolicyStore::new();
+    store.publish(Arc::new(kinference_resources::resolve::resolve(
+        &[ip],
+        &[],
+        &[ws],
+        &[],
+        None,
+        &by_key,
+        &std::collections::BTreeMap::new(),
+    )));
+    (pools, metrics, store)
+}
+
+/// The handler reports each model with its aliases, context window,
+/// readiness counts and worker sets, and each worker with its gauges.
+#[tokio::test]
+async fn the_fleet_endpoint_reports_models_and_workers_from_live_state() {
+    let (pools, metrics, store) = aliased_fleet();
+    let st = fleet_api::FleetApiState {
+        instance: test_instance(),
+        pools,
+        metrics,
+        policy: Some(store),
+    };
+    let (status, body) = body_of(fleet_api::fleet(State(st)).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    assert_eq!(body["instance"]["pod"], "kinference-0", "{body}");
+    assert!(
+        chrono::DateTime::parse_from_rfc3339(body["observed_at"].as_str().unwrap()).is_ok(),
+        "{body}"
+    );
+    assert_eq!(
+        body["models"],
+        serde_json::json!([{
+            "name": "google/gemma-4-12B-it",
+            "aliases": ["gemma-4"],
+            "context_window": {"min": 4096, "max": 8192},
+            "endpoints_ready": 1,
+            "endpoints_not_ready": 1,
+            "served_by": ["gemma-4-12b"],
+        }])
+    );
+
+    let workers = body["workers"].as_array().unwrap();
+    assert_eq!(workers.len(), 2, "{body}");
+    let warm = &workers[0];
+    assert_eq!(warm["endpoint"], "10.0.0.1:8000");
+    assert_eq!(warm["worker_id"], "w-1");
+    assert_eq!(warm["pod"], "gemma-4-12b-0");
+    assert_eq!(warm["workerset"], "gemma-4-12b");
+    assert_eq!(warm["models"], serde_json::json!(["google/gemma-4-12B-it"]));
+    assert_eq!(warm["ready"], true);
+    assert_eq!(warm["state"], "ok");
+    assert_eq!(warm["kv_cache_usage"], 0.25);
+    assert_eq!(warm["queued_prompts"], 1.5);
+    assert!(
+        chrono::DateTime::parse_from_rfc3339(warm["observed_at"].as_str().unwrap()).is_ok(),
+        "{warm}"
+    );
+
+    // Never scraped: unknown, not idle.
+    let cold = &workers[1];
+    assert_eq!(cold["endpoint"], "10.0.0.2:8000");
+    assert_eq!(cold["ready"], false);
+    assert_eq!(cold["models"], serde_json::json!(["google/gemma-4-12B-it"]));
+    assert!(cold["kv_cache_usage"].is_null(), "{cold}");
+    assert!(cold["queued_prompts"].is_null(), "{cold}");
+    assert!(cold["observed_at"].is_null(), "{cold}");
+}
+
+/// A worker's `observed_at` is its scrape time on the wall clock, read
+/// against the same instant as the view's own `observed_at`.
+#[test]
+fn a_workers_observed_at_is_its_scrape_time_on_the_wall_clock() {
+    let (pools, metrics, _) = aliased_fleet();
+    let now = std::time::Instant::now();
+    metrics.record_sample_for_test(
+        1,
+        kinference_fleet_state::samples::MetricsSample {
+            scraped_at: now.checked_sub(std::time::Duration::from_millis(1500)),
+            ..Default::default()
+        },
+    );
+    let st = fleet_api::FleetApiState {
+        instance: test_instance(),
+        pools,
+        metrics,
+        policy: None,
+    };
+    let wall = chrono::DateTime::parse_from_rfc3339("2026-11-08T12:00:00Z")
+        .unwrap()
+        .to_utc();
+    let view = fleet_api::fleet_view(&st, now, wall);
+    assert_eq!(view.observed_at, "2026-11-08T12:00:00.000Z");
+    assert_eq!(
+        view.workers[0].observed_at.as_deref(),
+        Some("2026-11-08T11:59:58.500Z")
+    );
+    // Policy off: no alias table to read.
+    assert!(view.models[0].aliases.is_empty(), "{view:?}");
+}
+
+/// An empty fleet is empty lists, not an error.
+#[tokio::test]
+async fn the_fleet_endpoint_answers_with_empty_lists_for_an_empty_fleet() {
+    let (app, _) = admin_router(None);
+    let (s, h, b) = call(&app, "GET", "/api/fleet", None, Body::empty()).await;
+    assert_eq!(s, StatusCode::OK);
+    let v = json_body(&h, &b);
+    assert_eq!(v["models"], serde_json::json!([]), "{v}");
+    assert_eq!(v["workers"], serde_json::json!([]), "{v}");
+    assert_eq!(
+        v["instance"],
+        serde_json::to_value(test_instance()).unwrap()
+    );
+
+    let (s, h, b) = call(&app, "POST", "/api/fleet", None, Body::empty()).await;
+    assert_eq!(s, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(h["allow"], "GET, HEAD");
+    assert_eq!(json_body(&h, &b)["error"]["code"], "MethodNotAllowed");
+
+    let (_, h, b) = call(&app, "GET", "/api/flet", None, Body::empty()).await;
+    let v = json_body(&h, &b);
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("GET /api/fleet"),
+        "{v}"
     );
 }

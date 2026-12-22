@@ -214,8 +214,10 @@ discovery of the accepted pool have listed.
 ### `kinference`, the server crate at the top of `src`
 
 The operator surface: the config and its validation, the wiring in
-`server`, the admin listener with `/readyz`, `/metrics` and the read-only
-policy API, the Prometheus exposition and the version string.
+`server`, the admin listener with `/readyz`, `/metrics`, the fleet view at
+`/api/fleet` and the read-only policy API, the Prometheus exposition and
+the version string. `admin::fleet_api` documents the shape of the fleet
+view.
 
 **Invariant.** It is the only crate that reads the environment, and it
 reads the environment only at startup. Among the Kinference crates, it is

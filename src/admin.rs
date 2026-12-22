@@ -1,8 +1,9 @@
 //! The admin HTTP listener.
 //!
 //! Serves `GET /readyz`, used by the K8s readinessProbe; `GET /metrics`; and
-//! the read-only policy API under `/api` (`GET /api/policy/context`,
-//! `POST /api/policy/simulate`, see [`policy_api`]). Only started when
+//! the read-only APIs under `/api`: the policy API (`GET /api/policy/context`,
+//! `POST /api/policy/simulate`, see [`policy_api`]) and the fleet view
+//! (`GET /api/fleet`, see [`fleet_api`]). Only started when
 //! `admin_listen` is configured, so set it in production to get the readiness
 //! probe.
 
@@ -25,7 +26,10 @@ use kinference_fleet_state::pool::PoolRegistry;
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_policy::store::PolicyStore;
 
+mod fleet_api;
 mod policy_api;
+
+pub use fleet_api::Instance;
 
 /// State shared by every route via `FromRef`.
 #[derive(Clone)]
@@ -43,6 +47,8 @@ struct AppState {
     /// The policy API's state, built once so every request shares one
     /// simulation semaphore; see [`policy_api::PolicyApiState`].
     policy_api: policy_api::PolicyApiState,
+    /// The fleet API's state; see [`fleet_api::FleetApiState`].
+    fleet_api: fleet_api::FleetApiState,
 }
 
 impl FromRef<AppState> for Arc<PoolRegistry> {
@@ -101,6 +107,7 @@ fn router(state: AppState) -> Router {
             post(policy_api::simulate)
                 .fallback(|| async { policy_api::method_not_allowed("POST") }),
         )
+        .route("/api/fleet", get(fleet_api::fleet).fallback(get_only))
         .route("/api", any(policy_api::not_found))
         .route("/api/{*rest}", any(policy_api::not_found))
         .route("/metrics", get(metrics))
@@ -130,6 +137,8 @@ pub struct AdminHandles {
     /// The Prometheus registry `/metrics` renders.
     pub registry: prometheus::Registry,
     pub scrape: Arc<MetricsRegistry>,
+    /// Which process answers `/api/fleet`; see [`fleet_api::Instance`].
+    pub instance: fleet_api::Instance,
 }
 
 /// Serve the admin listener in the background until `cancel`.
@@ -151,8 +160,15 @@ pub async fn serve(
         policy,
         registry,
         scrape,
+        instance,
     } = handles;
     let state = AppState {
+        fleet_api: fleet_api::FleetApiState {
+            instance,
+            pools: pools.clone(),
+            metrics: scrape.clone(),
+            policy: policy.clone(),
+        },
         policy_api: policy_api::PolicyApiState::new(policy.clone(), pools.clone(), scrape.clone()),
         gauges: FleetGauges::new(pools.clone(), scrape, &registry),
         pools,

@@ -1953,8 +1953,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "chrono",
  "clap",
  "dynamo-kv-router",
+ "getrandom 0.4.3",
  "k8s-openapi",
  "kinference-configstream",
  "kinference-controller",
