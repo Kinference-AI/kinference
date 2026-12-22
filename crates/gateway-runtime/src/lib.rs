@@ -3,6 +3,7 @@
 //! state of a `gateway_state::Store`, and forwards the request.
 
 mod accept;
+pub mod drain;
 mod error;
 mod gateway;
 pub mod metrics;
@@ -11,7 +12,6 @@ mod proxy;
 
 pub use error::RuntimeError;
 pub use gateway::Gateway;
-pub use gateway_drain as drain;
 pub use gateway_extension as extension;
 pub use metrics::Metrics;
 pub use pick::{PickRuntime, PickSettings, TenantLabels};
