@@ -253,7 +253,7 @@ fn log_winner(
 /// the only latency is the caller-reported p95.
 fn provider_candidates_for(
     health: &kinference_policy::provider_health::ProviderHealthStore,
-    prov: &kinference_policy::resolve::ResolvedProvider,
+    prov: &kinference_policy::resolved::ResolvedProvider,
     canonical_model: &str,
 ) -> Vec<kinference_policy::engine::Candidate> {
     let provider = kinference_policy::engine::ObjectKey::new(&prov.namespace, &prov.name);
@@ -517,7 +517,7 @@ impl KinferenceService {
         let pref = pool_ref?;
         let snapshot = store.snapshot();
         let resolved = snapshot.lookup(&pref.namespace, &pref.name)?;
-        let local: Vec<&kinference_policy::resolve::ResolvedWorkerSet> =
+        let local: Vec<&kinference_policy::resolved::ResolvedWorkerSet> =
             resolved.local_destinations().collect();
         first_served_upstream(&local, canonical, |m| {
             !self.scoring.resolve_pools(m).is_empty()
@@ -648,7 +648,7 @@ impl ScoreInput {
 /// canonical name itself, which no pool serves if we got here. Takes the first
 /// match, so interchangeable upstreams resolve to one fixed choice.
 pub fn first_served_upstream(
-    destinations: &[&kinference_policy::resolve::ResolvedWorkerSet],
+    destinations: &[&kinference_policy::resolved::ResolvedWorkerSet],
     canonical: &str,
     is_served: impl Fn(&str) -> bool,
 ) -> Option<String> {

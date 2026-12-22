@@ -108,8 +108,8 @@ fn the_two_degradations_are_told_apart() {
 // The model index only holds names engines report, so a declared alias is
 // translated before the "nothing serves this model" check.
 
-fn ws(aliases: &[(&str, &str)]) -> kinference_policy::resolve::ResolvedWorkerSet {
-    kinference_policy::resolve::ResolvedWorkerSet {
+fn ws(aliases: &[(&str, &str)]) -> kinference_policy::resolved::ResolvedWorkerSet {
+    kinference_policy::resolved::ResolvedWorkerSet {
         name: "set-a".into(),
         namespace: "default".into(),
         labels: std::collections::BTreeMap::new(),
@@ -192,8 +192,8 @@ fn aliases_on_a_later_destination_are_found() {
 fn resolved_provider(
     name: &str,
     models: &[(&str, &str, Option<u32>)],
-) -> kinference_policy::resolve::ResolvedProvider {
-    kinference_policy::resolve::ResolvedProvider {
+) -> kinference_policy::resolved::ResolvedProvider {
+    kinference_policy::resolved::ResolvedProvider {
         uid: None,
         name: name.into(),
         namespace: "default".into(),

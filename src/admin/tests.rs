@@ -141,7 +141,7 @@ async fn not_ready_until_the_policy_watch_has_listed() {
 
     // A listed-but-empty snapshot is enough.
     store.publish(Arc::new(
-        kinference_policy::resolve::PolicyIndex::listed_empty(),
+        kinference_policy::resolved::PolicyIndex::listed_empty(),
     ));
     let (status, body) = status_and_body(PoolRegistry::new(), Some(store)).await;
     assert_eq!(status, StatusCode::OK, "got: {body:?}");
@@ -156,7 +156,7 @@ async fn ready_immediately_when_policy_is_disabled() {
 
 // ── Policy API ────────────────────────────────────────────────────────────
 
-use kinference_policy::resolve::PolicyIndex;
+use kinference_policy::resolved::PolicyIndex;
 
 fn api_state(
     policy: Option<Arc<kinference_policy::store::PolicyStore>>,

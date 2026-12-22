@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 
 use tokio::sync::watch;
 
-use crate::resolve::PolicyIndex;
+use crate::resolved::PolicyIndex;
 
 /// The published snapshot. Read on the pick hot path: take the read lock,
 /// clone the `Arc`, release. A poisoned lock is recovered, since a publish

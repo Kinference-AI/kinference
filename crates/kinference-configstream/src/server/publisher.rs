@@ -14,7 +14,7 @@ use kinference_fleet_state::pool::{PoolMap, PoolRegistry};
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::Membership;
 use kinference_policy::key::SecretKey;
-use kinference_policy::resolve::{PolicyIndex, UnresolvedReason};
+use kinference_policy::resolved::{PolicyIndex, UnresolvedReason};
 use kinference_policy::secrets::SecretStore;
 use kinference_policy::store::PolicyStore;
 use tokio::task::JoinHandle;

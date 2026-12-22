@@ -93,7 +93,7 @@ struct Scored {
     /// nothing could need them.
     spare: Option<ScoreInput>,
     /// The policy snapshot, when the request names a pool and policy is on.
-    snapshot: Option<Arc<kinference_policy::resolve::PolicyIndex>>,
+    snapshot: Option<Arc<kinference_policy::resolved::PolicyIndex>>,
 }
 
 /// Step 4. What `commit` applies.

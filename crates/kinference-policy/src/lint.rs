@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::predicate::{AttrKind, Matcher};
-use super::resolve::{ResolvedDestination, ResolvedPool};
+use super::resolved::{ResolvedDestination, ResolvedPool};
 use super::spec::{BackendType, InferencePolicySpec};
 use super::warning::{PolicyWarning, WarningCode, did_you_mean};
 

@@ -917,7 +917,7 @@ mod tests {
             )),
             policy_source: None,
             destinations: vec![gateway_state::Destination::Provider {
-                provider: kinference_policy::resolve::ResolvedProvider {
+                provider: kinference_policy::resolved::ResolvedProvider {
                     name: "vendor".into(),
                     namespace: "infra".into(),
                     uid: None,

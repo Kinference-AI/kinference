@@ -16,7 +16,7 @@ use kinference_fleet_state::pool::{PoolMap, PoolRegistry, test_spec};
 use kinference_policy::crd::{
     InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet,
 };
-use kinference_policy::resolve::PolicyIndex;
+use kinference_policy::resolved::PolicyIndex;
 use kinference_policy::store::PolicyStore;
 use kinference_policy::{PoolId, PoolKey, PoolRef, RequestIdentity};
 

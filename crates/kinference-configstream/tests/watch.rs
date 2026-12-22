@@ -13,7 +13,8 @@ use kinference_configstream::server::{BlockSource, Listener, LoadSource, ServerS
 use kinference_configstream::snapshot::Snapshot;
 use kinference_configstream::translate::{Fleet, translate};
 use kinference_policy::crd::{InferencePool, InferenceProvider};
-use kinference_policy::resolve::{PolicyIndex, PoolIndex, RejectionIndex, resolve};
+use kinference_policy::resolve::{PoolIndex, RejectionIndex, resolve};
+use kinference_policy::resolved::PolicyIndex;
 use kinference_policy::secrets::SecretIndex;
 use tokio_util::sync::CancellationToken;
 

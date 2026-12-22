@@ -20,7 +20,7 @@ use kinference_fleet_state::pool::{Pool, PoolMap, PoolRegistry, PoolSpec};
 use kinference_fleet_state::samples::{MetricsRegistry, ModelEntry, ModelsInfo};
 use kinference_fleet_state::workers::{Membership, WorkerEntry};
 use kinference_policy::compile::CompiledPolicy;
-use kinference_policy::resolve::{
+use kinference_policy::resolved::{
     Acceptance, PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
 };
 use kinference_policy::spec::{InferencePolicySpec, ModelAlias};

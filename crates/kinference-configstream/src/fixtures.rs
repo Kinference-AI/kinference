@@ -6,7 +6,8 @@ use k8s_openapi::ByteString;
 use k8s_openapi::api::core::v1::Secret;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kinference_policy::crd::{InferencePool, InferenceProvider, InferenceWorkerSet};
-use kinference_policy::resolve::{PolicyIndex, PoolIndex, RejectionIndex, resolve};
+use kinference_policy::resolve::{PoolIndex, RejectionIndex, resolve};
+use kinference_policy::resolved::PolicyIndex;
 use kinference_policy::{PoolId, PoolKey};
 
 /// A Secret with `data`.

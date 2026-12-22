@@ -14,7 +14,7 @@ use kinference_fleet_state::samples::ModelEntry;
 use kinference_fleet_state::workers::{IndexedGroup, WorkerEntry};
 use kinference_policy::PoolKey;
 use kinference_policy::compile::CompiledPolicy;
-use kinference_policy::resolve::ResolvedProvider;
+use kinference_policy::resolved::ResolvedProvider;
 use kinference_policy::spec::{ApiFormat, InferencePolicySpec, ModelAlias, ProviderModel};
 
 use crate::convert;

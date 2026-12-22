@@ -239,7 +239,8 @@ fn a_kv_events_block_with_no_port_is_rejected() {
 #[test]
 fn a_portless_kv_events_block_binds_as_incomplete() {
     use kinference_policy::crd::{Destination, InferencePool, InferencePoolSpec};
-    use kinference_policy::resolve::{PoolIndex, UnresolvedReason, rejection_index, resolve};
+    use kinference_policy::resolve::{PoolIndex, rejection_index, resolve};
+    use kinference_policy::resolved::UnresolvedReason;
 
     let mut spec = full_spec();
     spec.kv_events = Some(KvEvents {

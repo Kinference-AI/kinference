@@ -1,7 +1,7 @@
 use super::*;
 use crate::api::recorded::{Key, Recorded, Write, key};
 use kinference_policy::compile::CompiledPolicy;
-use kinference_policy::resolve::{Unresolved, UnresolvedReason};
+use kinference_policy::resolved::{Unresolved, UnresolvedReason};
 use kinference_policy::secrets::{SecretIndex, SecretStore};
 use kinference_policy::spec::{InferencePolicySpec, ModelAlias};
 
@@ -77,7 +77,7 @@ fn resolved(dests: Vec<ResolvedWorkerSet>, unresolved: Vec<Unresolved>) -> Resol
         uid: None,
         namespace: "infra".into(),
         name: "chat".into(),
-        acceptance: kinference_policy::resolve::Acceptance::Accepted,
+        acceptance: kinference_policy::resolved::Acceptance::Accepted,
         resource_version: "100".into(),
         generation: Some(3),
         policy: Arc::new(CompiledPolicy::serve_as_asked("<implicit>")),
@@ -85,7 +85,7 @@ fn resolved(dests: Vec<ResolvedWorkerSet>, unresolved: Vec<Unresolved>) -> Resol
         dangling_policy: None,
         destinations: dests
             .into_iter()
-            .map(kinference_policy::resolve::ResolvedDestination::Local)
+            .map(kinference_policy::resolved::ResolvedDestination::Local)
             .collect(),
         unresolved,
     }
@@ -758,7 +758,7 @@ fn no_destinations_means_not_accepted() {
 #[test]
 fn a_conflicted_pool_is_not_accepted_and_names_the_accepted_pool() {
     let r = ResolvedPool {
-        acceptance: kinference_policy::resolve::Acceptance::Conflicted("older".into()),
+        acceptance: kinference_policy::resolved::Acceptance::Conflicted("older".into()),
         ..resolved(vec![dest("good", &[])], vec![])
     };
     let s = desired_pool_status(&r, &HashMap::new(), None);
@@ -879,7 +879,7 @@ fn cr_meta_in(name: &str, namespace: &str) -> kube::api::ObjectMeta {
 fn refused_provider_in_vendors(
     reason: UnresolvedReason,
     uid: Option<&str>,
-) -> (Recorded, Arc<kinference_policy::resolve::PolicyIndex>) {
+) -> (Recorded, Arc<kinference_policy::resolved::PolicyIndex>) {
     let provider = |namespace: &str| InferenceProvider {
         metadata: cr_meta_in("together", namespace),
         spec: Default::default(),
@@ -896,20 +896,20 @@ fn refused_provider_in_vendors(
         }],
     );
     let api = Recorded::default().with([provider("infra"), provider("vendors")]);
-    let index = kinference_policy::resolve::PolicyIndex::from_pools([Arc::new(pool)]);
+    let index = kinference_policy::resolved::PolicyIndex::from_pools([Arc::new(pool)]);
     (api, Arc::new(index))
 }
 
 /// One of each kind the writer patches: a pool naming a worker set, a
 /// provider and a policy.
-fn recorded_cluster() -> (Recorded, Arc<kinference_policy::resolve::PolicyIndex>) {
+fn recorded_cluster() -> (Recorded, Arc<kinference_policy::resolved::PolicyIndex>) {
     recorded_cluster_with(serde_json::json!({"baseURL": "https://api.openai.com/v1"}))
 }
 
 /// As [`recorded_cluster`], with `provider_spec` as the provider's spec.
 fn recorded_cluster_with(
     provider_spec: serde_json::Value,
-) -> (Recorded, Arc<kinference_policy::resolve::PolicyIndex>) {
+) -> (Recorded, Arc<kinference_policy::resolved::PolicyIndex>) {
     use kinference_policy::crd::{
         Destination, InferencePoolSpec, InferenceWorkerSetSpec, PolicyRef, ServiceRef,
     };
@@ -1054,13 +1054,13 @@ async fn a_pool_outside_the_release_namespace_gets_no_status() {
         status: None,
     };
     let resolved = ResolvedPool {
-        acceptance: kinference_policy::resolve::Acceptance::OutsideReleaseNamespace,
+        acceptance: kinference_policy::resolved::Acceptance::OutsideReleaseNamespace,
         ..resolved(vec![], vec![])
     };
     let api = Recorded::default().with([pool]);
     let ((w, _tx), _) = writer_over(api.clone(), true);
     w.store.publish(Arc::new(
-        kinference_policy::resolve::PolicyIndex::from_pools([Arc::new(resolved)]),
+        kinference_policy::resolved::PolicyIndex::from_pools([Arc::new(resolved)]),
     ));
 
     w.reconcile_once().await;
@@ -1640,7 +1640,7 @@ fn an_unchanged_policy_produces_an_identical_status() {
 #[test]
 fn a_refused_provider_reports_the_reason_and_the_fix() {
     let s = rejected_provider_status(
-        &kinference_policy::resolve::UnresolvedReason::UnsupportedApiFormat,
+        &kinference_policy::resolved::UnresolvedReason::UnsupportedApiFormat,
         None,
     );
     let accepted = &s.conditions[0];
@@ -1673,7 +1673,7 @@ fn a_refused_provider_reports_the_reason_and_the_fix() {
 
 #[test]
 fn every_refusal_reason_gets_its_own_message() {
-    use kinference_policy::resolve::UnresolvedReason as R;
+    use kinference_policy::resolved::UnresolvedReason as R;
     let msgs: Vec<String> = [R::UnsupportedApiFormat, R::Incomplete, R::AmbiguousName]
         .into_iter()
         .map(|r| {

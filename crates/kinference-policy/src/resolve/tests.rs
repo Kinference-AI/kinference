@@ -1,9 +1,12 @@
 //! Resolution is driven directly against hand-seeded reflector stores.
 use super::*;
+use crate::ApiCall;
 use crate::crd::{
     Destination, InferencePoolSpec, InferenceProviderSpec, InferenceWorkerSetSpec, PolicyRef,
     ServiceRef,
 };
+use crate::resolved::InvalidBackend;
+use crate::spec::ModelAlias;
 use crate::spec::{InferencePolicySpec, LabelSelector, ProviderModel};
 use kube::core::ObjectMeta;
 

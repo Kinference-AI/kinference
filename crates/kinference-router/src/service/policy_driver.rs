@@ -24,7 +24,7 @@ impl KinferenceService {
     pub(super) async fn policy_select(
         &self,
         pref: &kinference_policy::PoolRef,
-        snapshot: &kinference_policy::resolve::PolicyIndex,
+        snapshot: &kinference_policy::resolved::PolicyIndex,
         // Groups that the caller has already scored. Their models aren't
         // rendered again.
         primary: Option<ScoredGroup>,
@@ -420,7 +420,7 @@ impl KinferenceService {
     fn start_renders(
         &self,
         targets: &[&kinference_policy::engine::ScoreTarget],
-        destinations: &[kinference_policy::resolve::ResolvedDestination],
+        destinations: &[kinference_policy::resolved::ResolvedDestination],
         scored: &[ScoredGroup],
         api_call: ApiCall,
         spare: &ScoreInput,
@@ -505,7 +505,7 @@ impl KinferenceService {
         &self,
         group: &ScoredGroup,
         group_idx: usize,
-        dest: &kinference_policy::resolve::ResolvedWorkerSet,
+        dest: &kinference_policy::resolved::ResolvedWorkerSet,
         canonical_model: &str,
         api_call: ApiCall,
     ) -> Vec<kinference_policy::engine::Candidate> {
@@ -704,12 +704,12 @@ enum Reached<'a> {
     /// target's name. A canonical name can map to several upstream models.
     Local(
         &'a kinference_policy::engine::ScoreTarget,
-        &'a kinference_policy::resolve::ResolvedWorkerSet,
+        &'a kinference_policy::resolved::ResolvedWorkerSet,
         String,
     ),
     Provider(
         &'a kinference_policy::engine::ScoreTarget,
-        &'a kinference_policy::resolve::ResolvedProvider,
+        &'a kinference_policy::resolved::ResolvedProvider,
     ),
 }
 
@@ -718,9 +718,9 @@ enum Reached<'a> {
 /// the router renders exactly the models that it builds candidates for.
 fn reached<'a>(
     targets: impl Iterator<Item = &'a kinference_policy::engine::ScoreTarget>,
-    destinations: &'a [kinference_policy::resolve::ResolvedDestination],
+    destinations: &'a [kinference_policy::resolved::ResolvedDestination],
 ) -> Vec<Reached<'a>> {
-    use kinference_policy::resolve::ResolvedDestination;
+    use kinference_policy::resolved::ResolvedDestination;
     let mut out = Vec::new();
     for target in targets {
         for dest in destinations {

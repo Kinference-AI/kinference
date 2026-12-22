@@ -27,7 +27,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::crd::{InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet};
-use super::resolve::{Acceptance, PoolIndex, ResolvedPool};
+use super::resolve::PoolIndex;
+use super::resolved::{Acceptance, ResolvedPool};
 use super::spec::{BackendType, InferencePolicySpec};
 use super::warning::{PolicyWarning, did_you_mean};
 

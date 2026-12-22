@@ -136,7 +136,7 @@ fn other_failures_are_still_transient() {
 // --- the run loop, over a recorded API server --------------------------
 
 /// Wait for the watcher to publish a listed snapshot.
-async fn published(store: &PolicyStore) -> Arc<kinference_policy::resolve::PolicyIndex> {
+async fn published(store: &PolicyStore) -> Arc<kinference_policy::resolved::PolicyIndex> {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let snapshot = store.snapshot();
@@ -151,7 +151,7 @@ async fn published(store: &PolicyStore) -> Arc<kinference_policy::resolve::Polic
 }
 
 /// One generation of `run_once` over `api`, until it has published.
-async fn run_once_over(api: Recorded) -> Arc<kinference_policy::resolve::PolicyIndex> {
+async fn run_once_over(api: Recorded) -> Arc<kinference_policy::resolved::PolicyIndex> {
     let store = PolicyStore::new();
     let watcher = PolicyWatcher::new(
         api,
