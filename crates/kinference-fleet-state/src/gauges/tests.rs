@@ -284,6 +284,48 @@ async fn saturation_rows_follow_the_live_workers() {
     );
 }
 
+/// The in-flight gauge reads the pool's own per-endpoint count at gather,
+/// under each model that the worker serves, and a departed worker's rows go
+/// with it.
+#[tokio::test]
+async fn inflight_rows_read_the_pools_count_per_model() {
+    let h = harness();
+    let pool = test_pool("a");
+    pool.registry
+        .register(1, entry(1, &["gemma", "gemma-lora"]));
+    pool.registry
+        .register(2, entry(2, &["gemma", "gemma-lora"]));
+    h.publish(vec![pool.clone()]);
+    pool.inflight.inc("10.0.0.1:8000");
+    pool.inflight.inc("10.0.0.1:8000");
+
+    let out = h.render();
+    for model in ["gemma", "gemma-lora"] {
+        let line = |worker: &str, n: u32| {
+            format!(r#"kinference_worker_inflight{{model="{model}",worker="{worker}"}} {n}"#)
+        };
+        assert!(has_line(&out, &line("10.0.0.1:8000", 2)), "{out}");
+        assert!(has_line(&out, &line("10.0.0.2:8000", 0)), "{out}");
+    }
+
+    pool.inflight.dec("10.0.0.1:8000");
+    let out = h.render();
+    assert!(
+        has_line(
+            &out,
+            r#"kinference_worker_inflight{model="gemma",worker="10.0.0.1:8000"} 1"#
+        ),
+        "{out}"
+    );
+
+    h.publish(vec![]);
+    let out = h.render();
+    assert!(
+        series(&out, "kinference_worker_inflight").is_empty(),
+        "{out}"
+    );
+}
+
 /// The first refresh dumps at once; inside the interval later refreshes reuse
 /// it; past the interval the next one dumps again.
 #[tokio::test(start_paused = true)]
