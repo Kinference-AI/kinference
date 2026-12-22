@@ -28,6 +28,8 @@
 //!   settings.
 //! - [`crd`]: the resource types. `charts/kinference-crds/templates/*.yaml` is
 //!   the source of truth.
+//! - [`spec`]: the spec of an `InferencePolicy` and the spec types that the
+//!   data plane reads.
 //! - `predicate`: the predicate grammar, compiled to a typed AST once per
 //!   policy revision.
 //! - `compile`: `InferencePolicy` to `CompiledPolicy`, collecting warnings.
@@ -57,6 +59,7 @@ pub mod provider_health;
 pub mod rejection;
 pub mod resolve;
 pub mod secrets;
+pub mod spec;
 pub mod store;
 pub mod warning;
 

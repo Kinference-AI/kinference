@@ -28,11 +28,11 @@ use axum::{
     http::{HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
-use kinference_policy::crd::{OnEmpty, Unmatched};
 use kinference_policy::engine::{Candidate, CandidateTarget, ObjectKey};
 use kinference_policy::explain::{self, Explanation, RuleStep};
 use kinference_policy::predicate::{CandidateAttrs, QOS_VALUES, RequestAttrs};
 use kinference_policy::resolve::{PolicyIndex, ResolvedPool};
+use kinference_policy::spec::{OnEmpty, Unmatched};
 use kinference_policy::{ApiCall, PoolId};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;

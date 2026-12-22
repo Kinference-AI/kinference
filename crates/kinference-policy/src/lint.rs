@@ -10,9 +10,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::crd::{BackendType, InferencePolicySpec};
 use super::predicate::{AttrKind, Matcher};
 use super::resolve::{ResolvedDestination, ResolvedPool};
+use super::spec::{BackendType, InferencePolicySpec};
 use super::warning::{PolicyWarning, WarningCode, did_you_mean};
 
 /// The result of checking one policy's names against a set of pools.

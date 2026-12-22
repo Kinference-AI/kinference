@@ -326,7 +326,7 @@ fn an_empty_tenant_always_buckets_under_default() {
 /// same tenant bucketing as every other tenant family.
 #[test]
 fn routed_requests_count_by_tenant_destination_and_type() {
-    use kinference_policy::crd::BackendType::{Local, Provider};
+    use kinference_policy::spec::BackendType::{Local, Provider};
 
     let m = with(TenantLabels::Allow(vec!["acme".into()]));
     m.record_routed("acme", "qwen-ws", Local);

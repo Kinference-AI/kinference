@@ -6,13 +6,13 @@
 
 use std::collections::BTreeMap;
 
-use super::crd::{
-    BackendSelector, BackendType, ConsiderGroup, InferencePolicySpec, Minimize, OnEmpty,
-    RequestPredicate, Route, Rule, TieBreak, Unmatched,
-};
 use super::predicate::{
     AttrValue, CandidateAttr, CompiledCandidatePredicate, CompiledRequestPredicate, Matcher,
     RequestAttr, TermIssue,
+};
+use super::spec::{
+    BackendSelector, BackendType, ConsiderGroup, InferencePolicySpec, Minimize, OnEmpty,
+    RequestPredicate, Route, Rule, TieBreak, Unmatched,
 };
 use super::warning::{PolicyWarning, WarningCode, did_you_mean};
 
@@ -236,7 +236,7 @@ pub struct CompiledPolicy {
     pub unmatched: Unmatched,
     pub rules: Vec<CompiledRule>,
     /// Warnings from the spec alone. The name checks that need the attached
-    /// pools live in [`super::lint`].
+    /// pools come with the resolved policy.
     pub warnings: Vec<PolicyWarning>,
 }
 

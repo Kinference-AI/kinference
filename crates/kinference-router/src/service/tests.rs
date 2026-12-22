@@ -120,7 +120,7 @@ fn ws(aliases: &[(&str, &str)]) -> kinference_policy::resolve::ResolvedWorkerSet
             .iter()
             // Fixtures pass (canonical, upstream); the canonical becomes an
             // alias of the upstream.
-            .map(|(n, u)| kinference_policy::crd::ModelAlias {
+            .map(|(n, u)| kinference_policy::spec::ModelAlias {
                 name: Some(u.to_string()),
                 aliases: if n == u { vec![] } else { vec![n.to_string()] },
             })
@@ -199,13 +199,13 @@ fn resolved_provider(
         namespace: "default".into(),
         labels: std::collections::BTreeMap::new(),
         backend: None,
-        api: kinference_policy::crd::ApiFormat::OpenAI,
+        api: kinference_policy::spec::ApiFormat::OpenAI,
         path: None,
         models: models
             .iter()
             // (canonical, upstream, ctx); the canonical becomes an alias of
             // the upstream.
-            .map(|(n, u, ctx)| kinference_policy::crd::ProviderModel {
+            .map(|(n, u, ctx)| kinference_policy::spec::ProviderModel {
                 name: Some(u.to_string()),
                 aliases: if n == u { vec![] } else { vec![n.to_string()] },
                 context_window: *ctx,
@@ -229,7 +229,7 @@ fn a_provider_candidate_carries_no_per_endpoint_signal() {
     assert_eq!(c.backend, "together");
     assert_eq!(
         c.backend_type(),
-        kinference_policy::crd::BackendType::Provider
+        kinference_policy::spec::BackendType::Provider
     );
 
     assert_eq!(c.attrs.predicted_ttft_ms, None);

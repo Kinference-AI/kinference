@@ -19,8 +19,8 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use kinference_policy::compile::CompiledPolicy;
-use kinference_policy::crd::{ApiFormat, InferencePolicySpec, ProviderModel};
 use kinference_policy::resolve::ResolvedProvider;
+use kinference_policy::spec::{ApiFormat, InferencePolicySpec, ProviderModel};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 

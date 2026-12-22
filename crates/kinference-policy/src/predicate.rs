@@ -27,7 +27,7 @@
 
 use std::time::Duration;
 
-use super::crd::{CandidatePredicate, RequestPredicate};
+use super::spec::{CandidatePredicate, RequestPredicate};
 
 /// A resolved attribute value, from either scope.
 #[derive(Debug, Clone, PartialEq)]
@@ -155,8 +155,8 @@ impl CandidateAttr {
     ///
     /// Used to warn on a predicate whose signal no candidate in scope carries,
     /// since absence silently doesn't match.
-    pub fn scoped_to(self) -> Option<super::crd::BackendType> {
-        use super::crd::BackendType as B;
+    pub fn scoped_to(self) -> Option<super::spec::BackendType> {
+        use super::spec::BackendType as B;
         match self {
             CandidateAttr::PredictedTtft
             | CandidateAttr::PrefixCacheHitRatio

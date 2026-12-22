@@ -266,7 +266,8 @@ async fn simulate_rejects_an_unnamespaced_policy() {
 /// An index holding one unattached policy, which needs no pool or worker set.
 fn index_with_policy(name: &str, spec: serde_json::Value) -> Arc<PolicyIndex> {
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-    use kinference_policy::crd::{InferencePolicy, InferencePolicySpec};
+    use kinference_policy::crd::InferencePolicy;
+    use kinference_policy::spec::InferencePolicySpec;
     let p = Arc::new(InferencePolicy {
         metadata: ObjectMeta {
             name: Some(name.into()),
@@ -664,7 +665,7 @@ async fn a_model_term_matches_any_sibling_alias_of_the_same_upstream_model() {
     });
     let pol = Arc::new(kinference_policy::crd::InferencePolicy {
         metadata: meta("alias-policy"),
-        spec: serde_json::from_value::<kinference_policy::crd::InferencePolicySpec>(
+        spec: serde_json::from_value::<kinference_policy::spec::InferencePolicySpec>(
             serde_json::json!({
                 "rules": [{
                     "name": "only-qwen-2-5",
@@ -1546,9 +1547,10 @@ fn gemma_fleet(policy: serde_json::Value) -> axum::Router {
 fn gemma_fleet_labelled(policy: serde_json::Value, labels: &[(&str, &str)]) -> axum::Router {
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
     use kinference_policy::crd::{
-        InferencePolicy, InferencePolicySpec, InferencePool, InferencePoolSpec, InferenceWorkerSet,
+        InferencePolicy, InferencePool, InferencePoolSpec, InferenceWorkerSet,
         InferenceWorkerSetSpec,
     };
+    use kinference_policy::spec::InferencePolicySpec;
     let meta = |name: &str| ObjectMeta {
         name: Some(name.into()),
         namespace: Some("default".into()),

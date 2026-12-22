@@ -17,10 +17,8 @@ use kube::{Resource, ResourceExt};
 
 use super::backend::{self, InvalidBackend, ProviderBackend};
 use super::compile::CompiledPolicy;
-use super::crd::{
-    ApiFormat, BackendType, InferencePolicy, InferencePolicySpec, InferencePool, InferenceProvider,
-    InferenceWorkerSet, ModelAlias, ProviderModel,
-};
+use super::crd::{InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet};
+use super::spec::{ApiFormat, BackendType, InferencePolicySpec, ModelAlias, ProviderModel};
 use super::{ApiCall, PoolId};
 
 /// `(namespace, name)`.
@@ -338,7 +336,7 @@ pub struct ResolvedPolicy {
     pub policy: Arc<CompiledPolicy>,
     /// The spec exactly as applied, since `CompiledPolicy` is lossy. Shared
     /// with the watcher's store.
-    pub spec: Arc<crate::crd::InferencePolicySpec>,
+    pub spec: Arc<crate::spec::InferencePolicySpec>,
     /// Pools whose `policyRef` names this policy, sorted. Empty means nothing
     /// routes through it.
     pub referenced_by: Vec<String>,

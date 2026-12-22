@@ -26,11 +26,9 @@ use kube::ResourceExt;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::crd::{
-    BackendType, InferencePolicy, InferencePolicySpec, InferencePool, InferenceProvider,
-    InferenceWorkerSet,
-};
+use super::crd::{InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet};
 use super::resolve::{Acceptance, PoolIndex, ResolvedPool};
+use super::spec::{BackendType, InferencePolicySpec};
 use super::warning::{PolicyWarning, did_you_mean};
 
 /// One input: a file, or standard input.

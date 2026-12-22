@@ -602,7 +602,7 @@ impl KinferenceService {
                         model_names: model_names.clone(),
                         backend_name: Some(dest.name.clone()),
                         backend_type: Some(
-                            kinference_policy::crd::BackendType::Local
+                            kinference_policy::spec::BackendType::Local
                                 .as_str()
                                 .to_string(),
                         ),

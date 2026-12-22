@@ -1,5 +1,5 @@
 use super::*;
-use crate::crd::InferencePolicySpec;
+use crate::spec::InferencePolicySpec;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -1102,14 +1102,14 @@ fn the_unmatched_route_rejects_a_provider_as_ineligible_not_unmeasurable() {
     let route = CompiledPolicy::default_route();
     assert!(
         !route.select[0].backends.matches(
-            crate::crd::BackendType::Provider,
+            crate::spec::BackendType::Provider,
             "together",
             &BTreeMap::new()
         ),
         "the implicit tier must not admit a provider in the first place"
     );
     assert!(route.select[0].backends.matches(
-        crate::crd::BackendType::Local,
+        crate::spec::BackendType::Local,
         "h100",
         &BTreeMap::new()
     ));
@@ -1123,7 +1123,7 @@ fn unmatched_generation_does_not_target_providers() {
     let targets = models_to_score(&route, "m");
     assert_eq!(targets.len(), 1);
     assert!(!targets[0].backends.matches(
-        crate::crd::BackendType::Provider,
+        crate::spec::BackendType::Provider,
         "together",
         &BTreeMap::new()
     ));

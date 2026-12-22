@@ -1,9 +1,9 @@
 use super::*;
 use crate::api::recorded::{Key, Recorded, Write, key};
 use kinference_policy::compile::CompiledPolicy;
-use kinference_policy::crd::{InferencePolicySpec, ModelAlias};
 use kinference_policy::resolve::{Unresolved, UnresolvedReason};
 use kinference_policy::secrets::{SecretIndex, SecretStore};
+use kinference_policy::spec::{InferencePolicySpec, ModelAlias};
 
 fn dest(name: &str, aliases: &[(&str, &str)]) -> ResolvedWorkerSet {
     ResolvedWorkerSet {

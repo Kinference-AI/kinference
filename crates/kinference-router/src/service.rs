@@ -296,7 +296,7 @@ fn provider_candidates_for(
                     ),
                     backend_name: Some(prov.name.clone()),
                     backend_type: Some(
-                        kinference_policy::crd::BackendType::Provider
+                        kinference_policy::spec::BackendType::Provider
                             .as_str()
                             .to_string(),
                     ),

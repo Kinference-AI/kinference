@@ -476,7 +476,7 @@ abIF6YlJNVR6UhS8sg==\n\
                 uid: None,
                 labels: BTreeMap::new(),
                 backend: None,
-                api: kinference_policy::crd::ApiFormat::OpenAI,
+                api: kinference_policy::spec::ApiFormat::OpenAI,
                 path: None,
                 models: Vec::new(),
             },

@@ -630,7 +630,7 @@ impl KinferenceService {
                 self.prom.record_routed(
                     &req.identity.tenant,
                     &pick.provider.name,
-                    kinference_policy::crd::BackendType::Provider,
+                    kinference_policy::spec::BackendType::Provider,
                 );
                 return PickAndRecordOutcome::Provider {
                     pick,
@@ -930,7 +930,7 @@ impl KinferenceService {
         self.prom.record_routed(
             &req.identity.tenant,
             &pool.key.name,
-            kinference_policy::crd::BackendType::Local,
+            kinference_policy::spec::BackendType::Local,
         );
 
         match degraded {
