@@ -9,7 +9,6 @@ license.workspace = true
 [dependencies]
 dynamo-kv-router.workspace = true
 gateway-cp-proto.workspace = true
-gateway-state.workspace = true
 kinference-fleet-state.workspace = true
 kinference-fleet.workspace = true
 kinference-policy.workspace = true
@@ -26,6 +25,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 gateway-cp-client.workspace = true
+gateway-state.workspace = true
 k8s-openapi.workspace = true
 kinference-fleet-state = { workspace = true, features = ["test-util"] }
 kinference-policy = { workspace = true, features = ["test-util"] }

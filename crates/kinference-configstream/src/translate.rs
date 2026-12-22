@@ -7,9 +7,9 @@ pub mod dial;
 use std::collections::HashMap;
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{InferencePoolKey, SecretKey};
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
 use kinference_policy::crd::ApiFormat;
+use kinference_policy::key::{InferencePoolKey, SecretKey};
 use kinference_policy::resolve::{
     PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
 };

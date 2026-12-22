@@ -93,8 +93,9 @@ what they own; this map stays at the crate level.
 
 ### `kinference-policy`, in `crates/kinference-policy`
 
-The ids, the CRD types, and every part of routing policy that the code can
-compute without a cluster: the predicate grammar, the compile step that
+The ids, the keys of an `InferencePool` and of a Secret, the CRD types,
+and every part of routing policy that the code can compute without a
+cluster: the predicate grammar, the compile step that
 runs once per `InferencePolicy` revision, the resolution of the resources
 into the snapshot, candidate generation and selection, the explain trace,
 the lint, the manifest checks behind `kinfctl check` and the checks of a
@@ -253,8 +254,9 @@ client until the provider's revision changes.
 in its process, and serves the fleet's gauges and the router's families
 on its `/metrics`.
 
-**Invariants.** `kinference-configstream` depends on `gateway-cp-proto`
-and `gateway-state`. No other Kinference crate depends on a gateway crate.
+**Invariants.** `kinference-configstream` depends on `gateway-cp-proto`.
+The tests of `kinference-configstream` also use `gateway-cp-client` and
+`gateway-state`. No other Kinference crate depends on a gateway crate.
 `gateway-state`, `gateway-cp-client` and `gatewayd` depend on
 `kinference-fleet-state`, and the first two also on `kinference-policy`.
 `gateway-runtime` depends on `kinference-policy` and is the only gateway
@@ -280,7 +282,7 @@ the pool registry and writes the store of load samples.
 - The controller imports the fleet, `kinference-fleet-state` and
   `kinference-policy`, never the router.
 - The config stream imports the fleet, `kinference-fleet-state`,
-  `kinference-policy` and the two gateway crates that its invariant names.
+  `kinference-policy` and `gateway-cp-proto`.
 - `gateway-state` and `gateway-cp-client` import `kinference-fleet-state`
   and `kinference-policy`. `gatewayd` imports `kinference-fleet-state`.
   `gateway-runtime` imports the router and `kinference-policy`.
