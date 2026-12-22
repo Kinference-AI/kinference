@@ -2,8 +2,7 @@
 //! the parts of the Gateway API that kinference reads.
 //!
 //! These mirror `charts/kinference-crds/templates/*.yaml`, which is the source
-//! of truth; no schema is generated from these types. The `JsonSchema` derive
-//! exists only because `kube`'s `CustomResource` macro requires it.
+//! of truth; no schema is generated from these types.
 //!
 //! Predicate values (`matches`, `if:`, `drop:`) arrive as untyped
 //! `serde_json::Value`, since the value's shape selects the comparison (scalar
@@ -28,7 +27,6 @@
 use std::collections::BTreeMap;
 
 use kube::CustomResource;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Untyped predicate payload, compiled by `super::predicate`.
@@ -44,7 +42,7 @@ pub type RawPredicateValue = serde_json::Value;
 /// A Service rather than a pod selector, so discovery can rely on its
 /// EndpointSlices' `ready` state: a terminating endpoint keeps its in-flight
 /// requests but gets no new ones.
-#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize)]
 #[kube(
     group = "kinference.buoyant.io",
     version = "v1alpha1",
@@ -52,7 +50,8 @@ pub type RawPredicateValue = serde_json::Value;
     plural = "inferenceworkersets",
     shortname = "iws",
     namespaced,
-    status = "InferenceWorkerSetStatus"
+    status = "InferenceWorkerSetStatus",
+    schema = "disabled"
 )]
 #[serde(rename_all = "camelCase")]
 pub struct InferenceWorkerSetSpec {
@@ -89,7 +88,7 @@ pub struct InferenceWorkerSetSpec {
     pub allowed_namespaces: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceRef {
     pub name: String,
@@ -98,7 +97,7 @@ pub struct ServiceRef {
     pub port: Option<IntOrString>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KvEvents {
     /// Port name or number on `serviceRef`'s Service, for the publish socket.
@@ -117,9 +116,8 @@ pub struct KvEvents {
     pub replay_port: Option<IntOrString>,
 }
 
-/// Minimal stand-in for `k8s.io/apimachinery` `IntOrString`, which
-/// `k8s-openapi` does expose but not with a `JsonSchema` impl.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+/// Minimal stand-in for `k8s.io/apimachinery` `IntOrString`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum IntOrString {
     Int(i64),
@@ -144,7 +142,7 @@ impl IntOrString {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelDiscovery {
     #[serde(default = "default_discovery_mode")]
@@ -163,7 +161,7 @@ impl Default for ModelDiscovery {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub enum ModelDiscoveryMode {
     /// Poll `/v1/models` on each ready endpoint.
     #[default]
@@ -179,7 +177,7 @@ fn default_models_interval() -> String {
     "30s".to_string()
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelAlias {
     /// What this set reports on `/v1/models`, and what gets written into the
@@ -194,7 +192,7 @@ pub struct ModelAlias {
     pub aliases: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InferenceWorkerSetStatus {
     /// See the module docs.
@@ -218,7 +216,7 @@ pub struct InferenceWorkerSetStatus {
 
 /// Whether a prefix model exists for this set. Otherwise invisible, since a
 /// set with no event stream still serves traffic.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct KvEventsStatus {
     /// Mirrors `spec.kvEvents` being set.
@@ -229,7 +227,7 @@ pub struct KvEventsStatus {
     pub subscribed_endpoints: Option<i64>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerSetModelStatus {
     /// What this set's engines report on `/v1/models`.
@@ -249,7 +247,7 @@ pub struct WorkerSetModelStatus {
     pub context_window: Option<ContextWindow>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub struct ContextWindow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<i64>,
@@ -257,7 +255,7 @@ pub struct ContextWindow {
     pub max: Option<i64>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub struct EndpointCounts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready: Option<i64>,
@@ -274,7 +272,7 @@ pub struct EndpointCounts {
 /// backend by key, and gatewayd dials the backend that the config stream
 /// sent under that key. A missing Secret looks healthy to routing until
 /// gatewayd reports an abort.
-#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize)]
 #[kube(
     group = "kinference.buoyant.io",
     version = "v1alpha1",
@@ -282,7 +280,8 @@ pub struct EndpointCounts {
     plural = "inferenceproviders",
     shortname = "infprov",
     namespaced,
-    status = "InferenceProviderStatus"
+    status = "InferenceProviderStatus",
+    schema = "disabled"
 )]
 #[serde(rename_all = "camelCase")]
 pub struct InferenceProviderSpec {
@@ -319,7 +318,7 @@ pub struct InferenceProviderSpec {
 }
 
 /// Wire format an upstream speaks.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub enum ApiFormat {
     #[default]
     OpenAI,
@@ -329,7 +328,7 @@ pub enum ApiFormat {
     AzureOpenAI,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderModel {
     /// What this vendor calls it: an endpoint name, an ARN, a repo path.
@@ -349,7 +348,7 @@ pub struct ProviderModel {
     pub context_window: Option<u32>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InferenceProviderStatus {
     /// See the module docs.
@@ -367,7 +366,7 @@ pub struct InferenceProviderStatus {
 ///
 /// A policy cannot reach a destination the pool does not list, so tenants can
 /// own policies while pools stay platform-owned.
-#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize)]
 #[kube(
     group = "kinference.buoyant.io",
     version = "v1alpha1",
@@ -375,7 +374,8 @@ pub struct InferenceProviderStatus {
     plural = "inferencepools",
     shortname = "infpool",
     namespaced,
-    status = "InferencePoolStatus"
+    status = "InferencePoolStatus",
+    schema = "disabled"
 )]
 #[serde(rename_all = "camelCase")]
 pub struct InferencePoolSpec {
@@ -387,7 +387,7 @@ pub struct InferencePoolSpec {
     pub policy_ref: Option<PolicyRef>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Destination {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -403,14 +403,14 @@ pub struct Destination {
     pub selector: Option<LabelSelector>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LabelSelector {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub match_labels: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PolicyRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -420,7 +420,7 @@ pub struct PolicyRef {
     pub name: String,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InferencePoolStatus {
     /// See the module docs.
@@ -437,7 +437,7 @@ pub struct InferencePoolStatus {
     pub unresolved_destinations: Vec<UnresolvedDestination>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PoolModelStatus {
     pub name: String,
@@ -447,7 +447,7 @@ pub struct PoolModelStatus {
     pub context_window: Option<ContextWindow>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnresolvedDestination {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -459,9 +459,8 @@ pub struct UnresolvedDestination {
     pub reason: Option<String>,
 }
 
-/// `metav1.Condition`. Hand-rolled rather than reused from `k8s-openapi`
-/// because that type has no `JsonSchema` impl.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+/// `metav1.Condition`, with the timestamp as a string.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Condition {
     pub r#type: String,
@@ -481,7 +480,7 @@ pub struct Condition {
 /// How to choose, given the worker sets an `InferencePool` allows. The only
 /// object a tenant needs write access to. Rules are first-match-wins in list
 /// order.
-#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(CustomResource, Clone, Debug, Default, Deserialize, Serialize)]
 #[kube(
     group = "kinference.buoyant.io",
     version = "v1alpha1",
@@ -489,7 +488,8 @@ pub struct Condition {
     plural = "inferencepolicies",
     shortname = "infpol",
     namespaced,
-    status = "InferencePolicyStatus"
+    status = "InferencePolicyStatus",
+    schema = "disabled"
 )]
 #[serde(rename_all = "camelCase")]
 pub struct InferencePolicySpec {
@@ -501,14 +501,14 @@ pub struct InferencePolicySpec {
     pub rules: Vec<Rule>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub enum Unmatched {
     #[default]
     ServeLocal,
     Reject,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Rule {
     pub name: String,
@@ -520,7 +520,7 @@ pub struct Rule {
 }
 
 /// Request-scope predicate. Values are untyped; see the module docs.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestPredicate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -550,7 +550,7 @@ pub struct RequestPredicate {
     pub tag: Option<RawPredicateValue>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Route {
     /// Candidate generation. Defaults to the requested model on every
@@ -567,7 +567,7 @@ pub struct Route {
     pub on_empty: OnEmpty,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsiderGroup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -586,7 +586,7 @@ pub struct ConsiderGroup {
     pub backends: Option<BackendSelector>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSelector {
     /// Exactly one of `from_request` or `names` (admission-enforced).
@@ -596,7 +596,7 @@ pub struct ModelSelector {
     pub names: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackendSelector {
     /// Semantic class, not a Kind name, so `Local` could later cover more than
@@ -613,7 +613,7 @@ pub struct BackendSelector {
 ///
 /// A local candidate carries live per-endpoint telemetry; a provider candidate
 /// carries only an empirical aggregate. Signals are scoped by this.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub enum BackendType {
     #[default]
     Local,
@@ -629,7 +629,7 @@ impl BackendType {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Exclusion {
     pub name: String,
@@ -644,7 +644,7 @@ pub struct Exclusion {
 
 /// Candidate-scope predicate. A predicate over a signal the candidate does not
 /// carry does not match.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CandidatePredicate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -680,14 +680,14 @@ pub struct CandidatePredicate {
     pub backend: Option<CandidateBackendPredicate>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CandidateModelPredicate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<RawPredicateValue>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CandidateBackendPredicate {
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
@@ -710,7 +710,7 @@ pub struct CandidateBackendPredicate {
     pub budget_exhausted: Option<RawPredicateValue>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectTier {
     /// Shorthand for `backends.type`; setting both is admission-rejected.
@@ -742,7 +742,7 @@ impl SelectTier {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub enum Minimize {
     /// A per-request prediction over prompt, prefix overlap and worker state.
     /// Local-only, so the CRD rejects it on a tier that could span both
@@ -755,7 +755,7 @@ pub enum Minimize {
     EstimatedTTFT,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub enum TieBreak {
     /// Prefer a local candidate over a provider one. Only matters within a
     /// tier spanning both classes, and only among ties.
@@ -764,7 +764,7 @@ pub enum TieBreak {
     Random,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub enum OnEmpty {
     /// Fail the request when every candidate has been excluded.
     #[default]
@@ -774,7 +774,7 @@ pub enum OnEmpty {
     FallThrough,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InferencePolicyStatus {
     /// `InForce` or `NotReferenced`, then `HasWarnings` if there are any. See
@@ -798,7 +798,7 @@ pub struct InferencePolicyStatus {
 // Enums are strings here and every field is optional, so one nonconforming
 // object can't fail the list. `backend::validate` checks the values.
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderTls {
     /// A Secret in the provider's namespace whose `tls.crt` is the only trust
@@ -817,7 +817,7 @@ pub struct ProviderTls {
 }
 
 /// `type` names the scheme, and the field of the same name holds it.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAuth {
     /// `ApiKey` or `OAuth2`.
@@ -830,7 +830,7 @@ pub struct ProviderAuth {
 }
 
 /// A credential that gatewayd sends verbatim in one header.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderApiKey {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -844,7 +844,7 @@ pub struct ProviderApiKey {
 }
 
 /// The OAuth2 client-credentials grant.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderOAuth2 {
     #[serde(default, rename = "tokenURL", skip_serializing_if = "Option::is_none")]
@@ -861,14 +861,14 @@ pub struct ProviderOAuth2 {
 }
 
 /// A Secret in the referring object's namespace.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct LocalSecretReference {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 }
 
 /// One data key of a Secret in the referring object's namespace.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct SecretKeyReference {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
