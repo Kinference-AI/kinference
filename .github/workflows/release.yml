@@ -4,7 +4,7 @@ on:
   # A pull request runs a dry run: inputs are empty, so publish is false.
   # The dry run covers what `ci` does not: the multi-platform image, the
   # release steps and the `kinfctl` builds. `kinfctl` depends on
-  # `kinference-policy` alone.
+  # `kinference-resources` and `kinference-policy` alone.
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -16,6 +16,7 @@ on:
       - rust-toolchain.toml
       - crates/kinfctl/**
       - crates/kinference-policy/**
+      - crates/kinference-resources/**
   workflow_dispatch:
     inputs:
       version:
