@@ -134,6 +134,8 @@ axum.workspace = true
 # `main` installs the process's rustls crypto provider. The dependency graph
 # enables both aws-lc-rs (reqwest) and ring (ureq), so rustls can't pick one.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+chrono.workspace = true
+getrandom.workspace = true
 
 [lints]
 workspace = true
