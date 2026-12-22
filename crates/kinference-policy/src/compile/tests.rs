@@ -3,7 +3,7 @@ use super::*;
 /// The consider `type:` shorthand filters by class.
 #[test]
 fn a_consider_group_type_shorthand_reaches_the_compiled_filter() {
-    let spec: crate::crd::InferencePolicySpec = serde_json::from_value(serde_json::json!({
+    let spec: crate::spec::InferencePolicySpec = serde_json::from_value(serde_json::json!({
         "rules": [{
             "name": "r",
             "route": {
@@ -26,7 +26,7 @@ fn a_consider_group_type_shorthand_reaches_the_compiled_filter() {
 #[test]
 fn the_two_consider_spellings_compile_the_same() {
     let mk = |route: serde_json::Value| {
-        let spec: crate::crd::InferencePolicySpec = serde_json::from_value(serde_json::json!({
+        let spec: crate::spec::InferencePolicySpec = serde_json::from_value(serde_json::json!({
             "rules": [{"name": "r", "route": route}]
         }))
         .unwrap();

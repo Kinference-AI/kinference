@@ -108,8 +108,8 @@ fn the_two_degradations_are_told_apart() {
 // The model index only holds names engines report, so a declared alias is
 // translated before the "nothing serves this model" check.
 
-fn ws(aliases: &[(&str, &str)]) -> kinference_policy::resolve::ResolvedWorkerSet {
-    kinference_policy::resolve::ResolvedWorkerSet {
+fn ws(aliases: &[(&str, &str)]) -> kinference_policy::resolved::ResolvedWorkerSet {
+    kinference_policy::resolved::ResolvedWorkerSet {
         name: "set-a".into(),
         namespace: "default".into(),
         labels: std::collections::BTreeMap::new(),
@@ -120,7 +120,7 @@ fn ws(aliases: &[(&str, &str)]) -> kinference_policy::resolve::ResolvedWorkerSet
             .iter()
             // Fixtures pass (canonical, upstream); the canonical becomes an
             // alias of the upstream.
-            .map(|(n, u)| kinference_policy::crd::ModelAlias {
+            .map(|(n, u)| kinference_policy::spec::ModelAlias {
                 name: Some(u.to_string()),
                 aliases: if n == u { vec![] } else { vec![n.to_string()] },
             })
@@ -192,20 +192,20 @@ fn aliases_on_a_later_destination_are_found() {
 fn resolved_provider(
     name: &str,
     models: &[(&str, &str, Option<u32>)],
-) -> kinference_policy::resolve::ResolvedProvider {
-    kinference_policy::resolve::ResolvedProvider {
+) -> kinference_policy::resolved::ResolvedProvider {
+    kinference_policy::resolved::ResolvedProvider {
         uid: None,
         name: name.into(),
         namespace: "default".into(),
         labels: std::collections::BTreeMap::new(),
         backend: None,
-        api: kinference_policy::crd::ApiFormat::OpenAI,
+        api: kinference_policy::spec::ApiFormat::OpenAI,
         path: None,
         models: models
             .iter()
             // (canonical, upstream, ctx); the canonical becomes an alias of
             // the upstream.
-            .map(|(n, u, ctx)| kinference_policy::crd::ProviderModel {
+            .map(|(n, u, ctx)| kinference_policy::spec::ProviderModel {
                 name: Some(u.to_string()),
                 aliases: if n == u { vec![] } else { vec![n.to_string()] },
                 context_window: *ctx,
@@ -229,7 +229,7 @@ fn a_provider_candidate_carries_no_per_endpoint_signal() {
     assert_eq!(c.backend, "together");
     assert_eq!(
         c.backend_type(),
-        kinference_policy::crd::BackendType::Provider
+        kinference_policy::spec::BackendType::Provider
     );
 
     assert_eq!(c.attrs.predicted_ttft_ms, None);

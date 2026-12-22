@@ -158,7 +158,7 @@ fn a_models_row_missing_its_name_parses_rather_than_failing_the_page() {
 #[test]
 fn a_models_row_missing_its_name_is_rejected() {
     let mut spec = full_spec();
-    spec.models = vec![kinference_policy::crd::ModelAlias {
+    spec.models = vec![kinference_policy::spec::ModelAlias {
         name: None,
         aliases: vec!["qwen-2.5".into()],
     }];
@@ -176,7 +176,7 @@ fn a_models_row_missing_its_name_is_rejected() {
 #[test]
 fn a_models_row_with_no_aliases_is_fine() {
     let mut spec = full_spec();
-    spec.models = vec![kinference_policy::crd::ModelAlias {
+    spec.models = vec![kinference_policy::spec::ModelAlias {
         name: Some("meta/llama-3.3-70b".into()),
         aliases: vec![],
     }];
@@ -239,7 +239,8 @@ fn a_kv_events_block_with_no_port_is_rejected() {
 #[test]
 fn a_portless_kv_events_block_binds_as_incomplete() {
     use kinference_policy::crd::{Destination, InferencePool, InferencePoolSpec};
-    use kinference_policy::resolve::{PoolIndex, UnresolvedReason, rejection_index, resolve};
+    use kinference_policy::resolve::{PoolIndex, rejection_index, resolve};
+    use kinference_policy::resolved::UnresolvedReason;
 
     let mut spec = full_spec();
     spec.kv_events = Some(KvEvents {
@@ -373,11 +374,11 @@ fn model_discovery_sets_the_interval_and_the_static_list() {
     let mut spec = full_spec();
     // Two upstream models sharing one alias.
     spec.models = vec![
-        kinference_policy::crd::ModelAlias {
+        kinference_policy::spec::ModelAlias {
             name: Some("meta-llama/Llama-3.3-70B-Instruct".into()),
             aliases: vec!["chat".into()],
         },
-        kinference_policy::crd::ModelAlias {
+        kinference_policy::spec::ModelAlias {
             name: Some("neuralmagic/Llama-3.3-70B-Instruct-FP8".into()),
             aliases: vec!["chat".into()],
         },

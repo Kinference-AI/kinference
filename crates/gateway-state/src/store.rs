@@ -470,13 +470,13 @@ abIF6YlJNVR6UhS8sg==\n\
     fn pool_with_provider(pool: &str, provider: &str, dial: ProviderDial) -> InferencePool {
         let mut pool = inference_pool(pool, "7");
         pool.destinations = vec![Destination::Provider {
-            provider: kinference_policy::resolve::ResolvedProvider {
+            provider: kinference_policy::resolved::ResolvedProvider {
                 name: provider.into(),
                 namespace: "infra".into(),
                 uid: None,
                 labels: BTreeMap::new(),
                 backend: None,
-                api: kinference_policy::crd::ApiFormat::OpenAI,
+                api: kinference_policy::spec::ApiFormat::OpenAI,
                 path: None,
                 models: Vec::new(),
             },

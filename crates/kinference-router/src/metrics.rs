@@ -728,7 +728,7 @@ impl RouterMetrics {
         &self,
         tenant: &str,
         destination: &str,
-        kind: kinference_policy::crd::BackendType,
+        kind: kinference_policy::spec::BackendType,
     ) {
         self.routed_requests
             .with_label_values(&[self.tenant_label(tenant), destination, kind.as_str()])

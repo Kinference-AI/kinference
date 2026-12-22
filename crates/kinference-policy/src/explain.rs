@@ -23,9 +23,9 @@
 //! caller can repeat the simulation.
 
 use super::compile::{CompiledPolicy, CompiledRoute, Rank};
-use super::crd::TieBreak;
 use super::engine::{self, Candidate, Outcome, ScoreTarget, Trace};
 use super::predicate::{Matcher, RequestAttr, RequestAttrs};
+use super::spec::TieBreak;
 
 /// One term of a rule's `matches`, evaluated on its own.
 #[derive(Debug, Clone)]
@@ -157,7 +157,7 @@ pub fn nondeterminism(policy: &CompiledPolicy) -> Vec<Nondeterminism> {
     }
     // `default_route()` breaks ties at random, and `ServeLocal` is the
     // default, so nearly every policy has this source.
-    if policy.unmatched == crate::crd::Unmatched::ServeLocal {
+    if policy.unmatched == crate::spec::Unmatched::ServeLocal {
         out.push(Nondeterminism {
             code: "UnmatchedRandomTieBreak",
             rule: None,

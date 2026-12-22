@@ -28,11 +28,11 @@ use axum::{
     http::{HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
-use kinference_policy::crd::{OnEmpty, Unmatched};
 use kinference_policy::engine::{Candidate, CandidateTarget, ObjectKey};
 use kinference_policy::explain::{self, Explanation, RuleStep};
 use kinference_policy::predicate::{CandidateAttrs, QOS_VALUES, RequestAttrs};
-use kinference_policy::resolve::{PolicyIndex, ResolvedPool};
+use kinference_policy::resolved::{PolicyIndex, ResolvedPool};
+use kinference_policy::spec::{OnEmpty, Unmatched};
 use kinference_policy::{ApiCall, PoolId};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -428,7 +428,7 @@ fn destinations_json(st: &PolicyApiState, pool: &ResolvedPool) -> Vec<Value> {
         .destinations
         .iter()
         .map(|d| match d {
-            kinference_policy::resolve::ResolvedDestination::Local(w) => {
+            kinference_policy::resolved::ResolvedDestination::Local(w) => {
                 let mut models: Vec<&str> = w
                     .aliases
                     .iter()
@@ -449,7 +449,7 @@ fn destinations_json(st: &PolicyApiState, pool: &ResolvedPool) -> Vec<Value> {
                     "declaredModels": models,
                 })
             }
-            kinference_policy::resolve::ResolvedDestination::Provider(p) => {
+            kinference_policy::resolved::ResolvedDestination::Provider(p) => {
                 let mut models: Vec<&str> = p
                     .models
                     .iter()
@@ -522,7 +522,7 @@ pub(super) fn candidate_block_size(
 /// The policy a pool names, as `{name, resolved}`, or `null` when it names
 /// none.
 fn policy_ref_json(pool: &ResolvedPool) -> Value {
-    use kinference_policy::resolve::DanglingPolicy;
+    use kinference_policy::resolved::DanglingPolicy;
     match &pool.dangling_policy {
         Some(DanglingPolicy::NotFound { name }) => {
             json!({"name": name, "resolved": false, "problem": "NotFound"})
@@ -972,7 +972,7 @@ fn model_attr_set(
     if requested.is_empty() {
         return Vec::new();
     }
-    let refs: Vec<&kinference_policy::resolve::ResolvedWorkerSet> = pool
+    let refs: Vec<&kinference_policy::resolved::ResolvedWorkerSet> = pool
         .map(|p| p.local_destinations().collect())
         .unwrap_or_default();
 

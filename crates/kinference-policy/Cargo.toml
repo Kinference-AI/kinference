@@ -20,9 +20,6 @@ http.workspace = true
 # Only `derive`: nothing here talks to a cluster.
 kube = { workspace = true, features = ["derive"] }
 k8s-openapi.workspace = true
-# Required by the `CustomResource` derive. The schema is never emitted; the
-# hand-written CRDs in charts/kinference-crds are the source of truth.
-schemars = "1"
 serde-saphyr.workspace = true
 serde_path_to_error = "0.1"
 # Only `sync`: the change signal of the published snapshot.

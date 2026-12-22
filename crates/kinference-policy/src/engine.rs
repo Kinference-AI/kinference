@@ -28,8 +28,8 @@ use super::PoolId;
 use super::compile::{
     BackendMatch, CompiledPolicy, CompiledRoute, CompiledRule, ModelChoice, Rank,
 };
-use super::crd::{BackendType, OnEmpty, TieBreak, Unmatched};
 use super::predicate::{CandidateAttrs, RequestAttrs};
+use super::spec::{BackendType, OnEmpty, TieBreak, Unmatched};
 
 /// One `(model, destination)` pair, the unit a policy chooses between, so one
 /// decision covers both which model serves the request and where it runs.

@@ -93,7 +93,7 @@ struct Scored {
     /// nothing could need them.
     spare: Option<ScoreInput>,
     /// The policy snapshot, when the request names a pool and policy is on.
-    snapshot: Option<Arc<kinference_policy::resolve::PolicyIndex>>,
+    snapshot: Option<Arc<kinference_policy::resolved::PolicyIndex>>,
 }
 
 /// Step 4. What `commit` applies.
@@ -630,7 +630,7 @@ impl KinferenceService {
                 self.prom.record_routed(
                     &req.identity.tenant,
                     &pick.provider.name,
-                    kinference_policy::crd::BackendType::Provider,
+                    kinference_policy::spec::BackendType::Provider,
                 );
                 return PickAndRecordOutcome::Provider {
                     pick,
@@ -930,7 +930,7 @@ impl KinferenceService {
         self.prom.record_routed(
             &req.identity.tenant,
             &pool.key.name,
-            kinference_policy::crd::BackendType::Local,
+            kinference_policy::spec::BackendType::Local,
         );
 
         match degraded {

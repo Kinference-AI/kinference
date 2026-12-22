@@ -917,13 +917,13 @@ mod tests {
             )),
             policy_source: None,
             destinations: vec![gateway_state::Destination::Provider {
-                provider: kinference_policy::resolve::ResolvedProvider {
+                provider: kinference_policy::resolved::ResolvedProvider {
                     name: "vendor".into(),
                     namespace: "infra".into(),
                     uid: None,
                     labels: std::collections::BTreeMap::new(),
                     backend: None,
-                    api: kinference_policy::crd::ApiFormat::OpenAI,
+                    api: kinference_policy::spec::ApiFormat::OpenAI,
                     path: None,
                     models: vec![],
                 },

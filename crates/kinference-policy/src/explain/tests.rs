@@ -1,9 +1,9 @@
 use super::*;
 use crate::PoolId;
 use crate::compile::CompiledPolicy;
-use crate::crd::InferencePolicySpec;
 use crate::engine::{CandidateTarget, ObjectKey};
 use crate::predicate::CandidateAttrs;
+use crate::spec::InferencePolicySpec;
 
 /// Fixtures are JSON, not YAML, following the convention `crd/tests.rs`
 /// established. These mirror the demo policies in `check/tests.rs`.

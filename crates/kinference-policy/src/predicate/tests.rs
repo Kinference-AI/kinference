@@ -572,7 +572,7 @@ fn an_empty_tenant_does_not_match_a_named_tenant() {
 /// vanish.
 #[test]
 fn every_candidate_attr_name_round_trips_through_serde() {
-    use crate::crd::CandidatePredicate;
+    use crate::spec::CandidatePredicate;
     use serde_json::json;
 
     // A dotted display name is the spec path (`backend.readyEndpoints` nests

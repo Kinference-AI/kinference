@@ -14,14 +14,14 @@ use std::error::Error as StdError;
 use std::sync::{Arc, Mutex};
 
 use kinference_policy::PoolId;
-use kinference_policy::backend::SecretRef;
 use kinference_policy::crd::{
     Condition, ContextWindow, EndpointCounts, InferencePolicy, InferencePolicyStatus,
     InferencePool, InferencePoolStatus, InferenceProvider, InferenceProviderStatus,
     InferenceWorkerSet, InferenceWorkerSetStatus, KvEventsStatus, PoolModelStatus,
     UnresolvedDestination, WorkerSetModelStatus,
 };
-use kinference_policy::resolve::{
+use kinference_policy::resolved::SecretRef;
+use kinference_policy::resolved::{
     Acceptance, DanglingPolicy, ResolvedPolicy, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
     UnresolvedReason,
 };
@@ -525,10 +525,10 @@ pub fn desired_provider_status(
 /// `Accepted=False` rather than `ResolvedRefs=False`: the spec itself is what
 /// needs fixing.
 pub fn rejected_provider_status(
-    reason: &kinference_policy::resolve::UnresolvedReason,
+    reason: &kinference_policy::resolved::UnresolvedReason,
     previous: Option<&InferenceProviderStatus>,
 ) -> InferenceProviderStatus {
-    use kinference_policy::resolve::UnresolvedReason as R;
+    use kinference_policy::resolved::UnresolvedReason as R;
     let prev = previous.map(|s| s.conditions.as_slice());
     let msg = match reason {
         R::UnsupportedApiFormat => {
@@ -1124,7 +1124,7 @@ impl<A: ApiServer> StatusWriter<A> {
     /// counts to `kinference_policy_warnings`.
     ///
     /// Each warning is logged once, when it first appears.
-    fn report_policy_warnings(&self, snapshot: &kinference_policy::resolve::PolicyIndex) {
+    fn report_policy_warnings(&self, snapshot: &kinference_policy::resolved::PolicyIndex) {
         let mut current: HashSet<String> = HashSet::new();
         let mut rows: Vec<(String, &'static str, i64)> = Vec::new();
         for resolved in snapshot.policies() {

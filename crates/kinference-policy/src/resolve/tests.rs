@@ -1,9 +1,13 @@
 //! Resolution is driven directly against hand-seeded reflector stores.
 use super::*;
+use crate::ApiCall;
 use crate::crd::{
-    Destination, InferencePolicySpec, InferencePoolSpec, InferenceProviderSpec,
-    InferenceWorkerSetSpec, LabelSelector, PolicyRef, ProviderModel, ServiceRef,
+    Destination, InferencePoolSpec, InferenceProviderSpec, InferenceWorkerSetSpec, PolicyRef,
+    ServiceRef,
 };
+use crate::resolved::InvalidBackend;
+use crate::spec::ModelAlias;
+use crate::spec::{InferencePolicySpec, LabelSelector, ProviderModel};
 use kube::core::ObjectMeta;
 
 /// The Nth destination as a worker set; panics if it is a provider.
@@ -1101,7 +1105,7 @@ fn an_omitted_destinations_list_never_picks_up_a_provider() {
 /// client-facing names on top.
 #[test]
 fn a_provider_model_matches_its_own_name_and_every_alias() {
-    use crate::crd::ProviderModel;
+    use crate::spec::ProviderModel;
     let mut prov = provider("vendor", "infra", "b", vec![]);
     Arc::get_mut(&mut prov).unwrap().spec.models = vec![
         ProviderModel {

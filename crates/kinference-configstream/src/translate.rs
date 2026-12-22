@@ -8,12 +8,12 @@ use std::collections::HashMap;
 
 use gateway_cp_proto::v1 as pb;
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
-use kinference_policy::crd::ApiFormat;
 use kinference_policy::key::{InferencePoolKey, SecretKey};
-use kinference_policy::resolve::{
+use kinference_policy::resolved::{
     PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
 };
 use kinference_policy::secrets::{SecretIndex, TLS_CERT_KEY, TLS_KEY_KEY};
+use kinference_policy::spec::ApiFormat;
 use kinference_policy::{PoolId, PoolKey};
 
 use crate::snapshot::{Snapshot, worker_set_key};

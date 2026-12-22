@@ -28,6 +28,8 @@
 //!   settings.
 //! - [`crd`]: the resource types. `charts/kinference-crds/templates/*.yaml` is
 //!   the source of truth.
+//! - [`spec`]: the spec of an `InferencePolicy` and the spec types that the
+//!   data plane reads.
 //! - `predicate`: the predicate grammar, compiled to a typed AST once per
 //!   policy revision.
 //! - `compile`: `InferencePolicy` to `CompiledPolicy`, collecting warnings.
@@ -35,6 +37,7 @@
 //! - `explain`: a rendered trace of what `engine` decided and why.
 //! - [`key`]: the keys of an `InferencePool` and of a Secret.
 //! - `resolve`: the CRDs to the resolved snapshot, as a pure function.
+//! - [`resolved`]: the types of the resolved snapshot.
 //! - `secrets`: the Secrets that the config stream reads, and their store.
 //! - `store`: the holder of the resolved snapshot the controller publishes.
 //! - `rejection`: why a worker set produced no pool.
@@ -56,7 +59,9 @@ pub mod predicate;
 pub mod provider_health;
 pub mod rejection;
 pub mod resolve;
+pub mod resolved;
 pub mod secrets;
+pub mod spec;
 pub mod store;
 pub mod warning;
 
