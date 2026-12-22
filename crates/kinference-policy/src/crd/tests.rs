@@ -167,6 +167,97 @@ fn order_tier_parses_as_alternative_to_minimize() {
     assert_eq!(tier.minimize, None, "exactly one of minimize or order");
 }
 
+/// gatewayd reads this JSON from the config stream, so every key is a wire
+/// contract.
+#[test]
+fn policy_spec_json_is_pinned() {
+    let full = serde_json::json!({
+        "unmatched": "Reject",
+        "rules": [
+            {
+                "name": "full",
+                "matches": [{
+                    "model": "bar",
+                    "inputTokens": {"greaterThan": 32000},
+                    "maxTokens": {"lessThan": 512},
+                    "tenant": ["a", "b"],
+                    "qos": ["batch"],
+                    "tag": {"containsAll": ["x"]}
+                }],
+                "route": {
+                    "consider": [{
+                        "name": "share",
+                        "type": "Local",
+                        "weight": 70,
+                        "models": {"fromRequest": true, "names": ["foo"]},
+                        "backends": {
+                            "type": "Provider",
+                            "names": ["workers-h100"],
+                            "selector": {"matchLabels": {"tier": "shared"}}
+                        }
+                    }],
+                    "exclude": [{
+                        "name": "drop-some",
+                        "if": {"tenant": ""},
+                        "drop": {
+                            "contextWindow": {"lessThan": 8000},
+                            "predictedTTFT": {"greaterThan": 500},
+                            "prefixCacheHitRatio": {"lessThan": 0.5},
+                            "queuedPrompts": {"greaterThan": 0},
+                            "kvCacheUsage": {"greaterThan": 0.9},
+                            "model": {"name": "foo"},
+                            "backend": {
+                                "type": "Provider",
+                                "name": "workers-a100",
+                                "readyEndpoints": {"lessThan": 1},
+                                "observedTTFTP95": {"greaterThan": 900},
+                                "budgetExhausted": true
+                            }
+                        }
+                    }],
+                    "select": [{
+                        "type": "Local",
+                        "backends": {"names": ["workers-h100"]},
+                        "minimize": "PredictedTTFT",
+                        "order": ["a", "b"]
+                    }],
+                    "tieBreak": ["PreferLocal", "Random"],
+                    "onEmpty": "FallThrough"
+                }
+            },
+            {
+                "name": "other-variants",
+                "route": {
+                    "select": [{"type": "Provider", "minimize": "EstimatedTTFT"}],
+                    "onEmpty": "Reject"
+                }
+            }
+        ]
+    });
+    let spec: InferencePolicySpec = serde_json::from_value(full.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&spec).unwrap(), full);
+
+    // An absent optional field stays absent.
+    let minimal: InferencePolicySpec = serde_json::from_value(serde_json::json!({
+        "rules": [{"name": "r", "route": {"select": [{"order": ["a"]}]}}]
+    }))
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&minimal).unwrap(),
+        serde_json::json!({
+            "unmatched": "ServeLocal",
+            "rules": [{
+                "name": "r",
+                "route": {"select": [{"order": ["a"]}], "onEmpty": "Reject"}
+            }]
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(InferencePolicySpec::default()).unwrap(),
+        serde_json::json!({"unmatched": "ServeLocal"})
+    );
+}
+
 /// An absent provider `path` means "dispatch on whatever the client sent", so
 /// it stays `None`.
 #[test]
