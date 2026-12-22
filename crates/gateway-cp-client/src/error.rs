@@ -32,7 +32,7 @@ pub enum Error {
     InvalidSecret {
         name: String,
         #[source]
-        source: gateway_config::secret::SecretError,
+        source: gateway_state::secret::SecretError,
     },
 
     #[error("invalid policy of inference pool `{pool}`: {source}")]

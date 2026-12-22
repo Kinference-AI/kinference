@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use gateway_config::backend::{BackendAuth, BackendTls};
+use crate::backend::{BackendAuth, BackendTls};
 use kinference_fleet_state::FleetHandles;
 use kinference_fleet_state::blocks::BlockSinks;
 use kinference_fleet_state::models::ModelIndex;

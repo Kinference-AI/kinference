@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
-use gateway_config::backend::{AlpnProtocol, BackendTls, TrustRoots};
-use gateway_config::secret::{Secret, TlsSecret};
 use gateway_state::Store;
+use gateway_state::backend::{AlpnProtocol, BackendTls, TrustRoots};
+use gateway_state::secret::{Secret, TlsSecret};
 use http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use hyper::body::{Frame, Incoming};

@@ -15,9 +15,9 @@ use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 
 use bytes::Bytes;
-use gateway_config::backend::{ApiKeyAuth, BackendAuth};
-use gateway_config::secret::{OpaqueSecret, Secret, SecretRef, SecretValue};
 use gateway_state::Store;
+use gateway_state::backend::{ApiKeyAuth, BackendAuth};
+use gateway_state::secret::{OpaqueSecret, Secret, SecretRef, SecretValue};
 use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;

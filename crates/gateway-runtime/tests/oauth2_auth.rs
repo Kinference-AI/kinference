@@ -17,9 +17,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
-use gateway_config::backend::{BackendAuth, ClientAuthMethod, OAuth2Auth};
-use gateway_config::secret::{OpaqueSecret, Secret, SecretRef, SecretValue};
 use gateway_state::Store;
+use gateway_state::backend::{BackendAuth, ClientAuthMethod, OAuth2Auth};
+use gateway_state::secret::{OpaqueSecret, Secret, SecretRef, SecretValue};
 use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;

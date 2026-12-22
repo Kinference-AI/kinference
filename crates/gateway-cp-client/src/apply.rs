@@ -125,7 +125,7 @@ mod tests {
 
     use std::collections::HashMap;
 
-    use gateway_config::secret::{SecretValue, TLS_CERT_KEY, TLS_KEY_KEY};
+    use gateway_state::secret::{SecretValue, TLS_CERT_KEY, TLS_KEY_KEY};
 
     /// Stands in for a credential; no test may print it.
     const SENSITIVE: &str = "sk-not-a-real-key";

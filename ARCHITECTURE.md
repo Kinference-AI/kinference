@@ -214,8 +214,8 @@ The CLI. It imports `kinference-policy` and nothing else of ours.
 ### The gateway data plane, in `crates/gateway-*` and `crates/gatewayd`
 
 The proxy that sits in front of the workers: `gatewayd` is its binary,
-`gateway-runtime` serves the traffic, `gateway-state` and `gateway-config`
-hold the secrets and the providers with their types,
+`gateway-runtime` serves the traffic, `gateway-state`
+holds the secrets and the providers with their types,
 `gateway-extension` holds the extension types, of which the pick
 is the one instance that a request runs,
 `gateway-cp-client` and `gateway-cp-proto` receive the config stream, and

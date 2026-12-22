@@ -1,10 +1,8 @@
 use std::fmt;
 use std::sync::Arc;
 
-use gateway_config::backend::{
-    AlpnProtocol, ApiKeyAuth, BackendAuth, ClientAuthMethod, OAuth2Auth,
-};
-use gateway_config::secret::{OpaqueSecret, SecretRef, TlsSecret};
+use crate::backend::{AlpnProtocol, ApiKeyAuth, BackendAuth, ClientAuthMethod, OAuth2Auth};
+use crate::secret::{OpaqueSecret, SecretRef, TlsSecret};
 use http::{HeaderName, HeaderValue};
 
 use crate::key::{ProviderKey, SecretKey};

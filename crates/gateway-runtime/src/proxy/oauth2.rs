@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use bytes::Bytes;
-use gateway_config::backend::ClientAuthMethod;
+use gateway_state::backend::ClientAuthMethod;
 use gateway_state::{ActiveOAuth2, ClientSecret, ProviderKey};
 use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use http::uri::Scheme;
@@ -613,8 +613,8 @@ fn basic_auth(client_id: &str, secret: &ClientSecret) -> Result<HeaderValue, Bui
 mod tests {
     use super::*;
 
-    use gateway_config::secret::{OpaqueSecret, SecretRef, SecretValue};
     use gateway_state::ActiveBackendAuth;
+    use gateway_state::secret::{OpaqueSecret, SecretRef, SecretValue};
 
     /// Stands in for a client secret; no test may print it.
     const SECRET: &str = "cs-not-a-real-secret";
@@ -628,7 +628,7 @@ mod tests {
                 .into_iter()
                 .collect(),
         );
-        let auth = gateway_config::backend::OAuth2Auth {
+        let auth = gateway_state::backend::OAuth2Auth {
             token_url: "https://idp.example/oauth2/token".into(),
             client_id: client_id.into(),
             client_secret_ref: SecretRef::new("", "provider-creds", "clientSecret"),
@@ -636,7 +636,7 @@ mod tests {
             client_auth_method: method,
         };
         match ActiveBackendAuth::resolve(
-            &gateway_config::backend::BackendAuth::OAuth2(auth),
+            &gateway_state::backend::BackendAuth::OAuth2(auth),
             Some(&Arc::new(secret)),
         ) {
             ActiveBackendAuth::OAuth2(o) => o,
@@ -923,7 +923,7 @@ mod tests {
                 .into_iter()
                 .collect(),
         );
-        let auth = gateway_config::backend::OAuth2Auth {
+        let auth = gateway_state::backend::OAuth2Auth {
             token_url: "https://idp.example/token".into(),
             client_id: "gw".into(),
             client_secret_ref: SecretRef::new("", "s", "k"),
