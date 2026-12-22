@@ -93,8 +93,9 @@ what they own; this map stays at the crate level.
 
 ### `kinference-policy`, in `crates/kinference-policy`
 
-The ids, the CRD types, and every part of routing policy that the code can
-compute without a cluster: the predicate grammar, the compile step that
+The ids, the keys of an `InferencePool` and of a Secret, the CRD types,
+and every part of routing policy that the code can compute without a
+cluster: the predicate grammar, the compile step that
 runs once per `InferencePolicy` revision, the resolution of the resources
 into the snapshot, candidate generation and selection, the explain trace,
 the lint, the manifest checks behind `kinfctl check` and the checks of a

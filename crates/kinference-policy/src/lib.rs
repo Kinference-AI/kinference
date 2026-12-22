@@ -33,6 +33,7 @@
 //! - `compile`: `InferencePolicy` to `CompiledPolicy`, collecting warnings.
 //! - `engine`: candidate generation, exclusion, selection.
 //! - `explain`: a rendered trace of what `engine` decided and why.
+//! - [`key`]: the keys of an `InferencePool` and of a Secret.
 //! - `resolve`: the CRDs to the resolved snapshot, as a pure function.
 //! - `secrets`: the Secrets that the config stream reads, and their store.
 //! - `store`: the holder of the resolved snapshot the controller publishes.
@@ -49,6 +50,7 @@ pub mod compile;
 pub mod crd;
 pub mod engine;
 pub mod explain;
+pub mod key;
 pub mod lint;
 pub mod predicate;
 pub mod provider_health;
