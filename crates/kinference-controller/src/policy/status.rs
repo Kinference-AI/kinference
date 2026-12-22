@@ -14,7 +14,6 @@ use std::error::Error as StdError;
 use std::sync::{Arc, Mutex};
 
 use kinference_policy::PoolId;
-use kinference_policy::backend::SecretRef;
 use kinference_policy::crd::{
     Condition, ContextWindow, EndpointCounts, InferencePolicy, InferencePolicyStatus,
     InferencePool, InferencePoolStatus, InferenceProvider, InferenceProviderStatus,
@@ -25,6 +24,7 @@ use kinference_policy::resolve::{
     Acceptance, DanglingPolicy, ResolvedPolicy, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
     UnresolvedReason,
 };
+use kinference_policy::resolved::SecretRef;
 use kinference_policy::secrets::{SecretIndex, SecretStore, TLS_CERT_KEY};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;

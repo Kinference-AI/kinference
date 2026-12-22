@@ -15,9 +15,10 @@ use std::sync::Arc;
 
 use kube::{Resource, ResourceExt};
 
-use super::backend::{self, InvalidBackend, ProviderBackend};
+use super::backend;
 use super::compile::CompiledPolicy;
 use super::crd::{InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet};
+use super::resolved::{InvalidBackend, ProviderBackend};
 use super::spec::{ApiFormat, BackendType, InferencePolicySpec, ModelAlias, ProviderModel};
 use super::{ApiCall, PoolId};
 

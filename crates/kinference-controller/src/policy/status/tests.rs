@@ -441,7 +441,7 @@ fn resolved_refs_is_unknown_without_a_listed_secret_store() {
 /// reason `InvalidBackend`, and the message names the field.
 #[test]
 fn a_provider_with_an_invalid_backend_names_the_field() {
-    use kinference_policy::backend::InvalidBackend;
+    use kinference_policy::resolved::InvalidBackend;
     let s = rejected_provider_status(
         &UnresolvedReason::InvalidBackend(InvalidBackend::BaseUrl),
         None,

@@ -1,7 +1,7 @@
 //! From one validated backend to the dial settings of its provider. Pure.
 
 use gateway_cp_proto::v1 as pb;
-use kinference_policy::backend::{
+use kinference_policy::resolved::{
     Alpn, BackendAuth, BackendTls, ClientAuthMethod, ProviderBackend, SecretKeyRef,
 };
 
