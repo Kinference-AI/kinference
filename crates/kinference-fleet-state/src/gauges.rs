@@ -30,7 +30,7 @@ pub const INDEX_DUMP_INTERVAL: Duration = Duration::from_secs(10);
 /// unresponsive in `kinference_workers`.
 const UNRESPONSIVE_AFTER_MS: u64 = 5000;
 
-/// The six fleet gauge families and the state they are computed from.
+/// The seven fleet gauge families and the state they are computed from.
 ///
 /// Clones share everything, so one clone is registered as the collector and
 /// another is kept to call `refresh_index`.
@@ -42,6 +42,7 @@ pub struct FleetGauges {
     workers_by_model: IntGaugeVec,
     queued_prompts_mean: GaugeVec,
     kv_cache_usage_mean: GaugeVec,
+    inflight: IntGaugeVec,
     index_blocks: IntGauge,
     index_workers: IntGauge,
     /// Serializes `collect`, so two concurrent scrapes cannot interleave one
@@ -97,6 +98,17 @@ impl FleetGauges {
             ),
             &["worker", "model"],
         ));
+        let inflight = family(IntGaugeVec::new(
+            Opts::new(
+                "kinference_worker_inflight",
+                "Picks dispatched to the worker and not yet observed as first token. \
+                 gatewayd counts the picks that it made, so sum across gatewayd \
+                 replicas for the fleet; Kinference serves zero, since no pick \
+                 runs in its process. A worker serving several models repeats its \
+                 count under each model",
+            ),
+            &["worker", "model"],
+        ));
         let index_blocks = family(IntGauge::new(
             "kinference_index_blocks",
             "Blocks currently in the prefix radix tree, summed across pools. \
@@ -117,6 +129,7 @@ impl FleetGauges {
             workers_by_model,
             queued_prompts_mean,
             kv_cache_usage_mean,
+            inflight,
             index_blocks,
             index_workers,
             collect_lock: Arc::new(Mutex::new(())),
@@ -144,12 +157,13 @@ impl FleetGauges {
         *last = Some(Instant::now());
     }
 
-    fn families(&self) -> [&dyn Collector; 6] {
+    fn families(&self) -> [&dyn Collector; 7] {
         [
             &self.workers,
             &self.workers_by_model,
             &self.queued_prompts_mean,
             &self.kv_cache_usage_mean,
+            &self.inflight,
             &self.index_blocks,
             &self.index_workers,
         ]
@@ -179,13 +193,18 @@ impl Collector for FleetGauges {
         }
         self.queued_prompts_mean.reset();
         self.kv_cache_usage_mean.reset();
-        for (worker, model, queued, kv) in worker_saturation(&self.pools, &self.scrape) {
+        self.inflight.reset();
+        for s in worker_saturation(&self.pools, &self.scrape) {
+            let labels = [s.worker.as_str(), s.model.as_str()];
             self.queued_prompts_mean
-                .with_label_values(&[&worker, &model])
-                .set(queued);
+                .with_label_values(&labels)
+                .set(s.queued);
             self.kv_cache_usage_mean
-                .with_label_values(&[&worker, &model])
-                .set(kv);
+                .with_label_values(&labels)
+                .set(s.kv_cache_usage);
+            self.inflight
+                .with_label_values(&labels)
+                .set(i64::from(s.inflight));
         }
         self.families().iter().flat_map(|f| f.collect()).collect()
     }
@@ -214,7 +233,10 @@ async fn index_size(pools: &PoolRegistry) -> Option<(u64, u64)> {
     any.then_some((blocks, workers.len() as u64))
 }
 
-fn responsive(metrics: &MetricsRegistry, worker_id_num: u64) -> bool {
+/// Whether the worker's last successful scrape is recent enough for the
+/// `ok` state of `kinference_workers`; otherwise the worker is
+/// `unresponsive`.
+pub fn is_responsive(metrics: &MetricsRegistry, worker_id_num: u64) -> bool {
     metrics.age_ms_for(worker_id_num) <= UNRESPONSIVE_AFTER_MS
 }
 
@@ -223,7 +245,7 @@ fn worker_health(pools: &PoolRegistry, metrics: &MetricsRegistry) -> (u64, u64) 
     let (mut ok, mut unresponsive) = (0u64, 0u64);
     for pool in pools.snapshot().iter() {
         for id in pool.registry.ids() {
-            if responsive(metrics, id) {
+            if is_responsive(metrics, id) {
                 ok += 1;
             } else {
                 unresponsive += 1;
@@ -245,7 +267,7 @@ fn worker_health_by_model(
         for model in pool.registry.known_models() {
             let e = acc.entry(model.clone()).or_default();
             for (id, _) in pool.registry.workers_for_model(&model) {
-                if responsive(metrics, id) {
+                if is_responsive(metrics, id) {
                     e.0 += 1;
                 } else {
                     e.1 += 1;
@@ -256,25 +278,33 @@ fn worker_health_by_model(
     acc.into_iter().map(|(m, (a, b))| (m, a, b)).collect()
 }
 
-/// The two saturation gauges per `(worker, model)`: the windowed means an
-/// `InferencePolicy` predicate compares against, published so a threshold can
-/// be calibrated rather than guessed. A worker serving several models appears
-/// once per model with the same reading.
-fn worker_saturation(
-    pools: &PoolRegistry,
-    metrics: &MetricsRegistry,
-) -> Vec<(String, String, f64, f64)> {
+/// One `(worker, model)` row of the per-worker gauges.
+struct Saturation {
+    worker: String,
+    model: String,
+    queued: f64,
+    kv_cache_usage: f64,
+    inflight: u32,
+}
+
+/// The per-worker gauges per `(worker, model)`: the two windowed means that
+/// an `InferencePolicy` predicate compares against, published so a threshold
+/// can be calibrated rather than guessed, and the pool's in-flight count. A
+/// worker serving several models appears once per model with the same
+/// reading.
+fn worker_saturation(pools: &PoolRegistry, metrics: &MetricsRegistry) -> Vec<Saturation> {
     let mut out = Vec::new();
     for pool in pools.snapshot().iter() {
         for model in pool.registry.known_models() {
             for (id, entry) in pool.registry.workers_for_model(&model) {
                 let m = metrics.latest(id);
-                out.push((
-                    entry.score_addr.clone(),
-                    model.clone(),
-                    m.waiting_mean as f64,
-                    m.kv_cache_usage_mean as f64,
-                ));
+                out.push(Saturation {
+                    inflight: pool.inflight.get(&entry.score_addr),
+                    worker: entry.score_addr,
+                    model: model.clone(),
+                    queued: m.waiting_mean as f64,
+                    kv_cache_usage: m.kv_cache_usage_mean as f64,
+                });
             }
         }
     }
