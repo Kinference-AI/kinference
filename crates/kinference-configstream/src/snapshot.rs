@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::{InferencePoolKey, SecretKey};
 use kinference_policy::PoolKey;
+use kinference_policy::key::{InferencePoolKey, SecretKey};
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Snapshot {

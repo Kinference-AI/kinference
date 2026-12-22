@@ -94,7 +94,7 @@ async fn every_client_gets_the_same_snapshot() {
     assert_eq!(snapshot, Snapshot::default());
     snapshot.workers.insert(7, pb::WorkerUpsert::default());
     snapshot.inference_pools.insert(
-        gateway_state::InferencePoolKey::new("prod", "chat"),
+        kinference_policy::key::InferencePoolKey::new("prod", "chat"),
         pb::InferencePoolUpsert::default(),
     );
 

@@ -2,8 +2,8 @@ use super::*;
 
 use std::collections::HashMap;
 
-use gateway_state::{InferencePoolKey, SecretKey};
 use kinference_policy::PoolKey;
+use kinference_policy::key::{InferencePoolKey, SecretKey};
 
 /// A stream whose first update held no worker.
 fn idle_stream() -> BlockStream {

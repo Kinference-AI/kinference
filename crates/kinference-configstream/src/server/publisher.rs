@@ -10,10 +10,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use gateway_cp_proto::v1 as pb;
-use gateway_state::SecretKey;
 use kinference_fleet_state::pool::{PoolMap, PoolRegistry};
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::Membership;
+use kinference_policy::key::SecretKey;
 use kinference_policy::resolve::{PolicyIndex, UnresolvedReason};
 use kinference_policy::secrets::SecretStore;
 use kinference_policy::store::PolicyStore;
