@@ -931,8 +931,8 @@ mod tests {
                     host: "api.example.com".into(),
                     port: 8443,
                     path_prefix: Some("/v1".into()),
-                    tls: tls.then(|| gateway_config::backend::BackendTls {
-                        ca: gateway_config::backend::TrustRoots::System,
+                    tls: tls.then(|| gateway_state::backend::BackendTls {
+                        ca: gateway_state::backend::TrustRoots::System,
                         sni: Some("edge.example.com".into()),
                         alpn: vec![],
                         insecure_skip_verify: false,

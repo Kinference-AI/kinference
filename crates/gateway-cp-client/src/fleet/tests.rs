@@ -1,6 +1,6 @@
-use gateway_config::backend::{AlpnProtocol, BackendAuth, ClientAuthMethod, TrustRoots};
-use gateway_config::secret::SecretRef;
 use gateway_state::Store;
+use gateway_state::backend::{AlpnProtocol, BackendAuth, ClientAuthMethod, TrustRoots};
+use gateway_state::secret::SecretRef;
 
 use super::*;
 use crate::apply::apply_update;

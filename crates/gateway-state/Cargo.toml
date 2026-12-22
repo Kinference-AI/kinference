@@ -9,11 +9,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-gateway-config.workspace = true
 http.workspace = true
 kinference-fleet-state.workspace = true
 kinference-policy.workspace = true
 parking_lot.workspace = true
+rustls-pemfile = "2"
+rustls-pki-types = "1"
+thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tokio-util.workspace = true
 tracing.workspace = true

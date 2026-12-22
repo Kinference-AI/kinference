@@ -24,7 +24,7 @@ use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 
-use gateway_config::backend::AlpnProtocol;
+use gateway_state::backend::AlpnProtocol;
 use gateway_state::{ActiveBackendTls, ActiveTrustRoots, ProviderKey};
 use http::Uri;
 use hyper_util::client::legacy::Client;

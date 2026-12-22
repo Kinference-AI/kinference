@@ -1,3 +1,5 @@
+//! The dial settings of a provider: TLS origination and authentication.
+
 use crate::secret::SecretRef;
 use http::HeaderName;
 

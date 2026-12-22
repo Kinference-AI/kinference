@@ -361,8 +361,7 @@ mod tests {
     use super::*;
 
     // A throwaway self-signed EC P-256 cert + PKCS#8 key, generated
-    // offline. Structurally valid for `rustls-pemfile`; reused by the
-    // store / cp-client tests and (later) §14 handshake tests.
+    // offline. Structurally valid for `rustls-pemfile`.
     pub(crate) const TEST_CERT_PEM: &str = "-----BEGIN CERTIFICATE-----\n\
 MIIBgjCCASmgAwIBAgIUW/OT9NoEgpMEra4i2ttY/oSsRe0wCgYIKoZIzj0EAwIw\n\
 FzEVMBMGA1UEAwwMZ2F0ZXdheS10ZXN0MB4XDTI2MDYyNjEwNTEyOFoXDTM2MDYy\n\

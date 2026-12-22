@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use gateway_config::backend::{ApiKeyAuth, BackendAuth};
-use gateway_config::secret::{OpaqueSecret, SecretRef, SecretValue};
 use gateway_runtime::{Metrics, PickSettings, TenantLabels, drain};
+use gateway_state::backend::{ApiKeyAuth, BackendAuth};
+use gateway_state::secret::{OpaqueSecret, SecretRef, SecretValue};
 use gateway_state::{
     Destination, InferencePool, InferencePoolKey, ProviderDial, Store, Worker, WorkerSet,
 };

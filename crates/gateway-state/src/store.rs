@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use parking_lot::{RwLock, RwLockReadGuard};
 
-use gateway_config::backend::{BackendAuth, BackendTls, TrustRoots};
-use gateway_config::secret::{OpaqueSecret, Secret, TlsSecret};
+use crate::backend::{BackendAuth, BackendTls, TrustRoots};
+use crate::secret::{OpaqueSecret, Secret, TlsSecret};
 use kinference_policy::PoolKey;
 
 use crate::active::{ActiveBackendAuth, ActiveBackendTls, ActiveProvider, ActiveTrustRoots};
@@ -317,8 +317,8 @@ mod tests {
 
     use std::collections::BTreeMap;
 
-    use gateway_config::backend::{ApiKeyAuth, ClientAuthMethod, OAuth2Auth};
-    use gateway_config::secret::{SecretRef, SecretValue};
+    use crate::backend::{ApiKeyAuth, ClientAuthMethod, OAuth2Auth};
+    use crate::secret::{SecretRef, SecretValue};
 
     #[test]
     fn store_clone_shares_state() {
@@ -331,7 +331,7 @@ mod tests {
     // --- secrets ---
 
     // Throwaway self-signed EC cert + PKCS#8 key (same pair as the
-    // gateway-config fixtures).
+    // fixtures of the `secret` module).
     const CERT_PEM: &str = "-----BEGIN CERTIFICATE-----\n\
 MIIBgjCCASmgAwIBAgIUW/OT9NoEgpMEra4i2ttY/oSsRe0wCgYIKoZIzj0EAwIw\n\
 FzEVMBMGA1UEAwwMZ2F0ZXdheS10ZXN0MB4XDTI2MDYyNjEwNTEyOFoXDTM2MDYy\n\

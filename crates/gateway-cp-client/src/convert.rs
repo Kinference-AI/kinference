@@ -1,6 +1,5 @@
 //! Pure functions that turn proto messages from `gateway_cp_proto::v1`
-//! into the gateway's native `gateway_config` types and `gateway_state`
-//! keys.
+//! into the types and keys of `gateway_state`.
 //!
 //! No I/O, no Store interaction — `apply` calls these and feeds the
 //! result into the Store. Each function fails closed on missing or
@@ -9,13 +8,13 @@
 
 use std::collections::HashMap;
 
-use gateway_config::backend::{
+use gateway_cp_proto::v1 as pb;
+use gateway_state::backend::{
     AlpnProtocol, ApiKeyAuth, BackendAuth, BackendTls, ClientAuthMethod, OAuth2Auth, TrustRoots,
 };
-use gateway_config::secret::{
+use gateway_state::secret::{
     OpaqueSecret, Secret, SecretError, SecretRef, SecretValue, TLS_CERT_KEY, TLS_KEY_KEY, TlsSecret,
 };
-use gateway_cp_proto::v1 as pb;
 use gateway_state::{ProviderDial, SecretKey};
 use http::HeaderName;
 
