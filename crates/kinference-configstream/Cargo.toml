@@ -8,7 +8,7 @@ license.workspace = true
 
 [dependencies]
 dynamo-kv-router.workspace = true
-gateway-cp-proto.workspace = true
+kinference-configstream-proto.workspace = true
 kinference-fleet-state.workspace = true
 kinference-fleet.workspace = true
 kinference-policy.workspace = true

@@ -1,5 +1,6 @@
-//! Pure functions that turn proto messages from `gateway_cp_proto::v1`
-//! into the types and keys of `gateway_state`.
+//! Pure functions that turn proto messages from
+//! `kinference_configstream_proto::v1` into the types and keys of
+//! `gateway_state`.
 //!
 //! No I/O, no Store interaction — `apply` calls these and feeds the
 //! result into the Store. Each function fails closed on missing or
@@ -8,7 +9,6 @@
 
 use std::collections::HashMap;
 
-use gateway_cp_proto::v1 as pb;
 use gateway_state::backend::{
     AlpnProtocol, ApiKeyAuth, BackendAuth, BackendTls, ClientAuthMethod, OAuth2Auth, TrustRoots,
 };
@@ -17,6 +17,7 @@ use gateway_state::secret::{
 };
 use gateway_state::{ProviderDial, SecretKey};
 use http::HeaderName;
+use kinference_configstream_proto::v1 as pb;
 
 use crate::error::Error;
 

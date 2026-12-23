@@ -6,9 +6,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gateway_cp_proto::v1 as pb;
-use gateway_cp_proto::v1::config_stream_server::{ConfigStream, ConfigStreamServer};
 use gateway_state::{SecretKey, Store};
+use kinference_configstream_proto::v1 as pb;
+use kinference_configstream_proto::v1::config_stream_server::{ConfigStream, ConfigStreamServer};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, oneshot, watch};
 use tokio::time::{sleep, timeout};

@@ -21,8 +21,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gateway_cp_proto::v1 as pb;
-use gateway_cp_proto::v1::config_stream_server::{ConfigStream, ConfigStreamServer};
+use kinference_configstream_proto::v1 as pb;
+use kinference_configstream_proto::v1::config_stream_server::{ConfigStream, ConfigStreamServer};
 use parking_lot::RwLock;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;

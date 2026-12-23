@@ -1,8 +1,8 @@
 //! Apply a `ConfigUpdate` batch to `gateway_state::Store`. Pure
 //! translation; no caching, no network.
 
-use gateway_cp_proto::v1 as pb;
 use gateway_state::{InferencePoolKey, SecretKey, Store};
+use kinference_configstream_proto::v1 as pb;
 use kinference_policy::PoolKey;
 
 use crate::convert;

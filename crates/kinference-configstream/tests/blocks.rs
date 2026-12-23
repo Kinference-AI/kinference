@@ -9,10 +9,10 @@ use dynamo_kv_router::protocols::{
     ExternalSequenceBlockHash, KvCacheEvent, KvCacheEventData, KvCacheRemoveData, KvCacheStoreData,
     KvCacheStoredBlockData, LocalBlockHash, RouterEvent,
 };
-use gateway_cp_proto::v1 as pb;
 use gateway_state::Store;
 use kinference_configstream::server::{BlockSource, Listener, LoadSource, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
+use kinference_configstream_proto::v1 as pb;
 use kinference_fleet_state::blocks::BlockSinks;
 use kinference_fleet_state::pool::{Pool, PoolRegistry, test_spec};
 use kinference_policy::PoolId;
