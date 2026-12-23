@@ -53,8 +53,9 @@ section of the handoff summary for the maintainer.
 The bot skips drafts, pull requests from bots and pull requests that
 change more than 1000 lines or 30 files. When CI and the `e2e` check
 pass on a pull request that is too large, the pull request gets
-`size/xl` and `ai-review/skipped` and goes straight to the maintainers. On a pull request that a maintainer wrote, the bot posts
-the labels and the handoff summary without the contributor rounds.
+`size/xl` and `ai-review/skipped` and goes straight to the maintainers.
+On a pull request that a maintainer wrote, the bot posts the labels and
+the handoff summary without the contributor rounds.
 
 Each reviewed pull request gets `size/*`, `risk/*` and `complexity/*`
 labels. The risk label is never below the floor that
@@ -108,8 +109,8 @@ or runs anything from the pull request.
 The job runs three steps in order. The steps pass files to each other
 through a work directory on the runner. The GitHub token reaches only
 the prepare and decide steps. The GitHub token can read the code and
-write to issues and pull requests. The token has no write access to the code, so it can't push
-or merge.
+write to issues and pull requests. The token has no write access to the
+code, so it can't push or merge.
 
 ### Step 1: prepare
 
