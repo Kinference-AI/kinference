@@ -75,6 +75,8 @@ class RiskFloorTest(unittest.TestCase):
         self.assertEqual(filters.risk_floor(["docs/x.md"], rules), ("low", None))
         self.assertEqual(filters.risk_floor(["src/config/a.rs", ".github/workflows/ci.yml"], rules)[0], "high")
         self.assertEqual(filters.risk_floor(["crates/kinference-router/Cargo.toml"], rules)[0], "high")
+        proto = "crates/gateway-cp-proto/proto/gateway/controlplane/v1/config_stream.proto"
+        self.assertEqual(filters.risk_floor([proto], rules)[0], "high")
 
     def test_model_cannot_lower_the_floor(self):
         self.assertEqual(filters.max_level("high", "low"), "high")
@@ -100,6 +102,8 @@ class HeuristicsTest(unittest.TestCase):
     def test_api_without_docs(self):
         self.assertTrue(filters.heuristics(["charts/kinference-crds/templates/x.yaml"], ""))
         self.assertFalse(filters.heuristics(["charts/kinference-crds/templates/x.yaml", "docs/a.md"], ""))
+        proto = "crates/gateway-cp-proto/proto/gateway/controlplane/v1/config_stream.proto"
+        self.assertTrue(filters.heuristics([proto], ""))
 
 
 class FilterFindingsTest(unittest.TestCase):
