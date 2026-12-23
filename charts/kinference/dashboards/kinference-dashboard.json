@@ -4966,6 +4966,75 @@
               "sort": "desc"
             }
           }
+        },
+        {
+          "id": 79,
+          "type": "timeseries",
+          "title": "In-flight picks",
+          "description": "Picks dispatched to each worker and not yet observed as first token, summed across gatewayd replicas. Each gatewayd counts only the picks that it made, so the sum is the fleet's view. The Kinference pods serve the same family as zero, which the sum ignores.\n\nPublished once per (worker, model) with the same count, so this takes `max by (worker, pod)` before the sum. The `$model` variable still filters which workers appear.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 182
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${DS_PROMETHEUS}"
+              },
+              "editorMode": "code",
+              "expr": "sum by (worker) (max by (worker, pod) (kinference_worker_inflight{namespace=\"$namespace\", model=~\"$model\"}))",
+              "legendFormat": "{{worker}}",
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 2,
+                "fillOpacity": 0,
+                "spanNulls": true,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                },
+                "axisPlacement": "auto"
+              },
+              "unit": "short",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "showLegend": false,
+              "displayMode": "list",
+              "placement": "bottom",
+              "calcs": []
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
         }
       ]
     }

@@ -61,6 +61,7 @@ const SIM_CONCURRENCY: usize = 4;
 const ENDPOINTS: &[(&str, &str)] = &[
     ("GET", "/api/policy/context"),
     ("POST", "/api/policy/simulate"),
+    ("GET", "/api/fleet"),
 ];
 
 // ── the error envelope ───────────────────────────────────────────────────────

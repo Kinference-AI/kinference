@@ -138,6 +138,53 @@ which are the inputs that an `InferencePolicy` is written against.
 `kinfctl check` reads the same resources from the cluster to check a
 policy draft; `kinfctl check --help` shows the invocation.
 
+The fleet view shows the workers as this replica sees them:
+
+```sh
+curl -s localhost:9001/api/fleet | jq
+```
+
+```json
+{
+  "instance": { "pod": "kinference-7c9f8b6d5-x2x4k", "boot_id": "5f0c1e9a7b3d4c2e8f6a1b0c9d8e7f6a" },
+  "observed_at": "2026-11-08T12:00:00.250Z",
+  "models": [
+    {
+      "name": "google/gemma-4-12B-it",
+      "aliases": ["gemma-4"],
+      "context_window": { "min": 8192, "max": 8192 },
+      "endpoints_ready": 2,
+      "endpoints_not_ready": 0,
+      "served_by": ["default/gemma-4-12b"]
+    }
+  ],
+  "workers": [
+    {
+      "endpoint": "10.0.0.1:8000",
+      "worker_id": "default/gemma-4-12b-0",
+      "pod": "gemma-4-12b-0",
+      "workerset": "default/gemma-4-12b",
+      "models": ["google/gemma-4-12B-it"],
+      "ready": true,
+      "state": "ok",
+      "kv_cache_usage": 0.42,
+      "queued_prompts": 0.3,
+      "observed_at": "2026-11-08T11:59:59.800Z"
+    }
+  ]
+}
+```
+
+Each replica discovers the workers on its own, so the view is per replica:
+a client that polls several replicas keeps, per worker, the row with the
+newest `observed_at`. A value is `null` when it is unknown, such as
+`kv_cache_usage` before the first scrape. `aliases` stays empty when policy
+is off, since only an `InferenceWorkerSet` declares aliases.
+
+The chart's headless Service lists every replica's admin port in its
+EndpointSlices. The chart names that Service after the release, with an
+`-admin` suffix: `kinference-admin` for a release named `kinference`.
+
 ## Iterate
 
 A code change means a new image, which you load into the cluster, and a
