@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use dynamo_kv_router::indexer::KvRouterError;
 use dynamo_kv_router::protocols::{KvCacheEventData, RouterEvent};
-use gateway_cp_proto::v1 as pb;
+use kinference_configstream_proto::v1 as pb;
 use kinference_fleet_state::blocks::{BlockEvent, BlockSink, BlockSinks, WorkerDump};
 use kinference_fleet_state::pool::PoolRegistry;
 use kinference_policy::PoolKey;

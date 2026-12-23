@@ -83,7 +83,8 @@ any move. To follow one request step by step, read
   in five typed steps.
 - `crates/kinfctl/src/main.rs`, the CLI. It reads manifests and runs the
   checks of `kinference-resources` without a cluster.
-- `crates/gateway-cp-proto/proto/gateway/controlplane/v1/config_stream.proto`,
+- `config_stream.proto`, in
+  `crates/kinference-configstream-proto/proto/gateway/controlplane/v1`,
   the wire contract between Kinference and gatewayd.
 
 ## Code map
@@ -180,6 +181,16 @@ derive only. Everything that talks to the API server goes through
 `api::ApiServer`, which has a live implementation and a recorded one for
 tests. Only the leader writes.
 
+### `kinference-configstream-proto`, in `crates/kinference-configstream-proto`
+
+The wire contract of the config stream: `config_stream.proto` and the
+types that `tonic` generates from it. Both processes link the crate.
+`kinference-configstream` uses the server half, and `gateway-cp-client`
+uses the client half.
+
+**Invariant.** The crate imports nothing of ours. The proto package stays
+`gateway.controlplane.v1`, because the package is part of the gRPC path.
+
 ### `kinference-configstream`, in `crates/kinference-configstream`
 
 The config stream that gatewayd takes its config from. The snapshot that
@@ -233,7 +244,7 @@ The proxy that sits in front of the workers: `gatewayd` is its binary,
 `gateway-state` holds the secrets and the providers with their types,
 `gateway-extension` holds the extension types, of which the pick
 is the one instance that a request runs, and
-`gateway-cp-client` and `gateway-cp-proto` receive the config stream.
+`gateway-cp-client` receives the config stream.
 
 `gateway-state` also holds the fleet state that the config stream sends:
 inference pools, worker sets and workers. The
@@ -268,15 +279,16 @@ client until the provider's revision changes.
 in its process, and serves the fleet's gauges and the router's families
 on its `/metrics`.
 
-**Invariants.** `kinference-configstream` depends on `gateway-cp-proto`.
-The tests of `kinference-configstream` also use `gateway-cp-client` and
-`gateway-state`. No other Kinference crate depends on a gateway crate.
+**Invariants.** No Kinference crate depends on a gateway crate. The one
+exception is the tests of `kinference-configstream`, which use
+`gateway-cp-client` and `gateway-state`. `gateway-cp-client` depends on
+`kinference-configstream-proto`.
 `gateway-state`, `gateway-cp-client` and `gatewayd` depend on
 `kinference-fleet-state`, and the first two also on `kinference-policy`.
 `gateway-runtime` depends on `kinference-policy` and is the only gateway
 crate that depends on `kinference-router`. The tests of `gateway-runtime`
 also use the fixtures of `kinference-fleet-state`. No gateway crate depends on the
-fleet, the controller, the config stream or `kinference-resources`. No
+fleet, the controller, `kinference-configstream` or `kinference-resources`. No
 gateway crate builds `kube`. A `PoolId` never travels on the stream: each
 process mints its own, and the stream names a worker set by its `PoolKey`. A block event takes no lock of
 the store: `gateway-cp-client` finds a worker's pool once, at the end of
@@ -295,9 +307,12 @@ the pool registry and writes the store of load samples.
 - The controller imports the fleet, `kinference-fleet-state`,
   `kinference-resources` and `kinference-policy`, never the router.
 - The config stream imports the fleet, `kinference-fleet-state`,
-  `kinference-resources`, `kinference-policy` and `gateway-cp-proto`.
+  `kinference-resources`, `kinference-policy` and
+  `kinference-configstream-proto`.
 - `gateway-state` and `gateway-cp-client` import `kinference-fleet-state`
-  and `kinference-policy`. `gatewayd` imports `kinference-fleet-state`.
+  and `kinference-policy`. `gateway-cp-client` also imports
+  `kinference-configstream-proto`. `gatewayd` imports
+  `kinference-fleet-state`.
   `gateway-runtime` imports the router and `kinference-policy`.
 - The server crate imports all of the above. It imports the router only
   for the policy API.

@@ -1179,9 +1179,9 @@ name = "gateway-cp-client"
 version = "0.0.0"
 dependencies = [
  "dynamo-kv-router",
- "gateway-cp-proto",
  "gateway-state",
  "http",
+ "kinference-configstream-proto",
  "kinference-fleet-state",
  "kinference-policy",
  "rand 0.10.4",
@@ -1191,17 +1191,6 @@ dependencies = [
  "tokio-stream",
  "tonic",
  "tracing",
-]
-
-[[package]]
-name = "gateway-cp-proto"
-version = "0.0.0"
-dependencies = [
- "prost",
- "protoc-bin-vendored",
- "tonic",
- "tonic-prost",
- "tonic-prost-build",
 ]
 
 [[package]]
@@ -1982,9 +1971,9 @@ version = "0.1.0"
 dependencies = [
  "dynamo-kv-router",
  "gateway-cp-client",
- "gateway-cp-proto",
  "gateway-state",
  "k8s-openapi",
+ "kinference-configstream-proto",
  "kinference-fleet",
  "kinference-fleet-state",
  "kinference-policy",
@@ -1999,6 +1988,17 @@ dependencies = [
  "tokio-util",
  "tonic",
  "tracing",
+]
+
+[[package]]
+name = "kinference-configstream-proto"
+version = "0.0.0"
+dependencies = [
+ "prost",
+ "protoc-bin-vendored",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
 ]
 
 [[package]]
