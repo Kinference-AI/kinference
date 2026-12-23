@@ -1,13 +1,14 @@
-//! Pure functions that turn the fleet kinds of `gateway_cp_proto::v1`
-//! into the types that `gateway_state` holds: inference pools, worker
-//! sets, workers and the settings of the pick.
+//! Pure functions that turn the fleet kinds of
+//! `kinference_configstream_proto::v1` into the types that
+//! `gateway_state` holds: inference pools, worker sets, workers and the
+//! settings of the pick.
 //!
 //! Like `convert`, each function fails on a missing or invalid field.
 
 use std::sync::Arc;
 
-use gateway_cp_proto::v1 as pb;
 use gateway_state::{Destination, InferencePool, InferencePoolKey, Worker, WorkerSet};
+use kinference_configstream_proto::v1 as pb;
 use kinference_fleet_state::pool::PoolSpec;
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig, TokenizeMode};
 use kinference_fleet_state::samples::ModelEntry;

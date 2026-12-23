@@ -4,10 +4,10 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gateway_cp_proto::v1 as pb;
 use gateway_state::Store;
 use kinference_configstream::server::{BlockSource, Listener, LoadSource, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
+use kinference_configstream_proto::v1 as pb;
 use kinference_fleet_state::samples::{MetricsRegistry, MetricsSample};
 use kinference_policy::PoolKey;
 use tokio_util::sync::CancellationToken;

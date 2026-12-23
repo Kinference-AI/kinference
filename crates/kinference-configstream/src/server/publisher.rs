@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use gateway_cp_proto::v1 as pb;
+use kinference_configstream_proto::v1 as pb;
 use kinference_fleet_state::pool::{PoolMap, PoolRegistry};
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::Membership;

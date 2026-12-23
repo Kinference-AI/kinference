@@ -1,5 +1,5 @@
 //! Protobuf and tonic-generated types for the gateway control-plane
-//! protocol. Imported by `gateway-cp` (server side) and
+//! protocol. Imported by `kinference-configstream` (server side) and
 //! `gateway-cp-client` (data plane side).
 //!
 //! The generated module corresponds to the `gateway.controlplane.v1`

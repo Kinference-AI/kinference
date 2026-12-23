@@ -4,14 +4,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gateway_cp_proto::v1 as pb;
-use gateway_cp_proto::v1::config_stream_client::ConfigStreamClient;
 use k8s_openapi::ByteString;
 use k8s_openapi::api::core::v1::Secret;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kinference_configstream::server::{BlockSource, Listener, LoadSource, ServerState, spawn};
 use kinference_configstream::snapshot::Snapshot;
 use kinference_configstream::translate::{Fleet, translate};
+use kinference_configstream_proto::v1 as pb;
+use kinference_configstream_proto::v1::config_stream_client::ConfigStreamClient;
 use kinference_policy::resolved::PolicyIndex;
 use kinference_resources::crd::{InferencePool, InferenceProvider};
 use kinference_resources::resolve::{PoolIndex, RejectionIndex, resolve};

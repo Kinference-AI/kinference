@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gateway_cp_proto::v1 as pb;
+use kinference_configstream_proto::v1 as pb;
 use kinference_fleet::discovery::WorkerConfig;
 use kinference_fleet_state::pool::{Pool, test_pool};
 use kinference_fleet_state::samples::{ModelEntry, ModelsInfo};
