@@ -1,5 +1,5 @@
 {
-  "max_tokens": 16000,
+  "max_tokens": 32000,
   "max_turns": 40,
   "max_rounds": 3,
   "max_changed_lines": 1000,
