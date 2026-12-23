@@ -1,8 +1,10 @@
 //! Event classification and the reflector stores that feed `resolve`.
 use super::*;
 use crate::api::recorded::Recorded;
-use kinference_policy::crd::{Destination, InferencePoolSpec, InferenceWorkerSetSpec, ServiceRef};
-use kinference_policy::resolve::RejectionIndex;
+use kinference_resources::crd::{
+    Destination, InferencePoolSpec, InferenceWorkerSetSpec, ServiceRef,
+};
+use kinference_resources::resolve::RejectionIndex;
 use kube::api::ObjectMeta;
 
 fn meta(name: &str) -> ObjectMeta {

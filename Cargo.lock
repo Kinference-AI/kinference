@@ -1941,6 +1941,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "kinference-policy",
+ "kinference-resources",
  "serde-saphyr",
  "serde_json",
  "tempfile",
@@ -1960,6 +1961,7 @@ dependencies = [
  "kinference-fleet",
  "kinference-fleet-state",
  "kinference-policy",
+ "kinference-resources",
  "kinference-router",
  "prometheus",
  "rustls",
@@ -1986,6 +1988,7 @@ dependencies = [
  "kinference-fleet",
  "kinference-fleet-state",
  "kinference-policy",
+ "kinference-resources",
  "parking_lot 0.13.0",
  "prometheus",
  "prost",
@@ -2009,6 +2012,7 @@ dependencies = [
  "kinference-fleet",
  "kinference-fleet-state",
  "kinference-policy",
+ "kinference-resources",
  "kube",
  "prometheus",
  "serde",
@@ -2056,15 +2060,25 @@ name = "kinference-policy"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "kinference-resources"
+version = "0.1.0"
+dependencies = [
  "http",
  "k8s-openapi",
+ "kinference-policy",
  "kube",
  "serde",
  "serde-saphyr",
  "serde_json",
  "serde_path_to_error",
  "tokio",
- "tracing",
 ]
 
 [[package]]

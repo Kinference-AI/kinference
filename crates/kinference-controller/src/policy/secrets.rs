@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use futures::StreamExt as _;
 use k8s_openapi::api::core::v1::Secret;
-use kinference_policy::secrets::{SecretIndex, SecretStore};
+use kinference_resources::secrets::{SecretIndex, SecretStore};
 use kube::runtime::WatchStreamExt;
 use kube::runtime::reflector;
 use kube::runtime::watcher;

@@ -6,7 +6,7 @@ use prometheus::{IntCounter, IntCounterVec, IntGauge, IntGaugeVec, Registry};
 use kinference_fleet_state::metrics::{int_counter, int_counter_vec, int_gauge, int_gauge_vec};
 
 /// `kinference_workerset_rejected_total{reason}`.
-/// Source: `kinference_policy::rejection::RejectReason::as_condition_reason`.
+/// Source: `kinference_resources::rejection::RejectReason::as_condition_reason`.
 /// CamelCase, since these double as Kubernetes condition reasons.
 const WORKERSET_REJECT_REASONS: [&str; 5] = [
     "MissingProfile",

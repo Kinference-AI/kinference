@@ -36,7 +36,7 @@ fn rejection_reasons_are_seeded_at_zero() {
 /// The seeded reasons are the condition reasons the policy crate emits.
 #[test]
 fn rejection_reason_labels_match_the_enum() {
-    use kinference_policy::rejection::RejectReason as R;
+    use kinference_resources::rejection::RejectReason as R;
     let all = [
         R::MissingProfile,
         R::UnknownProfile { defined: vec![] },

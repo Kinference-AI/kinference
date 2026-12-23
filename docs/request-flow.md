@@ -298,7 +298,7 @@ That claim is what makes a model routable.
   its prefix cache. The reap sweep runs regardless.
 - The policy watch. Reflectors on `InferencePool`, `InferencePolicy`,
   `InferenceWorkerSet` and `InferenceProvider` feed
-  `kinference_policy::resolve`, a pure function over their contents.
+  `kinference_resources::resolve`, a pure function over their contents.
   The watch publishes the result into the policy store that the pick
   path reads, but only after every kind has listed once.
 - The elector. Each deployment has one Lease. The holder renews it inside

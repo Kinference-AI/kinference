@@ -12,9 +12,9 @@ use kinference_policy::key::{InferencePoolKey, SecretKey};
 use kinference_policy::resolved::{
     PolicyIndex, ResolvedDestination, ResolvedPool, ResolvedProvider, ResolvedWorkerSet,
 };
-use kinference_policy::secrets::{SecretIndex, TLS_CERT_KEY, TLS_KEY_KEY};
 use kinference_policy::spec::ApiFormat;
 use kinference_policy::{PoolId, PoolKey};
+use kinference_resources::secrets::{SecretIndex, TLS_CERT_KEY, TLS_KEY_KEY};
 
 use crate::snapshot::{Snapshot, worker_set_key};
 use dial::{credential, provider_dial};
@@ -342,7 +342,7 @@ mod tests {
     use crate::fixtures::{
         index, index_with, pool, pool_with, provider, secret as k8s_secret, worker_set,
     };
-    use kinference_policy::crd::InferenceProvider;
+    use kinference_resources::crd::InferenceProvider;
 
     /// The snapshot of `policy` and `fleet` over an empty index.
     fn snapshot_of(policy: &PolicyIndex, fleet: &Fleet) -> Snapshot {

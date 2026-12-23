@@ -1,7 +1,7 @@
 //! Rust types for the `kinference.buoyant.io/v1alpha1` custom resources, plus
 //! the parts of the Gateway API that kinference reads. The spec of an
 //! `InferencePolicy` and the types that the data plane reads are in
-//! [`crate::spec`].
+//! [`kinference_policy::spec`].
 //!
 //! These mirror `charts/kinference-crds/templates/*.yaml`, which is the source
 //! of truth; no schema is generated from these types.
@@ -27,7 +27,9 @@ use kube::CustomResource;
 use kube::core::{NamespaceResourceScope, ObjectMeta};
 use serde::{Deserialize, Serialize};
 
-use crate::spec::{ApiFormat, InferencePolicySpec, LabelSelector, ModelAlias, ProviderModel};
+use kinference_policy::spec::{
+    ApiFormat, InferencePolicySpec, LabelSelector, ModelAlias, ProviderModel,
+};
 
 // ---------------------------------------------------------------------------
 // InferenceWorkerSet

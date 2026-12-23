@@ -16,8 +16,8 @@ use crate::{metrics, version};
 use kinference_configstream::server::{self as configstream, PublisherHandles, ServerState};
 use kinference_controller::{self as controller, ControllerHandles};
 use kinference_fleet::Fleet;
-use kinference_policy::secrets::SecretStore;
 use kinference_policy::store::PolicyStore;
+use kinference_resources::secrets::SecretStore;
 
 #[derive(Parser, Debug)]
 #[command(

@@ -15,8 +15,8 @@ use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::Membership;
 use kinference_policy::key::SecretKey;
 use kinference_policy::resolved::{PolicyIndex, UnresolvedReason};
-use kinference_policy::secrets::SecretStore;
 use kinference_policy::store::PolicyStore;
+use kinference_resources::secrets::SecretStore;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 

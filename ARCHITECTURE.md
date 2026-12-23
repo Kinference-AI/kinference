@@ -82,7 +82,7 @@ any move. To follow one request step by step, read
   `gateway-runtime` makes. `lifecycle::pick_and_record` is the pick itself,
   in five typed steps.
 - `crates/kinfctl/src/main.rs`, the CLI. It reads manifests and runs the
-  policy crate's checks without a cluster.
+  checks of `kinference-resources` without a cluster.
 - `crates/gateway-cp-proto/proto/gateway/controlplane/v1/config_stream.proto`,
   the wire contract between Kinference and gatewayd.
 
@@ -93,24 +93,35 @@ what they own; this map stays at the crate level.
 
 ### `kinference-policy`, in `crates/kinference-policy`
 
-The ids, the keys of an `InferencePool` and of a Secret, the CRD types,
-and every part of routing policy that the code can compute without a
-cluster: the predicate grammar, the compile step that
-runs once per `InferencePolicy` revision, the resolution of the resources
-into the snapshot, candidate generation and selection, the explain trace,
-the lint, the manifest checks behind `kinfctl check` and the checks of a
-provider's URL, TLS settings and credential settings. `resolve` also
-chooses the pool that the release serves: the oldest pool of the release
-namespace, which the controller passes in. The crate also
-holds the snapshot store that the controller fills and the router reads,
-and the Secret store that the controller fills and the config stream
+The part of routing policy that both processes use: the ids, the keys of
+an `InferencePool` and of a Secret, the spec of an `InferencePolicy` with
+the spec types that the data plane reads, the predicate grammar, the
+compile step that runs once per `InferencePolicy` revision, candidate
+generation and selection, the explain trace, the types of the resolved
+snapshot and the warnings. The crate also holds the snapshot store that
+the controller fills and the router reads.
+
+**Invariant.** No client, no runtime, no I/O, and no Kubernetes type. The
+crate depends on neither `kube` nor `k8s-openapi`.
+
+### `kinference-resources`, in `crates/kinference-resources`
+
+The resource types of the four CRDs, and everything that reads a resource
+object without a cluster: the resolution of the resources into the
+snapshot, the lint, the manifest checks behind `kinfctl check` and the
+checks of a provider's URL, TLS settings and credential settings.
+`resolve` also chooses the pool that the release serves: the oldest pool
+of the release namespace, which the controller passes in. The crate also
+holds the Secret store that the controller fills and the config stream
 reads. The status writer reads the Secret store too, to check each
 Secret reference of a provider. Secret bytes stay out of the snapshot,
 because the admin API serves the snapshot.
 
-**Invariant.** No client, no runtime, no I/O. `resolve` is a pure function
-over the CRD contents, so the router's watcher and `kinfctl` reach the same
-answer from the same inputs.
+**Invariants.** No client, no runtime, no I/O. The crate depends on `kube`
+for the resource types and the derive only. `resolve` is a pure function
+over the CRD contents, so the controller's watcher and `kinfctl` reach the
+same answer from the same inputs. No crate of gatewayd depends on this
+crate.
 
 ### `kinference-fleet-state`, in `crates/kinference-fleet-state`
 
@@ -163,9 +174,11 @@ under `secret_namespaces`, and fills the Secret store. The status writer
 then reports in a provider's status whether the Secret store holds each
 Secret that the provider names.
 
-**Invariants.** It is the one crate that depends on `kube`. Everything that
-talks to the API server goes through `api::ApiServer`, which has a live
-implementation and a recorded one for tests. Only the leader writes.
+**Invariants.** It is the one crate that holds a `kube` client.
+`kinference-resources` also depends on `kube`, for the types and the
+derive only. Everything that talks to the API server goes through
+`api::ApiServer`, which has a live implementation and a recorded one for
+tests. Only the leader writes.
 
 ### `kinference-configstream`, in `crates/kinference-configstream`
 
@@ -210,7 +223,8 @@ also the only one that uses `anyhow`.
 
 ### `kinfctl`, in `crates/kinfctl`
 
-The CLI. It imports `kinference-policy` and nothing else of ours.
+The CLI. It imports `kinference-resources` and `kinference-policy`, and
+nothing else of ours.
 
 ### The gateway data plane, in `crates/gateway-*` and `crates/gatewayd`
 
@@ -262,11 +276,9 @@ The tests of `kinference-configstream` also use `gateway-cp-client` and
 `gateway-runtime` depends on `kinference-policy` and is the only gateway
 crate that depends on `kinference-router`. The tests of `gateway-runtime`
 also use the fixtures of `kinference-fleet-state`. No gateway crate depends on the
-fleet, the controller or the config stream. No gateway crate
-names `kube` in its manifest or calls it. `gateway-state` builds `kube`
-only because the CRD types of `kinference-policy` derive from it. A
-`PoolId` never travels on the stream: each process mints its own, and the
-stream names a worker set by its `PoolKey`. A block event takes no lock of
+fleet, the controller, the config stream or `kinference-resources`. No
+gateway crate builds `kube`. A `PoolId` never travels on the stream: each
+process mints its own, and the stream names a worker set by its `PoolKey`. A block event takes no lock of
 the store: `gateway-cp-client` finds a worker's pool once, at the end of
 the worker's dump, and then writes the pool's index. A load sample takes
 no lock of the store either: `gateway-cp-client` checks the worker against
@@ -275,14 +287,15 @@ the pool registry and writes the store of load samples.
 ### Import direction
 
 - `kinference-policy` imports nothing of ours.
+- `kinference-resources` imports `kinference-policy`.
 - `kinference-fleet-state` imports `kinference-policy`.
 - The fleet imports `kinference-fleet-state` and `kinference-policy`.
 - The router imports `kinference-fleet-state` and `kinference-policy`,
   never the fleet.
-- The controller imports the fleet, `kinference-fleet-state` and
-  `kinference-policy`, never the router.
+- The controller imports the fleet, `kinference-fleet-state`,
+  `kinference-resources` and `kinference-policy`, never the router.
 - The config stream imports the fleet, `kinference-fleet-state`,
-  `kinference-policy` and `gateway-cp-proto`.
+  `kinference-resources`, `kinference-policy` and `gateway-cp-proto`.
 - `gateway-state` and `gateway-cp-client` import `kinference-fleet-state`
   and `kinference-policy`. `gatewayd` imports `kinference-fleet-state`.
   `gateway-runtime` imports the router and `kinference-policy`.
@@ -368,9 +381,11 @@ provider.
 - A new config setting. Add it to the config struct of the subsystem that
   reads it, next to that code. Validate it in `config`. Give it a type, not
   a raw string.
-- A new CRD field or policy rule. Put the types and the pure logic in
-  `kinference-policy`. The controller writes the status. The router reads
-  the snapshot. `kinfctl` gets it for free.
+- A new CRD field or policy rule. Put a field of the `InferencePolicy`
+  spec and the pure policy logic in `kinference-policy`. Put any other
+  resource type, and the code that reads a resource object, in
+  `kinference-resources`. The controller writes the status. The router
+  reads the snapshot. `kinfctl` gets it for free.
 - A new engine kind. Put the metric names in `scrape` and the event
   parsing in `ingest`.
 - A new admin endpoint. Put it in `admin`. It reads snapshots and never

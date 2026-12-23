@@ -1,9 +1,9 @@
 //! The Kubernetes control plane for CRD-driven routing policy.
 //!
-//! The resource types and the pure policy logic live in the
-//! `kinference-policy` crate, shared with `kinfctl`. Import them as
-//! `kinference_policy::…`. This module holds only the code that talks to the
-//! API server:
+//! The resource types and `resolve` live in the `kinference-resources`
+//! crate, shared with `kinfctl`. The policy engine and the resolved types
+//! live in `kinference-policy`. This module holds only the code that talks
+//! to the API server:
 //!
 //! - `secrets`: the Secret watch that fills the config stream's store.
 //! - `store`: the reflectors that feed `resolve`, and the published snapshot.

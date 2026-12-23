@@ -12,6 +12,7 @@ gateway-cp-proto.workspace = true
 kinference-fleet-state.workspace = true
 kinference-fleet.workspace = true
 kinference-policy.workspace = true
+kinference-resources.workspace = true
 parking_lot.workspace = true
 prometheus.workspace = true
 prost.workspace = true

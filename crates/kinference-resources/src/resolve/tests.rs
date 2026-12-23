@@ -1,13 +1,13 @@
 //! Resolution is driven directly against hand-seeded reflector stores.
 use super::*;
-use crate::ApiCall;
 use crate::crd::{
     Destination, InferencePoolSpec, InferenceProviderSpec, InferenceWorkerSetSpec, PolicyRef,
     ServiceRef,
 };
-use crate::resolved::InvalidBackend;
-use crate::spec::ModelAlias;
-use crate::spec::{InferencePolicySpec, LabelSelector, ProviderModel};
+use kinference_policy::ApiCall;
+use kinference_policy::resolved::InvalidBackend;
+use kinference_policy::spec::ModelAlias;
+use kinference_policy::spec::{InferencePolicySpec, LabelSelector, ProviderModel};
 use kube::core::ObjectMeta;
 
 /// The Nth destination as a worker set; panics if it is a provider.
@@ -155,7 +155,7 @@ fn pools_in(keys: &[(&str, &str)]) -> PoolIndex {
         .enumerate()
         .map(|(i, (ns, name))| {
             (
-                crate::PoolKey::namespaced(*ns, *name),
+                kinference_policy::PoolKey::namespaced(*ns, *name),
                 PoolId::from_raw(i as u64),
             )
         })
@@ -201,7 +201,7 @@ fn pools() -> PoolIndex {
     .enumerate()
     .map(|(i, name)| {
         (
-            crate::PoolKey::namespaced("infra", name),
+            kinference_policy::PoolKey::namespaced("infra", name),
             PoolId::from_raw(i as u64),
         )
     })
@@ -599,7 +599,7 @@ fn unsupported_destination_kind_is_reported() {
 #[test]
 fn a_pool_in_another_namespace_does_not_claim_this_worker_set() {
     let elsewhere: PoolIndex = [(
-        crate::PoolKey::namespaced("other", "workers-h100"),
+        kinference_policy::PoolKey::namespaced("other", "workers-h100"),
         PoolId::from_raw(0),
     )]
     .into_iter()
@@ -630,13 +630,13 @@ fn an_unresolved_destination_reports_the_resolvers_reason() {
     ];
     let rejections = rejection_index(&[
         Rejection {
-            key: crate::PoolKey::namespaced("infra", "workers-h100"),
+            key: kinference_policy::PoolKey::namespaced("infra", "workers-h100"),
             reason: RejectReason::UnknownProfile {
                 defined: vec!["h100".into()],
             },
         },
         Rejection {
-            key: crate::PoolKey::namespaced("infra", "workers-a100"),
+            key: kinference_policy::PoolKey::namespaced("infra", "workers-a100"),
             reason: RejectReason::ModelMissingName,
         },
     ]);
@@ -1105,7 +1105,7 @@ fn an_omitted_destinations_list_never_picks_up_a_provider() {
 /// client-facing names on top.
 #[test]
 fn a_provider_model_matches_its_own_name_and_every_alias() {
-    use crate::spec::ProviderModel;
+    use kinference_policy::spec::ProviderModel;
     let mut prov = provider("vendor", "infra", "b", vec![]);
     Arc::get_mut(&mut prov).unwrap().spec.models = vec![
         ProviderModel {

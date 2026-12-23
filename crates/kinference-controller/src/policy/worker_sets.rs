@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use futures::TryStreamExt;
 use kinference_policy::PoolKey;
-use kinference_policy::crd::{InferenceWorkerSet, IntOrString, ModelDiscoveryMode};
-use kinference_policy::rejection::{RejectReason, Rejection};
+use kinference_resources::crd::{InferenceWorkerSet, IntOrString, ModelDiscoveryMode};
+use kinference_resources::rejection::{RejectReason, Rejection};
 use kube::api::ResourceExt;
 use kube::runtime::watcher;
 use kube::runtime::{WatchStreamExt, reflector};

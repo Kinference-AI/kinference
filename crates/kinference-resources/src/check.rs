@@ -12,7 +12,7 @@
 //! 2. `UnknownField`: keys the CRD schema does not declare. The API server
 //!    silently prunes these on apply, so a misspelled `tennant:` makes the rule
 //!    broader; this is the only place it can be caught.
-//! 3. The compile checks of [`super::compile`].
+//! 3. The compile checks of [`kinference_policy::compile`].
 //!
 //! Warnings are the name checks of [`super::lint`], against the pools the
 //! policy is attached to, when those are among the inputs. Resolution uses
@@ -28,9 +28,9 @@ use serde_json::Value;
 
 use super::crd::{InferencePolicy, InferencePool, InferenceProvider, InferenceWorkerSet};
 use super::resolve::PoolIndex;
-use super::resolved::{Acceptance, ResolvedPool};
-use super::spec::{BackendType, InferencePolicySpec};
-use super::warning::{PolicyWarning, did_you_mean};
+use kinference_policy::resolved::{Acceptance, ResolvedPool};
+use kinference_policy::spec::{BackendType, InferencePolicySpec};
+use kinference_policy::warning::{PolicyWarning, did_you_mean};
 
 /// One input: a file, or standard input.
 pub struct Input {
@@ -192,7 +192,7 @@ pub struct UnresolvedDestination {
 pub struct Finding {
     /// Where in the manifest, e.g. `spec.rules[0].matches[1].tenant`.
     pub path: String,
-    /// A [`super::warning::WarningCode`], or one only a manifest check has:
+    /// A [`kinference_policy::warning::WarningCode`], or one only a manifest check has:
     /// [`SCHEMA_ERROR`], [`UNKNOWN_FIELD`] or [`DUPLICATE_POLICY`].
     pub code: &'static str,
     pub message: String,
@@ -614,8 +614,8 @@ pub fn check(inputs: &[Input], opts: &Options) -> Result<Report, InputError> {
         .iter()
         .filter_map(|w| {
             Some((
-                super::PoolKey::namespaced(&w.namespace()?, w.name_any()),
-                super::PoolId::next(),
+                kinference_policy::PoolKey::namespaced(&w.namespace()?, w.name_any()),
+                kinference_policy::PoolId::next(),
             ))
         })
         .collect();

@@ -1,7 +1,7 @@
 //! The Secrets that the config stream and the status writer read, and the
 //! store that holds them.
 //!
-//! Secret bytes stay out of [`PolicyIndex`](crate::resolved::PolicyIndex),
+//! Secret bytes stay out of [`PolicyIndex`](kinference_policy::resolved::PolicyIndex),
 //! which the admin API serves. Nothing here prints a value.
 
 use std::collections::{BTreeMap, HashMap};
@@ -12,7 +12,7 @@ use k8s_openapi::api::core::v1::Secret;
 use kube::ResourceExt;
 use tokio::sync::watch;
 
-use crate::resolved::ObjKey;
+use kinference_policy::resolved::ObjKey;
 
 /// The data of one Secret. `Debug` prints the keys only.
 #[derive(Clone, Default, PartialEq, Eq)]

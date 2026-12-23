@@ -1,5 +1,5 @@
-use kinference_policy::backend::validate;
-use kinference_policy::crd::InferenceProviderSpec;
+use kinference_resources::backend::validate;
+use kinference_resources::crd::InferenceProviderSpec;
 
 use super::*;
 
