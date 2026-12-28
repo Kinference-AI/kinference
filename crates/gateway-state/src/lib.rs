@@ -8,6 +8,7 @@ pub mod active;
 pub mod backend;
 pub mod fleet;
 pub mod key;
+pub mod models;
 pub mod secret;
 pub mod store;
 
@@ -17,4 +18,5 @@ pub use active::{
 };
 pub use fleet::{Destination, FleetView, InferencePool, ProviderDial, Worker, WorkerSet};
 pub use key::{InferencePoolKey, ProviderKey, RegisteredKeys, SecretKey};
+pub use models::ClientModel;
 pub use store::{Store, StoreRead};

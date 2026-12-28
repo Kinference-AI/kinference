@@ -296,6 +296,16 @@ impl Harness {
         (status, resp.into_body().collect().await.unwrap().to_bytes())
     }
 
+    async fn get(&self, path: &str) -> (StatusCode, Bytes) {
+        let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
+        let req = Request::get(format!("http://127.0.0.1:{}{path}", self.bind_port))
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let resp = client.request(req).await.expect("request failed");
+        let status = resp.status();
+        (status, resp.into_body().collect().await.unwrap().to_bytes())
+    }
+
     /// The picks that the worker's endpoint counts as in flight.
     fn in_flight(&self) -> u32 {
         self.in_flight_at(self.worker_port)
@@ -437,15 +447,66 @@ async fn each_api_path_reaches_the_pick() {
 async fn another_path_gets_a_404() {
     let h = Harness::start(Upstream::Answer, settings()).await;
 
-    for path in [
-        "/",
-        "/v1/models",
-        "/v1/chat/completions/",
-        "/prefix/v1/messages",
-    ] {
+    for path in ["/", "/v1/chat/completions/", "/prefix/v1/messages"] {
         let (status, _) = h.post_to(path, chat(ALIAS)).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
+    assert!(h.worker_seen.lock().unwrap().is_empty());
+}
+
+/// The model list at `GET /v1/models` names the served model and its
+/// alias, with the context window, and no provider model.
+#[tokio::test]
+async fn the_model_list_names_the_served_model_and_its_alias() {
+    let h = Harness::start(Upstream::Answer, settings()).await;
+
+    let (status, body) = h.get("/v1/models").await;
+    assert_eq!(status, StatusCode::OK);
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let ids: Vec<&str> = list["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [SERVED, ALIAS]);
+    assert_eq!(list["data"][0]["context_window"], 4096);
+    assert_eq!(list["data"][0]["max_input_tokens"], 4096);
+    assert_eq!(list["first_id"], SERVED);
+    assert_eq!(list["last_id"], ALIAS);
+    assert!(h.worker_seen.lock().unwrap().is_empty());
+}
+
+/// The model list answers an empty list while the store holds no fleet.
+#[tokio::test]
+async fn the_model_list_is_empty_until_the_fleet_arrives() {
+    let h = Harness::start(Upstream::Answer, settings()).await;
+    h.store.remove_worker(1);
+    h.store.remove_worker_set(&set_key());
+
+    let (status, body) = h.get("/v1/models").await;
+    assert_eq!(status, StatusCode::OK);
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(list["data"], serde_json::json!([]));
+    assert_eq!(list["first_id"], serde_json::Value::Null);
+}
+
+/// The model list takes only GET and HEAD; the gateway answers a 405
+/// that names them, and no pick runs.
+#[tokio::test]
+async fn the_model_list_rejects_the_other_methods() {
+    let h = Harness::start(Upstream::Answer, settings()).await;
+
+    let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
+    let req = Request::post(format!("http://127.0.0.1:{}/v1/models", h.bind_port))
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp = client.request(req).await.expect("request failed");
+    assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(
+        resp.headers().get(http::header::ALLOW).unwrap(),
+        "GET, HEAD"
+    );
     assert!(h.worker_seen.lock().unwrap().is_empty());
 }
 

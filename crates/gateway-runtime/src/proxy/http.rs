@@ -8,7 +8,8 @@
 //!
 //! A request to an API path runs the pool's pick, which is one
 //! `Extension` instance, and dials the worker or the provider that
-//! the pick chose. Any other path gets a 404.
+//! the pick chose. The model list at `/v1/models` is answered from
+//! the store, without a pick. Any other path gets a 404.
 
 use std::borrow::Cow;
 use std::convert::Infallible;
@@ -35,6 +36,7 @@ use crate::metrics::Reason;
 use crate::proxy::access::{Access, RequestOutcome};
 use crate::proxy::body::{BoxError, HeldBody, UpstreamBody, apply_body_source};
 use crate::proxy::gate;
+use crate::proxy::models_api;
 use crate::proxy::oauth2::{TokenCaches, TokenFailure};
 use crate::proxy::originate::{TlsClient, TlsClients};
 use crate::proxy::pick;
@@ -239,11 +241,14 @@ async fn serve_request(
 /// Runs the pick for a request to an API path and forwards the
 /// request to the picked destination. Returns the response
 /// (upstream's or a synthesized error) plus the [`RequestOutcome`]
-/// describing how it went.
+/// describing how it went. The model list never reaches the pick.
 async fn serve_request_inner(
     ctx: &ProxyCtx,
     req: Request<Incoming>,
 ) -> (Response<ResponseBody>, RequestOutcome) {
+    if req.uri().path() == "/v1/models" {
+        return models_api::serve(&ctx.store, req.method());
+    }
     if !pick::API_PATHS.contains(&req.uri().path()) {
         return (
             synthesize_status(StatusCode::NOT_FOUND),
@@ -800,7 +805,7 @@ async fn forward(
 
 // =================== error → status synthesis ===================
 
-fn synthesize_status(status: StatusCode) -> Response<ResponseBody> {
+pub(super) fn synthesize_status(status: StatusCode) -> Response<ResponseBody> {
     let reason = status.canonical_reason().unwrap_or("");
     let body = Full::new(Bytes::from(reason.to_owned()))
         .map_err(|never: Infallible| match never {})

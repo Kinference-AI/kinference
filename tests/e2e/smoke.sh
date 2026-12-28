@@ -121,9 +121,23 @@ gatewayd_status() { # gatewayd_status <path>
     -d '{"model":"HuggingFaceTB/SmolLM2-135M-Instruct","max_tokens":8,
          "messages":[{"role":"user","content":"hi"}]}'
 }
+# The client asks for its models at the same base URL it sends completions
+# to, so gatewayd answers the list itself.
+MODELS=$(curl -sf localhost:18080/v1/models)
+grep -qF '"id":"HuggingFaceTB/SmolLM2-135M-Instruct"' <<<"$MODELS" \
+  || { echo "✗ /v1/models lists no model name" >&2; exit 1; }
+grep -qF '"id":"dummy"' <<<"$MODELS" \
+  || { echo "✗ /v1/models lists no alias" >&2; exit 1; }
+echo "✓ gatewayd serves the model list at /v1/models"
+
 GOT=$(gatewayd_status /v1/models)
+[[ "$GOT" == 405 ]] \
+  || { echo "✗ gatewayd answered $GOT on POST /v1/models, expected 405" >&2; exit 1; }
+echo "✓ gatewayd answers 405 on POST /v1/models"
+
+GOT=$(gatewayd_status /v1/not-a-path)
 [[ "$GOT" == 404 ]] \
-  || { echo "✗ gatewayd answered $GOT on /v1/models, expected 404" >&2; exit 1; }
+  || { echo "✗ gatewayd answered $GOT on /v1/not-a-path, expected 404" >&2; exit 1; }
 echo "✓ gatewayd answers 404 on a path that is not an API path"
 
 # No worker set serves `smoke-provider`, so the policy sends the request to
