@@ -37,10 +37,10 @@ use kinference_policy::{ApiCall, PoolId};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
+use kinference_fleet_state::picker::{self, WorkerScore};
 use kinference_fleet_state::pool::PoolRegistry;
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_policy::store::PolicyStore;
-use kinference_router::picker::{self, WorkerScore};
 
 // ── limits ───────────────────────────────────────────────────────────────────
 

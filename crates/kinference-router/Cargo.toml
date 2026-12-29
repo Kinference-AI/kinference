@@ -1,6 +1,6 @@
 [package]
 name = "kinference-router"
-description = "The request path: the service, scoring, the picker, the tokenizer and observations"
+description = "The request path: the service, scoring, the tokenizer and observations"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

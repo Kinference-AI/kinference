@@ -18,11 +18,11 @@ use kinference_policy::{AUTO_MODEL, ApiCall};
 use crate::error::Error;
 use crate::metrics::{MetricsConfig, RouterMetrics};
 use crate::observations::{Observations, Qos, RequestMeta};
-use crate::picker::WorkerScore;
 use crate::tokenizer::{self, TokenizeConfig, TokenizeInput};
 use crate::warn_once::WarnOnce;
 use kinference_fleet_state::FleetHandles;
 use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::picker::WorkerScore;
 use kinference_fleet_state::pool::Pool;
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::{WorkerEntry, most_common_block_size};
@@ -661,7 +661,7 @@ pub fn first_served_upstream(
 /// Pick the pool a no-policy request should be served from.
 ///
 /// Each group is scored by its best endpoint under
-/// [`crate::picker::predicted_wait_ms`], the same term the policy path's
+/// [`kinference_fleet_state::picker::predicted_wait_ms`], the same term the policy path's
 /// `candidates_for` uses.
 ///
 /// Only the pool is decided here; the endpoint is chosen afterwards under
@@ -691,9 +691,13 @@ fn best_group(
                     .iter()
                     .map(|d| d.summary())
                     .collect();
-                let ms =
-                    crate::picker::predicted_wait_ms(s, &group.pool.predictor, &summaries, now)
-                        .total_ms();
+                let ms = kinference_fleet_state::picker::predicted_wait_ms(
+                    s,
+                    &group.pool.predictor,
+                    &summaries,
+                    now,
+                )
+                .total_ms();
                 // Every endpoint's prediction is recorded, as on the policy
                 // path.
                 if let Some(p) = prom {

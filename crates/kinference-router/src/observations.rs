@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use dashmap::DashMap;
 
 use crate::metrics::RouterMetrics;
-use crate::picker::WaitPrediction;
-use crate::picker::WorkerScore;
+use kinference_fleet_state::picker::WaitPrediction;
+use kinference_fleet_state::picker::WorkerScore;
 use kinference_fleet_state::profile::{PickerConfig, PredictorConfig};
 use kinference_policy::ApiCall;
 

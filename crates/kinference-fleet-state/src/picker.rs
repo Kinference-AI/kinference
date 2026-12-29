@@ -6,11 +6,11 @@ use std::error::Error as StdError;
 use std::fmt::Write;
 use std::time::Instant;
 
-use kinference_fleet_state::inflight::InflightSummary;
-use kinference_fleet_state::profile::{PickerConfig, PredictorConfig};
+use crate::inflight::InflightSummary;
+use crate::profile::{PickerConfig, PredictorConfig};
 
-/// One worker's inputs to the picker, projected from `metrics::MetricsSample`
-/// by `service::scoring::worker_score`.
+/// One worker's inputs to the picker, which the router projects from a
+/// [`crate::samples::MetricsSample`].
 #[derive(Debug, Clone)]
 pub struct WorkerScore {
     pub name: String,

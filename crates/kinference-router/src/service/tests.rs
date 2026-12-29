@@ -549,7 +549,7 @@ async fn a_pick_without_a_block_size_charges_the_next_pick_its_prefill() {
     }
 
     let p = &t.pools[0].predictor;
-    let cold = crate::picker::prefill_ms_for(p, 8000, 8000);
+    let cold = kinference_fleet_state::picker::prefill_ms_for(p, 8000, 8000);
     let first = t.svc.observations.pending.take(1).expect("the first pick");
     assert_eq!(first.chosen_worker.block_size, None);
     assert_eq!(first.prediction.prefill_ms, cold);
@@ -578,19 +578,21 @@ fn primary(pool: &Arc<Pool>, model: &str, workers: &[(&str, u32)]) -> ScoredGrou
         model: model.into(),
         scores: workers
             .iter()
-            .map(|(addr, queued)| crate::picker::WorkerScore {
-                name: addr.to_string(),
-                endpoint: addr.to_string(),
-                matched_blocks: 0,
-                completion_rate_per_sec: 0.0,
-                queue_waiting: *queued,
-                queue_running: 0,
-                queue_swapped: 0,
-                kv_cache_usage: 0.0,
-                block_size: Some(16),
-                total_blocks: 4,
-                input_tokens: 64,
-            })
+            .map(
+                |(addr, queued)| kinference_fleet_state::picker::WorkerScore {
+                    name: addr.to_string(),
+                    endpoint: addr.to_string(),
+                    matched_blocks: 0,
+                    completion_rate_per_sec: 0.0,
+                    queue_waiting: *queued,
+                    queue_running: 0,
+                    queue_swapped: 0,
+                    kv_cache_usage: 0.0,
+                    block_size: Some(16),
+                    total_blocks: 4,
+                    input_tokens: 64,
+                },
+            )
             .collect(),
         side: ScoreSideData {
             hashes_by_block_size: HashMap::new(),
