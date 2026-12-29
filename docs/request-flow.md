@@ -162,7 +162,7 @@ steps. Each step is a method whose typed result the next step consumes.
    the policy chose a model other than the one that the body names, the
    service rewrites the body again.
 5. Commit. This step runs under the winning pool's `pick_lock`, the only
-   critical section on the request path. The picker in `picker` takes each
+   critical section on the request path. The picker in `kinference_fleet_state::picker` takes each
    worker's scores, in-flight count and dispatched prefixes, computes the
    layered overlap and the predicted wait for each worker, and chooses the
    endpoint. Then the service does the bookkeeping:

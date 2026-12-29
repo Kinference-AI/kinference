@@ -1,6 +1,6 @@
 [package]
 name = "kinference-fleet-state"
-description = "The read side of the fleet: pools, the worker registry, the model index, load samples and the in-flight trackers"
+description = "The read side of the fleet: pools, the worker registry, the model index, load samples, the in-flight trackers and the picker"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,6 +19,7 @@ serde.workspace = true
 tracing.workspace = true
 dashmap.workspace = true
 prometheus.workspace = true
+getrandom.workspace = true
 
 [dev-dependencies]
 kinference-policy = { workspace = true, features = ["test-util"] }

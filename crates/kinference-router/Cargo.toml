@@ -1,6 +1,6 @@
 [package]
 name = "kinference-router"
-description = "The request path: the service, scoring, the picker, the tokenizer and observations"
+description = "The request path: the service, scoring, the tokenizer and observations"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -33,7 +33,6 @@ chrono.workspace = true
 getrandom.workspace = true
 
 [dev-dependencies]
-kinference-policy = { workspace = true, features = ["test-util"] }
 kinference-fleet-state = { workspace = true, features = ["test-util"] }
 # `net` and axum for the fake `/render` server.
 tokio = { workspace = true, features = ["net"] }

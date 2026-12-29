@@ -319,6 +319,19 @@ impl ResolvedWorkerSet {
     }
 }
 
+/// The first upstream among the alias tables of `destinations` that
+/// `is_served` accepts. Never returns `canonical` itself.
+pub fn first_served_upstream(
+    destinations: &[&ResolvedWorkerSet],
+    canonical: &str,
+    is_served: impl Fn(&str) -> bool,
+) -> Option<String> {
+    destinations
+        .iter()
+        .flat_map(|d| d.upstreams_for(canonical))
+        .find(|u| u != canonical && is_served(u))
+}
+
 /// An `InferenceProvider` that resolved far enough to route to.
 ///
 /// That only means the provider is well-formed. `resolve` reads no Secret

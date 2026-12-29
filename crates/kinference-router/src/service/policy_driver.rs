@@ -562,9 +562,13 @@ impl KinferenceService {
                     .iter()
                     .map(|d| d.summary())
                     .collect();
-                let predicted =
-                    crate::picker::predicted_wait_ms(s, &group.pool.predictor, &summaries, now)
-                        .total_ms();
+                let predicted = kinference_fleet_state::picker::predicted_wait_ms(
+                    s,
+                    &group.pool.predictor,
+                    &summaries,
+                    now,
+                )
+                .total_ms();
                 // Recorded for every candidate, as a `predictedTTFT` threshold
                 // applies to every candidate; winners only would bias it low.
                 // A token-count request has no first token.

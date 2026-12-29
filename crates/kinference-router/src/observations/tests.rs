@@ -1,6 +1,6 @@
 use super::*;
-use crate::picker::WorkerScore;
-use crate::picker::predicted_wait_ms;
+use kinference_fleet_state::picker::WorkerScore;
+use kinference_fleet_state::picker::predicted_wait_ms;
 use std::sync::{Arc, Mutex};
 
 fn synthetic_record() -> PendingObservation {

@@ -1953,7 +1953,6 @@ dependencies = [
  "kinference-fleet-state",
  "kinference-policy",
  "kinference-resources",
- "kinference-router",
  "prometheus",
  "rustls",
  "serde",
@@ -2049,6 +2048,7 @@ version = "0.1.0"
 dependencies = [
  "dashmap",
  "dynamo-kv-router",
+ "getrandom 0.4.3",
  "kinference-policy",
  "prometheus",
  "serde",

@@ -722,7 +722,7 @@ impl KinferenceService {
                             if position > capacity {
                                 return 0.0;
                             }
-                            let est = crate::picker::prefill_ms_for(
+                            let est = kinference_fleet_state::picker::prefill_ms_for(
                                 predictor_cfg,
                                 d.uncached_tokens,
                                 d.input_tokens,
@@ -741,18 +741,18 @@ impl KinferenceService {
                 .collect();
 
             for (i, s) in scores.iter_mut().enumerate() {
-                let scaled = crate::picker::scale_per_dispatch_by_progress(
+                let scaled = kinference_fleet_state::picker::scale_per_dispatch_by_progress(
                     &per_worker_dispatch_overlap[i],
                     &per_worker_dispatch_progress[i],
                 );
-                let layered = crate::picker::compute_layered_overlap(
+                let layered = kinference_fleet_state::picker::compute_layered_overlap(
                     &scaled,
                     kv_blocks_per_worker[i] as f32,
                     expected_overlap_alpha,
                 );
                 s.matched_blocks = layered.round() as u32;
             }
-            let inputs = crate::picker::PickInputs {
+            let inputs = kinference_fleet_state::picker::PickInputs {
                 scores: &scores,
                 predictor: predictor_cfg,
                 picker: picker_cfg,
@@ -765,7 +765,7 @@ impl KinferenceService {
             // The policy already chose, in `select`.
             let forced_pick = forced_endpoint.as_deref().and_then(|ep| {
                 let found = scores.iter().position(|s| s.endpoint == ep).map(|index| {
-                    crate::picker::PickResult {
+                    kinference_fleet_state::picker::PickResult {
                         index,
                         worker: &scores[index],
                         replication_fired: false,
@@ -788,7 +788,7 @@ impl KinferenceService {
 
             let pick_result = match forced_pick {
                 Some(r) => r,
-                None => match crate::picker::pick_endpoint(&inputs) {
+                None => match kinference_fleet_state::picker::pick_endpoint(&inputs) {
                     Some(r) => r,
                     None => {
                         tracing::warn!(scored = scores.len(), "picker found no eligible worker");
@@ -805,7 +805,7 @@ impl KinferenceService {
 
             if tracing::enabled!(tracing::Level::TRACE) {
                 tracing::trace!(
-                    table = %crate::picker::format_score_table(
+                    table = %kinference_fleet_state::picker::format_score_table(
                         &inputs,
                         expected_overlap_alpha,
                         Some(&chosen.endpoint),
@@ -824,7 +824,7 @@ impl KinferenceService {
             let chosen_kv_blocks = kv_blocks_per_worker[chosen_idx];
             let chosen_workload: &[kinference_fleet_state::inflight::InflightSummary] =
                 &inflight_workload_per_worker[chosen_idx];
-            let chosen_q_breakdown = crate::picker::compute_queue_cost(
+            let chosen_q_breakdown = kinference_fleet_state::picker::compute_queue_cost(
                 chosen,
                 predictor_cfg,
                 chosen_workload,
@@ -834,8 +834,12 @@ impl KinferenceService {
                 .iter()
                 .map(|f| *f as u32)
                 .collect();
-            let prediction =
-                crate::picker::predicted_wait_ms(chosen, predictor_cfg, chosen_workload, score_now);
+            let prediction = kinference_fleet_state::picker::predicted_wait_ms(
+                chosen,
+                predictor_cfg,
+                chosen_workload,
+                score_now,
+            );
             // Prefix-cache outcome for the pick we actually made. Skipped when
             // the pick was degraded: a tokenize failure would look like a
             // genuine 0% cache hit, and a prefix-index failure can report

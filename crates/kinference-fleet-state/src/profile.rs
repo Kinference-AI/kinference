@@ -29,7 +29,7 @@ pub struct ProfileTokenizeConfig {
 }
 
 /// Latency-model coefficients consumed by
-/// `router::picker::predicted_wait_ms` / `compute_queue_cost`. Refit these
+/// `picker::predicted_wait_ms` / `compute_queue_cost`. Refit these
 /// from the `kinference::observation` log events.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct PredictorConfig {
@@ -106,7 +106,7 @@ pub struct PredictorConfig {
     /// Position-discount queue-cost model: how many inflight requests
     /// vLLM admits into the running batch concurrently before new
     /// arrivals start queuing. Used by
-    /// `router::picker::compute_queue_cost` to gate the "is this inflight
+    /// `picker::compute_queue_cost` to gate the "is this inflight
     /// admitted yet" check. Items at positions 1..N (oldest-first by
     /// `dispatched_at`) are charged the fraction of their prefill
     /// that's still in the future (`1 - progress`). Items at
@@ -130,7 +130,7 @@ pub struct PredictorConfig {
     pub forward_pass_ms: f32,
 
     /// α decay factor for the layered expected-overlap calculation in
-    /// `router::picker::compute_layered_overlap`. α = 1.0 (default) telescopes to
+    /// `picker::compute_layered_overlap`. α = 1.0 (default) telescopes to
     /// radix-tree-match-only behavior; α ∈ (0,1) discounts each older in-flight
     /// layer. Plausible active-fleet values: 0.7–0.9.
     ///

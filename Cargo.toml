@@ -116,7 +116,6 @@ kinference-policy.workspace = true
 kinference-resources.workspace = true
 kinference-fleet-state.workspace = true
 kinference-fleet.workspace = true
-kinference-router.workspace = true
 kinference-controller.workspace = true
 kinference-configstream.workspace = true
 dynamo-kv-router.workspace = true
@@ -131,8 +130,9 @@ clap.workspace = true
 serde_json.workspace = true
 prometheus.workspace = true
 axum.workspace = true
-# `main` installs the process's rustls crypto provider. The dependency graph
-# enables both aws-lc-rs (reqwest) and ring (ureq), so rustls can't pick one.
+# `main` installs the process's rustls crypto provider. A build of every
+# binary unifies features, and then enables both aws-lc-rs (reqwest) and
+# ring (ureq, under gatewayd), so rustls can't pick one.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 chrono.workspace = true
 getrandom.workspace = true

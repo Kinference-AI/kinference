@@ -18,11 +18,11 @@ use kinference_policy::{AUTO_MODEL, ApiCall};
 use crate::error::Error;
 use crate::metrics::{MetricsConfig, RouterMetrics};
 use crate::observations::{Observations, Qos, RequestMeta};
-use crate::picker::WorkerScore;
 use crate::tokenizer::{self, TokenizeConfig, TokenizeInput};
 use crate::warn_once::WarnOnce;
 use kinference_fleet_state::FleetHandles;
 use kinference_fleet_state::models::ModelIndex;
+use kinference_fleet_state::picker::WorkerScore;
 use kinference_fleet_state::pool::Pool;
 use kinference_fleet_state::samples::MetricsRegistry;
 use kinference_fleet_state::workers::{WorkerEntry, most_common_block_size};
@@ -519,7 +519,7 @@ impl KinferenceService {
         let resolved = snapshot.lookup(&pref.namespace, &pref.name)?;
         let local: Vec<&kinference_policy::resolved::ResolvedWorkerSet> =
             resolved.local_destinations().collect();
-        first_served_upstream(&local, canonical, |m| {
+        kinference_policy::resolved::first_served_upstream(&local, canonical, |m| {
             !self.scoring.resolve_pools(m).is_empty()
         })
     }
@@ -642,26 +642,10 @@ impl ScoreInput {
     }
 }
 
-/// First upstream among `destinations`' alias tables that `is_served` accepts.
-///
-/// Split out of `KinferenceService::resolve_alias` for testing. Skips the
-/// canonical name itself, which no pool serves if we got here. Takes the first
-/// match, so interchangeable upstreams resolve to one fixed choice.
-pub fn first_served_upstream(
-    destinations: &[&kinference_policy::resolved::ResolvedWorkerSet],
-    canonical: &str,
-    is_served: impl Fn(&str) -> bool,
-) -> Option<String> {
-    destinations
-        .iter()
-        .flat_map(|d| d.upstreams_for(canonical))
-        .find(|u| u != canonical && is_served(u))
-}
-
 /// Pick the pool a no-policy request should be served from.
 ///
 /// Each group is scored by its best endpoint under
-/// [`crate::picker::predicted_wait_ms`], the same term the policy path's
+/// [`kinference_fleet_state::picker::predicted_wait_ms`], the same term the policy path's
 /// `candidates_for` uses.
 ///
 /// Only the pool is decided here; the endpoint is chosen afterwards under
@@ -691,9 +675,13 @@ fn best_group(
                     .iter()
                     .map(|d| d.summary())
                     .collect();
-                let ms =
-                    crate::picker::predicted_wait_ms(s, &group.pool.predictor, &summaries, now)
-                        .total_ms();
+                let ms = kinference_fleet_state::picker::predicted_wait_ms(
+                    s,
+                    &group.pool.predictor,
+                    &summaries,
+                    now,
+                )
+                .total_ms();
                 // Every endpoint's prediction is recorded, as on the policy
                 // path.
                 if let Some(p) = prom {

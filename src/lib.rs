@@ -1,7 +1,7 @@
 //! kinference: a KV-cache-aware router for inference requests.
 //!
 //! This crate is the operator surface; the subsystems are the
-//! `kinference-fleet`, `kinference-router`, `kinference-controller`,
+//! `kinference-fleet`, `kinference-controller`, `kinference-configstream`,
 //! `kinference-resources` and `kinference-policy` crates. The `kinference` binary (`src/main.rs`) runs
 //! [`server::run`], the only public item. `kinfctl` is its own crate.
 //!

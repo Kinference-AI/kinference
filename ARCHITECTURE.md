@@ -129,14 +129,17 @@ crate.
 The read side of the fleet: the state that a pick reads and commits into.
 Pools and the pool registry, the worker registry, the model index, the
 store of load samples, the in-flight trackers, the profile types, the
-fleet's gauges, and the helpers that register a metric family. Each pool
+fleet's gauges, and the helpers that register a metric family. The crate
+also holds the picker, which predicts each worker's wait and ranks the
+workers. Each pool
 also owns a block feed, which numbers every block event in its worker's
 sequence and offers the event to the fleet's block sinks. The store of
 load samples offers each sample that the scrape records to its load
 sinks.
 
 **Invariants.** The crate spawns no task, and depends on neither `zmq` nor
-an HTTP client. Fleet-wide state uses the worker id as its key, and the
+an HTTP client. The picker is pure: it takes inputs that the router has
+already fetched and returns a ranking. Fleet-wide state uses the worker id as its key, and the
 first pool that registers a worker owns it. Pools are independent and
 share no radix trees. In Kinference, a pool's block feed is the only
 writer of the pool's index. A block sink must not block, because it runs
@@ -156,12 +159,12 @@ supplies discovery as a task, through a factory.
 ### `kinference-router`, in `crates/kinference-router`
 
 The request path, which gatewayd runs in its own process. The calls of one
-request, the tokenizer, scoring, the policy driver, the picker, the pick
-lifecycle and the observations that a pick leaves behind.
+request, the tokenizer, scoring, the policy driver, the pick lifecycle and
+the observations that a pick leaves behind. The pick calls the picker of
+`kinference-fleet-state`.
 
-**Invariants.** The picker is pure: it takes inputs that the router has
-already fetched and returns a ranking. Only `commit` writes state, and only
-under the pool's pick lock. Policy ranking holds no pool lock. The crate
+**Invariants.** Only `commit` writes state, and only under the pool's pick
+lock. Policy ranking holds no pool lock. The crate
 does not depend on `tonic`.
 
 ### `kinference-controller`, in `crates/kinference-controller`
@@ -320,8 +323,9 @@ the pool registry and writes the store of load samples.
   `kinference-configstream-proto`. `gatewayd` imports
   `kinference-fleet-state`.
   `gateway-runtime` imports the router and `kinference-policy`.
-- The server crate imports all of the above. It imports the router only
-  for the policy API.
+- The server crate imports the controller, the config stream, the fleet,
+  `kinference-fleet-state`, `kinference-resources` and `kinference-policy`,
+  never the router.
 
 `kube`, `reqwest`, `tonic`, `axum` and `zmq` stay at the edges. Decision
 logic takes data and returns data.
