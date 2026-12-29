@@ -260,12 +260,16 @@ the pending observations, the health of each provider and the tokenizers.
 `gateway-runtime` serves the store's pool on `/v1/chat/completions`,
 `/v1/messages` and `/v1/messages/count_tokens`. For each request to one
 of these paths, it asks that router for the destination, and reports the
-first token, the usage or the abort to it. A request to any other path
-gets a 404, and a request to one of these paths gets a 503 while the
-store holds no pool. `gateway-runtime` dials a picked worker at the
-worker's `score_addr`. It dials a picked provider from the dial settings
-that the store holds for the provider, and keeps the provider's TLS
-client until the provider's revision changes.
+first token, the usage or the abort to it. It answers `GET /v1/models`
+from the fleet state in the store, without a pick: the model names that
+ready workers serve and the aliases that worker sets declare, so a
+client finds its models at the same base URL as its completions. A
+request to any other path gets a 404, and a request to one of these
+paths gets a 503 while the store holds no pool. `gateway-runtime` dials
+a picked worker at the worker's `score_addr`. It dials a picked
+provider from the dial settings that the store holds for the provider,
+and keeps the provider's TLS client until the provider's revision
+changes.
 `gatewayd` creates the one `prometheus` registry of the Kinference crates
 in its process, and serves the fleet's gauges and the router's families
 on its `/metrics`.

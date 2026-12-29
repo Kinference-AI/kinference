@@ -6,6 +6,7 @@ pub(crate) mod access;
 pub(crate) mod body;
 pub(crate) mod gate;
 pub(crate) mod http;
+pub(crate) mod models_api;
 pub(crate) mod oauth2;
 pub(crate) mod originate;
 pub(crate) mod pick;

@@ -299,7 +299,8 @@ so a profile that still sets them runs on the per-token defaults.
 config from Kinference's config stream. Once the worker set and the pool
 from "Add a worker" exist, Kinference sends gatewayd the `smoke` pool,
 and gatewayd serves the pool on `/v1/chat/completions`, `/v1/messages`
-and `/v1/messages/count_tokens`. gatewayd answers 404 on any other path,
+and `/v1/messages/count_tokens`, and the model names that a client can
+send on `/v1/models`. gatewayd answers 404 on any other path,
 and 503 on these paths while no pool exists. A second pool in the `default` namespace reports
 `Accepted=False` with the reason `Conflicted`. gatewayd serves the second
 pool only after the operator deletes `smoke`. Send a request to gatewayd's
@@ -316,6 +317,54 @@ curl -s localhost:18080/v1/chat/completions \
 gatewayd picks a worker in its own process and forwards the request to
 that worker. `kinference_picks_total` on gatewayd's admin port, 9002,
 counts the pick.
+
+A client asks for the model list at the same base URL it sends
+completions to:
+
+```sh
+curl -s localhost:18080/v1/models | jq
+```
+
+```json
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "HuggingFaceTB/SmolLM2-135M-Instruct",
+      "type": "model",
+      "object": "model",
+      "display_name": "HuggingFaceTB/SmolLM2-135M-Instruct",
+      "created": 0,
+      "created_at": "1970-01-01T00:00:00Z",
+      "owned_by": "kinference",
+      "context_window": 4096,
+      "max_input_tokens": 4096
+    },
+    {
+      "id": "dummy",
+      "type": "model",
+      "object": "model",
+      "display_name": "dummy",
+      "created": 0,
+      "created_at": "1970-01-01T00:00:00Z",
+      "owned_by": "kinference",
+      "context_window": 4096,
+      "max_input_tokens": 4096
+    }
+  ],
+  "has_more": false,
+  "first_id": "HuggingFaceTB/SmolLM2-135M-Instruct",
+  "last_id": "dummy"
+}
+```
+
+The list has each model name that a ready worker serves and each alias
+that a worker set declares for such a name. Each entry has the fields
+that Anthropic's model list and OpenAI's model list give a model, plus
+the context window, so a coding harness can read the list through
+either API. The answer names no worker set, worker or endpoint, so it
+is safe to hand to a client. The list leaves out the models of an
+`InferenceProvider`.
 
 ## Tear down
 
