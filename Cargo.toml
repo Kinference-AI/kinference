@@ -7,10 +7,10 @@ members = [
     "crates/kinference-fleet",
     "crates/kinference-router",
     "crates/kinference-controller",
+    "crates/kinference-configstream-proto",
     "crates/kinference-configstream",
     "crates/kinfctl",
     "crates/gateway-cp-client",
-    "crates/gateway-cp-proto",
     "crates/gateway-extension",
     "crates/gateway-runtime",
     "crates/gateway-state",
@@ -24,10 +24,10 @@ default-members = [
     "crates/kinference-fleet",
     "crates/kinference-router",
     "crates/kinference-controller",
+    "crates/kinference-configstream-proto",
     "crates/kinference-configstream",
     "crates/kinfctl",
     "crates/gateway-cp-client",
-    "crates/gateway-cp-proto",
     "crates/gateway-extension",
     "crates/gateway-runtime",
     "crates/gateway-state",
@@ -50,9 +50,9 @@ kinference-fleet-state = { path = "crates/kinference-fleet-state" }
 kinference-fleet = { path = "crates/kinference-fleet" }
 kinference-router = { path = "crates/kinference-router" }
 kinference-controller = { path = "crates/kinference-controller" }
+kinference-configstream-proto = { path = "crates/kinference-configstream-proto" }
 kinference-configstream = { path = "crates/kinference-configstream" }
 gateway-cp-client = { path = "crates/gateway-cp-client" }
-gateway-cp-proto = { path = "crates/gateway-cp-proto" }
 gateway-extension = { path = "crates/gateway-extension" }
 gateway-runtime = { path = "crates/gateway-runtime" }
 gateway-state = { path = "crates/gateway-state" }

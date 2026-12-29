@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
-use gateway_cp_proto::v1 as pb;
+use kinference_configstream_proto::v1 as pb;
 use kinference_policy::PoolKey;
 use kinference_policy::key::{InferencePoolKey, SecretKey};
 

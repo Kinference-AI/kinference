@@ -6,8 +6,8 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use gateway_cp_proto::v1 as pb;
 use gateway_state::FleetView;
+use kinference_configstream_proto::v1 as pb;
 use kinference_fleet_state::samples::MetricsSample;
 
 /// Stores the load of one update. Each sample gets the time of its scrape

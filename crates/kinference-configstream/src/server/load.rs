@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gateway_cp_proto::v1 as pb;
+use kinference_configstream_proto::v1 as pb;
 use kinference_fleet_state::samples::{LoadSink, MetricsRegistry, MetricsSample};
 use kinference_policy::PoolKey;
 use parking_lot::Mutex;

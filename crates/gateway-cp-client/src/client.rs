@@ -5,9 +5,9 @@ use std::future::Future;
 use std::pin::pin;
 use std::time::Duration;
 
-use gateway_cp_proto::v1 as pb;
-use gateway_cp_proto::v1::config_stream_client::ConfigStreamClient;
 use gateway_state::{RegisteredKeys, Store};
+use kinference_configstream_proto::v1 as pb;
+use kinference_configstream_proto::v1::config_stream_client::ConfigStreamClient;
 use rand::RngExt;
 use tokio::sync::{mpsc, watch};
 use tokio::time::sleep;

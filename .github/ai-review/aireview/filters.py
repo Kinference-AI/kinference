@@ -109,7 +109,7 @@ def size_label(lines, files, config):
 
 
 _TEST_ATTR = re.compile(r"^\+\s*#\[(tokio::)?test")
-_API_PATHS = ("charts/kinference-crds/", "crates/gateway-cp-proto/proto/", "charts/kinference/values.yaml")
+_API_PATHS = ("charts/kinference-crds/", "crates/kinference-configstream-proto/proto/", "charts/kinference/values.yaml")
 
 
 def heuristics(paths, diff):
