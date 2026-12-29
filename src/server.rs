@@ -88,6 +88,8 @@ pub async fn run() -> Result<()> {
     .context("starting the control plane")?;
 
     if let Some(addr) = cfg.admin_listen {
+        // The identity is the pod name, read from the environment once.
+        let instance = admin::Instance::new(cfg.leader_election.identity.clone());
         admin::spawn(
             addr,
             AdminHandles {
@@ -95,6 +97,7 @@ pub async fn run() -> Result<()> {
                 policy: policy_store.clone(),
                 registry: registry.clone(),
                 scrape: handles.scrape.clone(),
+                instance,
             },
             cancel.clone(),
         );

@@ -19,4 +19,26 @@ spec:
       # The index gauges refresh on a ~10s radix-tree dump.
       interval: 10s
       scrapeTimeout: 5s
+---
+# gatewayd's admin /metrics: the router's families and the in-flight
+# gauge, which the Kinference pods always serve as zero.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "kinference.gatewayd.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kinference.gatewayd.labels" . | nindent 4 }}
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  selector:
+    matchLabels:
+      {{- include "kinference.gatewayd.selectorLabels" . | nindent 6 }}
+  podMetricsEndpoints:
+    - port: admin
+      path: /metrics
+      interval: 10s
+      scrapeTimeout: 5s
 {{- end }}
