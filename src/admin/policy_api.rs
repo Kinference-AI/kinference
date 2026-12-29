@@ -980,7 +980,7 @@ fn model_attr_set(
     // `resolve_alias`'s ordering rule. When nothing is served, fall back to
     // the raw table so simulation works against a cold fleet.
     let map = st.pools.snapshot();
-    let upstream = kinference_router::service::first_served_upstream(&refs, requested, |u| {
+    let upstream = kinference_policy::resolved::first_served_upstream(&refs, requested, |u| {
         map.iter().any(|p| {
             p.registry
                 .iter_snapshot()
@@ -988,7 +988,7 @@ fn model_attr_set(
                 .any(|(_, e)| e.current_models.iter().any(|m| m == u))
         })
     })
-    .or_else(|| kinference_router::service::first_served_upstream(&refs, requested, |_| true))
+    .or_else(|| kinference_policy::resolved::first_served_upstream(&refs, requested, |_| true))
     .unwrap_or_else(|| requested.to_string());
 
     // Upstream first, then aliases sorted, as `lifecycle.rs` builds it.

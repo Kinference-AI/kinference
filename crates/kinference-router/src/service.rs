@@ -519,7 +519,7 @@ impl KinferenceService {
         let resolved = snapshot.lookup(&pref.namespace, &pref.name)?;
         let local: Vec<&kinference_policy::resolved::ResolvedWorkerSet> =
             resolved.local_destinations().collect();
-        first_served_upstream(&local, canonical, |m| {
+        kinference_policy::resolved::first_served_upstream(&local, canonical, |m| {
             !self.scoring.resolve_pools(m).is_empty()
         })
     }
@@ -640,22 +640,6 @@ impl ScoreInput {
             raw_body: None,
         }
     }
-}
-
-/// First upstream among `destinations`' alias tables that `is_served` accepts.
-///
-/// Split out of `KinferenceService::resolve_alias` for testing. Skips the
-/// canonical name itself, which no pool serves if we got here. Takes the first
-/// match, so interchangeable upstreams resolve to one fixed choice.
-pub fn first_served_upstream(
-    destinations: &[&kinference_policy::resolved::ResolvedWorkerSet],
-    canonical: &str,
-    is_served: impl Fn(&str) -> bool,
-) -> Option<String> {
-    destinations
-        .iter()
-        .flat_map(|d| d.upstreams_for(canonical))
-        .find(|u| u != canonical && is_served(u))
 }
 
 /// Pick the pool a no-policy request should be served from.
