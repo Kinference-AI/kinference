@@ -323,8 +323,9 @@ the pool registry and writes the store of load samples.
   `kinference-configstream-proto`. `gatewayd` imports
   `kinference-fleet-state`.
   `gateway-runtime` imports the router and `kinference-policy`.
-- The server crate imports all of the above. It imports the router only
-  for the policy API.
+- The server crate imports the controller, the config stream, the fleet,
+  `kinference-fleet-state`, `kinference-resources` and `kinference-policy`,
+  never the router.
 
 `kube`, `reqwest`, `tonic`, `axum` and `zmq` stay at the edges. Decision
 logic takes data and returns data.

@@ -1953,7 +1953,6 @@ dependencies = [
  "kinference-fleet-state",
  "kinference-policy",
  "kinference-resources",
- "kinference-router",
  "prometheus",
  "rustls",
  "serde",
