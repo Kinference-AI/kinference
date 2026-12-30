@@ -285,9 +285,9 @@ a picked worker at the worker's `score_addr`. It dials a picked
 provider from the dial settings that the store holds for the provider,
 and keeps the provider's TLS client until the provider's revision
 changes.
-`gatewayd` creates the one `prometheus` registry of the Kinference crates
-in its process, and serves the fleet's gauges and the router's families
-on its `/metrics`.
+`gatewayd` creates the one `prometheus` registry that
+`kinference-fleet-state` and the router record into in its process, and
+serves the fleet's gauges and the router's families on its `/metrics`.
 
 **Invariants.** No Kinference crate depends on a gateway crate. The one
 exception is the tests of `kinference-configstream`, which use
@@ -352,7 +352,8 @@ uses `anyhow`, to add context before it exits.
 ### Metrics
 
 The server creates the one Prometheus registry and lends it to each crate.
-`gatewayd` does the same for the Kinference crates in its process.
+`gatewayd` does the same for `kinference-fleet-state` and the router in
+its process.
 Each crate has a metrics struct that registers the crate's families through
 the helpers in `fleet_state::metrics`, and the crate records each metric
 where the event happens. Metric names start with `kinference_`. The admin

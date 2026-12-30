@@ -1,4 +1,4 @@
-//! The router of the Kinference crates in this process. It starts once,
+//! The router of this process. It starts once,
 //! from the settings that the binary passes, and it runs until the
 //! gateway stops.
 

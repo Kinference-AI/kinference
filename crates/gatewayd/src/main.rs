@@ -139,7 +139,7 @@ async fn main() -> anyhow::Result<()> {
     let mut registry = prometheus_client::registry::Registry::with_prefix("gateway");
     metrics.register(&mut registry);
     let registry = std::sync::Arc::new(registry);
-    // The one registry of the Kinference crates in this process.
+    // The one registry of the fleet state and the router in this process.
     let kinference_registry = prometheus::Registry::new();
 
     // Readiness latch for the admin endpoint: flipped once the
