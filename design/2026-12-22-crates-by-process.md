@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: implemented
 date: 2026-12-22
 author: Zahari Dichev
 issue: 373

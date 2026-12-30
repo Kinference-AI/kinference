@@ -43,7 +43,7 @@ pub fn encode(families: &[MetricFamily], out: &mut String) {
                     histogram(out, name, metric);
                 }
             }
-            // The Kinference crates register neither kind.
+            // The fleet state and the router register neither kind.
             MetricType::SUMMARY | MetricType::UNTYPED => {}
         }
     }

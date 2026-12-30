@@ -1,4 +1,4 @@
-//! The router of the Kinference crates in this process. It starts once,
+//! The router of this process. It starts once,
 //! from the settings that the binary passes, and it runs until the
 //! gateway stops.
 
@@ -7,13 +7,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use gateway_router::metrics::MetricsConfig;
+pub use gateway_router::metrics::TenantLabels;
+use gateway_router::service::{KinferenceService, PolicyHandles, RouterConfig};
+use gateway_router::tokenizer::TokenizeConfig;
+use gateway_router::tokenizer::local::LocalTokenizeConfig;
 use gateway_state::FleetView;
 use kinference_policy::provider_health::ProviderHealthStore;
-use kinference_router::metrics::MetricsConfig;
-pub use kinference_router::metrics::TenantLabels;
-use kinference_router::service::{KinferenceService, PolicyHandles, RouterConfig};
-use kinference_router::tokenizer::TokenizeConfig;
-use kinference_router::tokenizer::local::LocalTokenizeConfig;
 use tokio_util::sync::CancellationToken;
 
 /// The settings of the pick, fixed for the life of the process.
@@ -76,7 +76,7 @@ pub(crate) fn start(
     fleet: &FleetView,
     picks: PickRuntime,
     cancel: CancellationToken,
-) -> Result<Picks, kinference_router::Error> {
+) -> Result<Picks, gateway_router::Error> {
     let PickRuntime {
         registry,
         hub_token,

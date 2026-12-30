@@ -1,5 +1,5 @@
 [package]
-name = "kinference-router"
+name = "gateway-router"
 description = "The request path: the service, scoring, the tokenizer and observations"
 version.workspace = true
 edition.workspace = true

@@ -10,7 +10,7 @@
 //! Service endpoints while in-flight work finishes.
 //!
 //! `GET /metrics` renders the registry in `OpenMetrics` text, followed by
-//! the families of the Kinference crates.
+//! the families of the fleet state and the router.
 
 use std::convert::Infallible;
 use std::error::Error as StdError;
@@ -35,8 +35,8 @@ const OPENMETRICS_CONTENT_TYPE: &str = "application/openmetrics-text; version=1.
 /// The last line of an `OpenMetrics` body.
 const EOF: &str = "# EOF\n";
 
-/// The `prometheus` registry that the Kinference crates of this process
-/// record into, and the fleet's gauges in it.
+/// The `prometheus` registry that the fleet state and the router of this
+/// process record into, and the fleet's gauges in it.
 #[derive(Clone)]
 pub struct KinferenceMetrics {
     registry: prometheus::Registry,
@@ -288,7 +288,7 @@ mod tests {
         );
     }
 
-    /// A counter that a Kinference crate registers reaches `/metrics` as an
+    /// A counter in the `prometheus` registry reaches `/metrics` as an
     /// `OpenMetrics` counter.
     #[tokio::test]
     async fn metrics_serve_a_counter_of_the_kinference_registry() {
