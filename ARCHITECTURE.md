@@ -92,6 +92,20 @@ any move. To follow one request step by step, read
 Each concern has one crate. Each crate's `lib.rs` lists its modules and
 what they own; this map stays at the crate level.
 
+A crate's prefix says where the crate runs. A `gateway-*` crate runs in
+gatewayd only. A `kinference-*` crate runs in the control plane or in both
+processes, and the table says which.
+
+| Control plane | Both | gatewayd |
+|---|---|---|
+| `kinference-resources` | `kinference-policy` | `gateway-router` |
+| `kinference-controller` | `kinference-fleet-state` | `gateway-state` |
+| `kinference-fleet` | `kinference-configstream-proto` | `gateway-cp-client` |
+| `kinference-configstream` | | `gateway-extension` |
+| `kinference` | | `gateway-runtime`, `gatewayd` |
+
+`kinfctl` is a tool and runs in neither process.
+
 ### `kinference-policy`, in `crates/kinference-policy`
 
 The part of routing policy that both processes use: the ids, the keys of
