@@ -156,7 +156,7 @@ events. Each of the four writes into the types of `kinference-fleet-state`.
 **Invariant.** The fleet never holds a Kubernetes client: the server
 supplies discovery as a task, through a factory.
 
-### `kinference-router`, in `crates/kinference-router`
+### `gateway-router`, in `crates/gateway-router`
 
 The request path, which gatewayd runs in its own process. The calls of one
 request, the tokenizer, scoring, the policy driver, the pick lifecycle and
@@ -249,7 +249,8 @@ The proxy that sits in front of the workers: `gatewayd` is its binary,
 `gateway-state` holds the secrets and the providers with their types,
 `gateway-extension` holds the extension types, of which the pick
 is the one instance that a request runs, and
-`gateway-cp-client` receives the config stream.
+`gateway-cp-client` receives the config stream. `gateway-router` runs
+the pick, and has its own section above.
 
 `gateway-state` also holds the fleet state that the config stream sends:
 inference pools, worker sets and workers. The
@@ -266,7 +267,7 @@ names.
 `gatewayd` binds `--listen-addr` at startup, before the config stream
 connects, and `gateway-runtime` accepts on that one listener until the
 drain fires. A bind that fails ends the process.
-`gateway-runtime` starts the router of `kinference-router` in gatewayd's
+`gateway-runtime` starts the router of `gateway-router` in gatewayd's
 process at startup, also before the config stream connects. The router gets
 the pick settings from gatewayd's flags, and the store's fleet handles
 and policy store. `gateway-runtime` holds the router, and with it
@@ -292,11 +293,13 @@ on its `/metrics`.
 exception is the tests of `kinference-configstream`, which use
 `gateway-cp-client` and `gateway-state`. `gateway-cp-client` depends on
 `kinference-configstream-proto`.
-`gateway-state`, `gateway-cp-client` and `gatewayd` depend on
-`kinference-fleet-state`, and the first two also on `kinference-policy`.
-`gateway-runtime` depends on `kinference-policy` and is the only gateway
-crate that depends on `kinference-router`. The tests of `gateway-runtime`
-also use the fixtures of `kinference-fleet-state`. No gateway crate depends on the
+`gateway-state`, `gateway-cp-client`, `gateway-router` and `gatewayd`
+depend on `kinference-fleet-state`, and the first three also on
+`kinference-policy`.
+`gateway-runtime` depends on `kinference-policy` and is the only
+crate that depends on `gateway-router`. The tests of `gateway-runtime`
+and of `gateway-router` also use the fixtures of
+`kinference-fleet-state`. No gateway crate depends on the
 fleet, the controller, `kinference-configstream` or `kinference-resources`. No
 gateway crate builds `kube`. A `PoolId` never travels on the stream: each
 process mints its own, and the stream names a worker set by its `PoolKey`. A block event takes no lock of

@@ -5,13 +5,13 @@ members = [
     "crates/kinference-resources",
     "crates/kinference-fleet-state",
     "crates/kinference-fleet",
-    "crates/kinference-router",
     "crates/kinference-controller",
     "crates/kinference-configstream-proto",
     "crates/kinference-configstream",
     "crates/kinfctl",
     "crates/gateway-cp-client",
     "crates/gateway-extension",
+    "crates/gateway-router",
     "crates/gateway-runtime",
     "crates/gateway-state",
     "crates/gatewayd",
@@ -22,13 +22,13 @@ default-members = [
     "crates/kinference-resources",
     "crates/kinference-fleet-state",
     "crates/kinference-fleet",
-    "crates/kinference-router",
     "crates/kinference-controller",
     "crates/kinference-configstream-proto",
     "crates/kinference-configstream",
     "crates/kinfctl",
     "crates/gateway-cp-client",
     "crates/gateway-extension",
+    "crates/gateway-router",
     "crates/gateway-runtime",
     "crates/gateway-state",
     "crates/gatewayd",
@@ -48,12 +48,12 @@ kinference-policy = { path = "crates/kinference-policy" }
 kinference-resources = { path = "crates/kinference-resources" }
 kinference-fleet-state = { path = "crates/kinference-fleet-state" }
 kinference-fleet = { path = "crates/kinference-fleet" }
-kinference-router = { path = "crates/kinference-router" }
 kinference-controller = { path = "crates/kinference-controller" }
 kinference-configstream-proto = { path = "crates/kinference-configstream-proto" }
 kinference-configstream = { path = "crates/kinference-configstream" }
 gateway-cp-client = { path = "crates/gateway-cp-client" }
 gateway-extension = { path = "crates/gateway-extension" }
+gateway-router = { path = "crates/gateway-router" }
 gateway-runtime = { path = "crates/gateway-runtime" }
 gateway-state = { path = "crates/gateway-state" }
 serde = { version = "1", features = ["derive"] }

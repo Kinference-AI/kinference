@@ -53,7 +53,7 @@ from startup, and `gateway-runtime` runs the pick for each request to
 `/v1/chat/completions`, `/v1/messages` and `/v1/messages/count_tokens`.
 A request to any other path gets a 404. The pick reads the fleet state
 and the policy that the config stream delivers to gatewayd's store. The code of
-the pick is in `kinference-router`, and gatewayd calls it through
+the pick is in `gateway-router`, and gatewayd calls it through
 `proxy::pick` in `gateway-runtime`.
 
 gatewayd derives the API call of each request from the path of the

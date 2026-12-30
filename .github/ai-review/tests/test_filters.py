@@ -74,7 +74,7 @@ class RiskFloorTest(unittest.TestCase):
             rules = filters.parse_risk_floor(f.read())
         self.assertEqual(filters.risk_floor(["docs/x.md"], rules), ("low", None))
         self.assertEqual(filters.risk_floor(["src/config/a.rs", ".github/workflows/ci.yml"], rules)[0], "high")
-        self.assertEqual(filters.risk_floor(["crates/kinference-router/Cargo.toml"], rules)[0], "high")
+        self.assertEqual(filters.risk_floor(["crates/gateway-router/Cargo.toml"], rules)[0], "high")
         proto = "crates/kinference-configstream-proto/proto/gateway/controlplane/v1/config_stream.proto"
         self.assertEqual(filters.risk_floor([proto], rules)[0], "high")
 

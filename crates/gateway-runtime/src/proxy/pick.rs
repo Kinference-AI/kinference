@@ -14,13 +14,13 @@ use std::time::{Duration, Instant};
 
 use crate::extension::FailureMode;
 use bytes::Bytes;
+use gateway_router::observations::{FinalTokenReport, Qos};
+use gateway_router::service::{
+    AbortKind, AbortReason, KinferenceService, PickArgs, PickResult, ProviderPick,
+};
 use http::uri::PathAndQuery;
 use http::{HeaderMap, StatusCode, Uri};
 use kinference_policy::{ApiCall, PoolRef};
-use kinference_router::observations::{FinalTokenReport, Qos};
-use kinference_router::service::{
-    AbortKind, AbortReason, KinferenceService, PickArgs, PickResult, ProviderPick,
-};
 
 use crate::extension::{
     Action, BodyMode, BodySource, Cx, Declarations, Error, Extension, Held, Instance,
